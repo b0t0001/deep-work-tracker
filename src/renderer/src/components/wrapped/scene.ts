@@ -101,6 +101,8 @@ export type TransitionFactory = (context: {
 export interface SceneModule {
   default: SceneFactory
   transitionIn?: string
+  /** The scene is light paper: the whole Wrapped view's text and controls go dark. */
+  paper?: boolean
 }
 
 const sceneModules = import.meta.glob<SceneModule>('./scenes/*.ts')

@@ -181,7 +181,7 @@ const course: SceneFactory = (ctx) => {
       uniform int segmentCount;
       uniform vec4 treeBox;
 
-      const vec3 PAPER = vec3(0.957, 0.945, 0.918);
+      const vec3 PAPER = vec3(0.975, 0.971, 0.962);
       const vec3 INK = vec3(0.09, 0.09, 0.1);
       const float SHORE = ${SHORE.toFixed(3)};
 
@@ -348,6 +348,15 @@ const course: SceneFactory = (ctx) => {
 
         // ---- sky and lake: paper, mist, reflections ----
         vec3 ground = mix(PAPER, PAPER * 0.93, smoothstep(0.55, 1.0, y));
+        // Soft cloud masses high in the sky, drifting about 1% of the width a second:
+        // white bodies lifted off the greyer top, with a faint grey wash at their edges.
+        float band = smoothstep(0.58, 0.7, y) * smoothstep(1.02, 0.86, y);
+        if (band > 0.0) {
+          float billow = fbm3(vec2(p.x * 1.5 - time * 0.00002, y * 4.5 + 3.0));
+          float cloud = smoothstep(0.48, 0.66, billow) * band * rev(400.0, 2600.0);
+          ground = mix(ground, PAPER, cloud);
+          ground = mix(ground, INK, 0.1 * cloud * (1.0 - cloud) * 4.0);
+        }
         if (y < SHORE) {
           float depthW = (SHORE - y) / SHORE;
           ground = mix(PAPER * 0.98, PAPER * 0.9, depthW);
