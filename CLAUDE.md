@@ -1643,6 +1643,29 @@ Three things that are easy to get wrong here:
   written inside the same component that renders the frame, so it would sit
   outside any provider that component set up and read the default forever.
 
+**Focus rings: check this before adding any control or overlay.** The user
+has hit a stray focus ring at least four times - the amber box on a chart,
+the accent box on a tab after Alt+Tab, the select's ring, and on 12/03/2026
+a blue line across Wrapped whenever the arrow keys were pressed (*"this
+isn't the 1st time ive encountered this issue... guard against [it] whenever
+adding new features"*). Each one looked like a new bug and was the same one.
+Before shipping a control, overlay or full-window view, ask:
+
+1. **What is focused while it is on screen?** A full-window view or popup
+   moves focus into itself on open and hands it back to the opener on close
+   (Wrapped's `stage` ref). Focus left on something behind it lights that
+   thing's ring the moment a key is pressed.
+2. **Does a large clickable surface take focus?** A button covering a
+   slide, a chart's `svg` with `tabindex`, a whole card: its ring is a box
+   round the window. Give it `outline: none` with the keyboard path covered
+   elsewhere (arrow keys, a real visible button).
+3. **Is it a `select` or input?** Those match `:focus-visible` on a mouse
+   click, so the global suppressor misses them.
+4. **Verify by pressing keys, not clicking.** Clicking leaves
+   `:focus-visible` false and hides the bug; an arrow key or Tab after the
+   click is what shows it. Drive real key events through CDP and list every
+   element with a computed outline, as the 12/03 probe did.
+
 **A `<select>` needs its own focus rule** - the suppressor above does not
 reach it, and that is only visible by measuring. Clicked with a real mouse, a
 button and an svg report `:focus-visible` **false** while a select reports

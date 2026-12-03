@@ -22,7 +22,7 @@
  * nothing animates a gradient's position or a filter. `prefers-reduced-motion`
  * turns off every piece of it, the counting headline included.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { complementAccent, onAccent } from '@shared/accents'
 import type { Slide } from '@shared/wrapped'
 
@@ -110,6 +110,15 @@ export function WrappedStory({
   onClose: () => void
 }): React.JSX.Element {
   const [at, setAt] = useState(0)
+  /* Focus moves into the story when it opens and back to whatever opened it
+     when it closes, as any full-screen view does. Left on the card behind,
+     the arrow keys turned on that card's focus ring. */
+  const stage = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    stage.current?.focus({ preventScroll: true })
+    return () => opener?.focus({ preventScroll: true })
+  }, [])
   /* Which way the last move went, so a slide arrives from the side it came
      from. Without it, stepping back still slid upward and read as forward. */
   const [back, setBack] = useState(false)
@@ -184,7 +193,13 @@ export function WrappedStory({
 
       {/* Declared before the slide so a click anywhere advances, with the
           footer and close button after it to stay clickable. */}
-      <button type="button" className="wrapped__advance" onClick={advance} aria-label="Next">
+      <button
+        ref={stage}
+        type="button"
+        className="wrapped__advance"
+        onClick={advance}
+        aria-label="Next"
+      >
         {/* Three drifting shapes per slide, keyed so they are re-made and
             re-animated on each one. Radial gradients rather than solid
             circles, so the edge is soft without a blur filter to repaint. */}
