@@ -15,9 +15,11 @@ import {
   ShaderMaterial,
   SRGBColorSpace,
   type BufferGeometry,
+  type PerspectiveCamera as Camera,
   type Material,
   type Texture
 } from 'three'
+import { DRIFT, HAZE, HERO_GOLD, LENS } from './look'
 import type { SceneContext, ScenePalette } from './scene'
 
 /** mulberry32: a small seeded generator, so a scene draws the same every time. */
@@ -44,25 +46,52 @@ export const smooth = (x: number): number => {
 }
 
 export interface Tones {
-  /** The fill is dark: light adds (additive blending). Otherwise things are painted on it. */
+  /** Always true now that every scene stands on `HAZE`: light adds. */
   dark: boolean
   bg: Color
   ink: Color
-  /** Spectrum colours, pulled toward the ink on a light fill so they read against it. */
+  /** Spectrum accents, without anything near gold - gold is the hero's alone. */
   hues: Color[]
 }
 
+/** Within this many degrees of the hero's gold, a spectrum colour would read as the hero. */
+const GOLD_GUARD = 28
+
 export function tones(p: ScenePalette): Tones {
-  const bg = new Color(p.background)
+  const bg = new Color(HAZE)
   const ink = new Color(p.text)
+  const goldHue = hueOf(new Color(HERO_GOLD))
+  const all = (p.spectrum.length > 0 ? p.spectrum : [p.headline]).map((c) => new Color(c))
+  const hues = all.filter((c) => Math.abs(((hueOf(c) - goldHue + 540) % 360) - 180) > GOLD_GUARD)
+  return { dark: true, bg, ink, hues: hues.length > 0 ? hues : [new Color('#22d3ee')] }
+}
+
+function hueOf(c: Color): number {
   const hsl = { h: 0, s: 0, l: 0 }
-  bg.getHSL(hsl)
-  const dark = hsl.l < 0.3
-  const hues = (p.spectrum.length > 0 ? p.spectrum : [p.headline]).map((c) => {
-    const col = new Color(c)
-    return dark ? col : col.lerp(ink, 0.55)
-  })
-  return { dark, bg, ink, hues }
+  c.getHSL(hsl)
+  return hsl.h * 360
+}
+
+/** The middle of the part of the frame the text leaves free, as an x fraction. */
+export function openX(box: SceneContext['textBox']): number {
+  return (box.left + box.right) / 2 < 0.5 ? (box.right + 1) / 2 : box.left / 2
+}
+
+/** Shift the frame so whatever the camera looks at lands at `x` across it, keeping the lens. */
+export function aim(camera: Camera, x: number): void {
+  camera.setViewOffset(1000, 1000, -(x - 0.5) * 1000, 0, 1000, 1000)
+}
+
+/**
+ * The house drift (`DRIFT`): a sway about the subject whose speed never passes
+ * `DRIFT.orbit` rad/s, and a bob of `DRIFT.bob` of the frame.
+ */
+export function drift(sec: number): { angle: number; bob: number } {
+  const rate = 0.12
+  return {
+    angle: ((DRIFT.orbit * 0.9) / rate) * Math.sin(sec * rate),
+    bob: DRIFT.bob * Math.sin(sec * 0.45)
+  }
 }
 
 /** The spectrum colour nearest a hue in degrees (a green for a tick, a gold for a rocket). */
@@ -128,12 +157,17 @@ export interface Stage {
   dispose: () => void
 }
 
-export function stage(context: SceneContext, fov = 50, veilStrength = 0.9): Stage {
+export function stage(context: SceneContext, veilStrength = 0.9): Stage {
   const { renderer } = context
   const t = tones(context.palette)
   const scene = new Scene()
   scene.background = t.bg.clone()
-  const camera = new PerspectiveCamera(fov, context.width / Math.max(1, context.height), 0.1, 400)
+  const camera = new PerspectiveCamera(
+    LENS.fov,
+    context.width / Math.max(1, context.height),
+    LENS.near,
+    LENS.far
+  )
   const owned: Array<BufferGeometry | Material | Texture> = []
   const track = <T extends BufferGeometry | Material | Texture>(thing: T): T => {
     owned.push(thing)

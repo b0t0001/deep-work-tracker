@@ -110,7 +110,7 @@ void main() {
 
 function makeFactory(unitKey: string): SceneFactory {
   return (context) => {
-    const s = stage(context, 48)
+    const s = stage(context)
     const { dark, hues, ink } = s.tones
     const out = unitOutput(context.rows, unitKey)
     const plan = markPlan(out.quantity, CAP)

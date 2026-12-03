@@ -178,7 +178,7 @@ void main() {
 
 export function deckScene(unitKey: string, look: Look): SceneFactory {
   return (context) => {
-    const s = stage(context, 42, 0.88)
+    const s = stage(context, 0.88)
     // The cards are paper, their own surface, so they take the spectrum as it is.
     const hues = context.palette.spectrum.map((c) => new Color(c))
     if (hues.length === 0) hues.push(new Color(context.palette.headline))
