@@ -45,3 +45,26 @@ cool, make it a little 3D too."*
 
 Burst count, shapes (peony, ring, willow), timing, palette within the spectrum, and how much
 depth.
+
+## The opening shot (approved 12/03/2026)
+
+The user: *"imagine this like a drone that's like following the firework as it goes up for a
+short time, and then changes perspective to watch the whole show"*. Only after that do the
+other fireworks start and the headline pops in.
+
+- **The chase (~1.2 s):**
+  - the camera starts low and close behind and beside the first shell;
+  - it follows the shell up, lagging slightly so its trail streams past the lens, with a
+    little handheld drift.
+- **The pull-back (~1 s):**
+  - at the burst, the camera eases out and arcs round to the wide shot;
+  - the first burst's sparks fly past it as it goes.
+- **The show:** at the wide shot the other shells start launching, and the headline, caption and
+  detail pop in, staggered.
+- **Skipping:** a click or arrow press during the intro jumps to the wide shot with the headline
+  showing. It does not advance to the next slide. Once the intro has finished, a click advances
+  as normal.
+- **Replay:** stepping Back onto the slide replays the intro, since leaving it disposes the
+  scene.
+- **Reduced motion:** no intro, just the wide shot mid-show with the text already in place.
+- **Left to the builder:** the exact camera curve, easing and timings.
