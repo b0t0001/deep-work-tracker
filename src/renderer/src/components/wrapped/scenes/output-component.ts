@@ -226,7 +226,7 @@ function gearbox(random: () => number, initial: number): Part[] {
 }
 
 const factory: SceneFactory = (context) => {
-  const s = stage(context, 40)
+  const s = stage(context)
   const { dark, hues, ink } = s.tones
   const out = unitOutput(context.rows, 'component')
   const random = rng(hashSeed(`component ${context.year}`))
