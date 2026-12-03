@@ -1182,6 +1182,30 @@ it cannot disagree with the rest of the tab.
 - **Advancing past the last slide closes from a `useCallback`, not from inside
   a state updater** - the same fault as the panel drop that committed the
   wrong order, and evidently an easy one to rewrite.
+- **Back and Next are buttons in a footer**, beside `3 / 13`, as well as the
+  arrow keys; the first slide is a floor and the last says Finish. A slide
+  arrives from the side it was stepped to, so going back does not read as
+  forward.
+- **Motion is transform and opacity only**: three drifting soft shapes, row
+  bars that grow in, and a headline that counts up to its figure over 850 ms.
+  Only a headline that starts with a number and has no slash counts - a
+  percentage or a date counting up reads as one still being computed - and
+  the last frame is the builder's own string. `prefers-reduced-motion` turns
+  all of it off.
+- **The harness photographs Wrapped under `--reduced-motion`.** A hidden
+  window draws about a frame a second, so a count-up was captured mid-way and
+  read as 830 h for 1,007 h - a figure that looks like data and is not. Any
+  probe reading an animated value has the same exposure.
+- **The slides added on 12/03** - where the year started, new projects (first
+  seen anywhere in the history this year, so it reads every row), biggest
+  week, longest session, strongest weekday (flexible work, past
+  `weekdayLift`), peak hours (app-timed, past `peakShare`), the top five
+  outputs and eight-hour workdays - each follow the insight rules. Two cuts
+  are deliberate: **no slide counts units** (2026 has 103, because a unit is
+  free text, so the count is about typing), and **the longest session is
+  dropped when it prints the same figure as the biggest day** (01/17 was one
+  15.0 h session). The output rows' bars are hours, never quantities across
+  units. `scripts/wrapped-check.ts` (61).
 
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
