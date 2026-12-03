@@ -42,6 +42,17 @@ import { DRIFT, HAZE, LENS } from '../look'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 2800
+/**
+ * Radians a second the globe turns, from the first frame.
+ *
+ * **No idle wait.** The Analytics panel holds still for three seconds before
+ * it starts, because it is a panel you might be reading; a slide is a shot,
+ * and a shot that opens on a still object reads as a picture of one. At this
+ * rate it is round in about fifty seconds - slow enough to follow one arm,
+ * fast enough that the first second says it is moving.
+ */
+const TURN = 0.12
+
 /** What a star is mostly made of, whatever its project. */
 const STARLIGHT = new Color('#dfe9ff')
 /** Brushstrokes of light. One draw call, so the count is about looks. */
@@ -279,7 +290,7 @@ export default function hours({
     /* In from close to the core and out to the fit, turning as it goes, so the
        globe assembles around the camera rather than in front of it. */
     const distance = fit * (0.28 + 0.72 * p)
-    const angle = 0.9 * (1 - p) + Math.max(0, t - INTRO_MS) * 0.001 * DRIFT.orbit
+    const angle = 0.9 * (1 - p) + t * 0.001 * TURN
     camera.position.set(
       aimX + Math.sin(angle) * distance,
       RADIUS * 0.26 * p + Math.sin(angle * 2.3) * fit * DRIFT.bob,

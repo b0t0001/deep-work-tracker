@@ -3732,6 +3732,9 @@ select:focus-visible {
 
 .wrapped__stage.has-scene ~ .wrapped__arc,
 .wrapped__stage.has-scene ~ .wrapped__wash,
+/* The finish pass grains every frame, so the DOM's grain would be a second
+   one over the top of it. */
+.wrapped__stage.has-scene ~ .wrapped__grain,
 .wrapped__stage.has-scene ~ .wrapped__plate {
   display: none;
 }

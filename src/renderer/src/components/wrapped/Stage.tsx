@@ -205,6 +205,20 @@ export default function Stage({
     width: number
     height: number
     current: WrappedScene | null
+    /** True while the canvas has been cleared and nothing is being drawn. */
+    blank: boolean
+    /**
+     * Restarts the frame loop.
+     *
+     * **The loop stops itself whenever there is nothing to draw, and a scene
+     * arrives asynchronously.** A slide change re-runs the loop's effect, which
+     * asks for a frame; that frame finds the new scene still loading, draws
+     * nothing and stops - and the scene, when it lands a hundred milliseconds
+     * later, has no one left to draw it. The slide then sits on whatever was in
+     * the canvas, which is the frozen frame behind both *"animations are
+     * overlapping"* and a skipped intro showing a still burst.
+     */
+    wake: (() => void) | null
     outgoing: WrappedScene | null
     transition: WrappedTransition | null
     /** When the current slide appeared, for the scene's own `t`. */
@@ -277,6 +291,8 @@ export default function Stage({
       width,
       height,
       current: null,
+      blank: false,
+      wake: null,
       outgoing: null,
       transition: null,
       startedAt: performance.now(),
@@ -348,6 +364,17 @@ export default function Stage({
     state.token = token
     let cancelled = false
 
+    /*
+     * **The stage goes dark the instant the slide changes, not when the next
+     * scene is ready.** Loading a scene is a dynamic import, so there are
+     * always some frames between the slide changing and its scene existing -
+     * and while `has-scene` stayed true from the slide before, the previous
+     * scene's last frame sat on the canvas under the new slide's text. With a
+     * scene that fails to build it sat there for good, which is the user's
+     * *"animations are overlapping each other"*.
+     */
+    hostRef.current?.classList.remove('has-scene')
+
     void (async () => {
       const module = await loadScene(slide, unitKey)
       if (cancelled || gl.current !== state || state.token !== token) {
@@ -365,23 +392,35 @@ export default function Stage({
       state.transition = null
 
       if (module !== null) {
-        state.current = module.default({
-          renderer: state.renderer,
-          width: state.width,
-          height: state.height,
-          slide,
-          rows,
-          allRows,
-          year,
-          palette,
-          textBox
-        })
+        /*
+         * A scene that throws while building must not take the story with it,
+         * and must not leave the stage showing the slide before. The slide
+         * falls back to its own CSS fill, which is what a slide nobody has
+         * built a scene for already looks like.
+         */
+        try {
+          state.current = module.default({
+            renderer: state.renderer,
+            width: state.width,
+            height: state.height,
+            slide,
+            rows,
+            allRows,
+            year,
+            palette,
+            textBox
+          })
+        } catch (error) {
+          console.error(`wrapped: scene "${slide.id}" failed to build`, error)
+          state.current = null
+        }
       }
       /* `has-scene` is what shows the canvas. Without it the stage is hidden
          and the slide's CSS fill is the picture, so a slide nobody has built a
          scene for yet looks exactly as it did before scenes existed. */
       hostRef.current?.classList.toggle('has-scene', state.current !== null)
       state.startedAt = performance.now()
+      state.wake?.()
       state.introMs = reduced ? 0 : (state.current?.introMs ?? 0)
       state.introDone = state.introMs <= 0
       if (state.introDone) onTextShow()
@@ -401,6 +440,7 @@ export default function Stage({
           })
           state.movingAt = performance.now()
           state.reverse = back
+          state.wake?.()
         }
       }
       if (state.transition === null) {
@@ -431,11 +471,31 @@ export default function Stage({
       if (state === null) return
       state.frame = -1
       if (!state.visible) return
-      // Nothing to draw: the slide's CSS fill is the picture. The loop stops
-      // rather than clearing a hidden canvas sixty times a second.
-      if (state.current === null && state.transition === null) return
+      /*
+       * Nothing to draw: the slide's CSS fill is the picture. The loop stops
+       * rather than clearing a hidden canvas sixty times a second - but it
+       * clears once on the way out, because returning straight away leaves the
+       * last scene's final frame sitting in the canvas's buffer, which is what
+       * the next slide was seeing through.
+       */
+      if (state.current === null && state.transition === null) {
+        if (!state.blank) {
+          state.renderer.setRenderTarget(null)
+          state.renderer.clear()
+          state.blank = true
+        }
+        return
+      }
+      state.blank = false
 
       const { renderer, finish } = state
+      /*
+       * The renderer belongs to the host, and a scene may have left it set up
+       * for itself - `closing` turns `autoClear` off to layer two passes. One
+       * scene's leak would otherwise stop every later frame from clearing,
+       * which looks exactly like two slides drawn on top of each other.
+       */
+      renderer.autoClear = true
       let source: Texture
 
       if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
@@ -532,13 +592,24 @@ export default function Stage({
       if (state.visible && state.frame < 0) state.frame = requestAnimationFrame(draw)
     }
     document.addEventListener('visibilitychange', onVisibility)
-    if (live !== null && live.frame < 0) live.frame = requestAnimationFrame(draw)
+    if (live !== null) {
+      live.wake = () => {
+        const state = gl.current
+        if (state !== null && state.visible && state.frame < 0) {
+          state.frame = requestAnimationFrame(draw)
+        }
+      }
+      if (live.frame < 0) live.frame = requestAnimationFrame(draw)
+    }
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       const live = gl.current
-      if (live !== null && live.frame >= 0) {
-        cancelAnimationFrame(live.frame)
-        live.frame = -1
+      if (live !== null) {
+        live.wake = null
+        if (live.frame >= 0) {
+          cancelAnimationFrame(live.frame)
+          live.frame = -1
+        }
       }
     }
   }, [reduced, slide, onTextShow])
