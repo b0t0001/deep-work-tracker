@@ -337,18 +337,25 @@ const course: SceneFactory = (ctx) => {
 
   /* ---------------- frame --------------------------------------------- */
   let skipped = 0
-  const distance = 13 / Math.pow(freeArea(ctx.textBox).scale, 0.5)
+  // Where the text leaves only a narrow column, the table is seen from its
+  // right-hand end, so the scroll recedes from its start into the distance
+  // rather than running out of the frame.
+  const free = freeArea(ctx.textBox)
+  const freeWide =
+    (free.x === 0.5 ? 1 : 2 * Math.min(free.x, 1 - free.x)) * (ctx.width / ctx.height)
+  const turn = freeWide < 1.4 ? 0.85 : 0
+  const distance = (turn > 0 ? 17 : 13) / Math.pow(free.scale, 0.5)
   const roll = new Quaternion()
   const draw = (t: number, still: boolean): void => {
     const at = Math.max(t, skipped)
     time.value = still ? 0 : t
     const d = still ? { orbit: 0, bob: 0 } : drift(t)
     camera.position.set(
-      Math.sin(d.orbit) * distance,
+      Math.sin(turn + d.orbit) * distance,
       distance * (0.42 + d.bob),
-      Math.cos(d.orbit) * distance + 1
+      Math.cos(turn + d.orbit) * distance + 1
     )
-    camera.lookAt(0, 0.9, 0.8)
+    camera.lookAt(turn > 0 ? 3.5 : 0, 0.9, 0.8)
     const u = ease(at, UNROLL_FROM, UNROLL_TO)
     unrolled.value = u
     // The roll travels left, turning as it goes.
