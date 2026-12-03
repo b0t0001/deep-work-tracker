@@ -35,6 +35,7 @@ function labelled(bars: readonly ChartBar[], i: number): boolean {
 function Bars({ bars, lead }: { bars: ChartBar[]; lead: string }): React.JSX.Element {
   const max = Math.max(...bars.map((b) => b.value))
   const gap = bars.length > 20 ? 0.26 : 0.34
+  const peak = bars.findIndex((b) => b.peak === true)
   return (
     <div className="wch wch--bars" style={{ '--wch-cols': bars.length } as React.CSSProperties}>
       <svg
@@ -57,10 +58,39 @@ function Bars({ bars, lead }: { bars: ChartBar[]; lead: string }): React.JSX.Ele
               width={1 - gap}
               height={height}
               fill={bar.peak ? lead : 'rgba(242,244,247,0.22)'}
-              style={{ animationDelay: `${Math.round((i / bars.length) * 420)}ms` }}
+              /* Two delays for two animations: the rise is staggered left to
+                 right, the dim (or, on the peak, the brightening) happens on
+                 every bar at once, at the moment the marker arrives. A single
+                 value would stagger both and the marker would land on a bar
+                 that lights up some way after it. */
+              style={{ animationDelay: `${Math.round((i / bars.length) * 420)}ms, 980ms` }}
             />
           )
         })}
+        {/*
+         * The marker, drawn last so it is over the bars.
+         *
+         * *"A marker then slides from January and lands on the biggest week"*.
+         * It travels in user units - `translateX(n px)` on an SVG child is n
+         * units, and the viewBox is one unit per bar - so it lands on the
+         * peak's own column whatever the bar count or the window width. The
+         * stroke is `non-scaling-stroke`, because `preserveAspectRatio="none"`
+         * stretches the plot horizontally and a plain 0.1-unit rule would be a
+         * hairline at 53 bars and a slab at 12.
+         */}
+        {peak >= 0 && (
+          <line
+            className="wch__sweep"
+            x1={0.5}
+            x2={0.5}
+            y1={0}
+            y2={100}
+            stroke={lead}
+            strokeWidth={3}
+            vectorEffect="non-scaling-stroke"
+            style={{ '--wch-travel': peak } as React.CSSProperties}
+          />
+        )}
       </svg>
       <div className="wch__ticks">
         {bars.map((bar, i) => (
