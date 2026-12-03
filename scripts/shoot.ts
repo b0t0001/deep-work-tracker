@@ -913,7 +913,7 @@ const WRAPPED_SKY: Shot = {
     document.title = 'canvases panel=' + panel + ' story=' + open + ' slide2=' + second
       + ' closed=' + canvases() + ' :: sky opacity=' + dim + ' pointer=' + hits + ' chrome=' + chrome;
   `,
-  note: 'The sky on slide one. One canvas while the story is open, none on slide two, and the panel back after closing.'
+  note: 'The sky and the stage. The panel's cloud goes while the story is open and comes back after; the stage keeps one canvas for the whole story (one renderer, by design), so story=2 is the sky plus the stage and slide2=1 is the stage alone.'
 }
 
 const WRAPPED_SHOTS: Shot[] = [
