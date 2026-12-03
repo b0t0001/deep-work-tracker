@@ -152,7 +152,8 @@ eq('11 PM-1 AM is a moon', peakAtNight(23), true)
 eq('4-6 AM is a moon', peakAtNight(4), true)
 eq('5-7 AM is a sun', peakAtNight(5), false)
 eq('2-4 PM is a sun', peakAtNight(14), false)
-eq('6-8 PM is a sun', peakAtNight(18), false)
+eq('5-7 PM is a sun', peakAtNight(17), false)
+eq('6-8 PM, centred on 7 PM, is a moon', peakAtNight(18), true)
 
 console.log('\ncourse')
 eq('CIS 1200 4 h, MATH 1410 3 h', courseStacks(fixture), [
