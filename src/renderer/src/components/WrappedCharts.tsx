@@ -38,10 +38,15 @@ function Bars({ bars, lead }: { bars: ChartBar[]; lead: string }): React.JSX.Ele
   const peak = bars.findIndex((b) => b.peak === true)
   return (
     <div className="wch wch--bars" style={{ '--wch-cols': bars.length } as React.CSSProperties}>
-      <svg
+      {/*
+       * HTML boxes, not a stretched SVG. The SVG had a viewBox one unit per
+       * bar with preserveAspectRatio="none"; an animated transform on its
+       * rects made Chromium rasterize each at viewBox size (about a pixel
+       * wide) and stretch the bitmap, so every bar was blurred sideways and
+       * stayed that way after the animation. Reported four times.
+       */}
+      <div
         className="wch__plot"
-        viewBox={`0 0 ${bars.length} 100`}
-        preserveAspectRatio="none"
         role="img"
         aria-label={`${bars.length} bars, the largest ${max.toFixed(1)}`}
       >
@@ -50,48 +55,33 @@ function Bars({ bars, lead }: { bars: ChartBar[]; lead: string }): React.JSX.Ele
           // rather than nothing. A true zero stays empty.
           const height = max > 0 && bar.value > 0 ? Math.max(1.5, (bar.value / max) * 100) : 0
           return (
-            <rect
+            <div
               key={`${bar.label}-${i}`}
               className={`wch__bar${bar.peak ? ' is-peak' : ''}`}
-              x={i + gap / 2}
-              y={100 - height}
-              width={1 - gap}
-              height={height}
-              fill={bar.peak ? lead : 'rgba(242,244,247,0.22)'}
               /* Two delays for two animations: the rise is staggered left to
                  right, the dim (or, on the peak, the brightening) happens on
                  every bar at once, at the moment the marker arrives. A single
                  value would stagger both and the marker would land on a bar
                  that lights up some way after it. */
-              style={{ animationDelay: `${Math.round((i / bars.length) * 420)}ms, 980ms` }}
+              style={{
+                height: `${height}%`,
+                margin: `0 ${(gap / 2) * 100}%`,
+                background: bar.peak ? lead : 'rgba(242,244,247,0.22)',
+                animationDelay: `${Math.round((i / bars.length) * 420)}ms, 980ms`
+              }}
             />
           )
         })}
-        {/*
-         * The marker, drawn last so it is over the bars.
-         *
-         * *"A marker then slides from January and lands on the biggest week"*.
-         * It travels in user units - `translateX(n px)` on an SVG child is n
-         * units, and the viewBox is one unit per bar - so it lands on the
-         * peak's own column whatever the bar count or the window width. The
-         * stroke is `non-scaling-stroke`, because `preserveAspectRatio="none"`
-         * stretches the plot horizontally and a plain 0.1-unit rule would be a
-         * hairline at 53 bars and a slab at 12.
-         */}
+        {/* The marker, last so it is over the bars. One column wide and
+            moved by whole columns (translateX in % of its own width), so it
+            lands on the peak whatever the bar count or window width. */}
         {peak >= 0 && (
-          <line
+          <div
             className="wch__sweep"
-            x1={0.5}
-            x2={0.5}
-            y1={0}
-            y2={100}
-            stroke={lead}
-            strokeWidth={3}
-            vectorEffect="non-scaling-stroke"
-            style={{ '--wch-travel': peak } as React.CSSProperties}
+            style={{ '--wch-travel': peak, color: lead } as React.CSSProperties}
           />
         )}
-      </svg>
+      </div>
       <div className="wch__ticks">
         {bars.map((bar, i) => (
           <span

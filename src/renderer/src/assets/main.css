@@ -3953,9 +3953,19 @@ select:focus-visible {
 }
 
 .wch__plot {
-  display: block;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--wch-cols), minmax(0, 1fr));
+  align-items: end;
   width: 100%;
   height: clamp(96px, 17vh, 200px);
+}
+
+/* A grid item's percentage margin resolves against its own column, so the
+   inline margin set per bar is a share of one column, as the SVG gap was. */
+.wch__bar {
+  grid-row: 1;
+  border-radius: 2px 2px 0 0;
 }
 
 /*
@@ -4009,8 +4019,15 @@ select:focus-visible {
    the marker is the journey, and there is nothing to show once it has
    arrived. */
 .wch__sweep {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% / var(--wch-cols));
+  pointer-events: none;
+  background: linear-gradient(currentColor, currentColor) center / 3px 100% no-repeat;
   opacity: 0;
-  transform: translateX(calc(var(--wch-travel) * 1px));
+  transform: translateX(calc(var(--wch-travel) * 100%));
   animation: wch-sweep 980ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
 
@@ -4026,7 +4043,7 @@ select:focus-visible {
     opacity: 0.9;
   }
   100% {
-    transform: translateX(calc(var(--wch-travel) * 1px));
+    transform: translateX(calc(var(--wch-travel) * 100%));
     opacity: 0;
   }
 }
