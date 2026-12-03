@@ -3571,6 +3571,12 @@ select:focus-visible {
   text-align: left;
   cursor: pointer;
 }
+/* The whole slide is this button, so its focus ring was a line across the
+   window. Keyboard users have the arrow keys and the footer's own buttons. */
+.wrapped__advance:focus,
+.wrapped__advance:focus-visible {
+  outline: none;
+}
 
 /*
  * Soft shapes that drift behind the type.
