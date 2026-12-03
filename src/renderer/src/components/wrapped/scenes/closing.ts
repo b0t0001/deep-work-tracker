@@ -374,7 +374,8 @@ const createScene: SceneFactory = (ctx) => {
     const atEnd = t >= total
     const stepIndex = atEnd ? legs : k > 0.5 ? leg + 1 : leg
     if (stepIndex >= steps.length) {
-      drawLabel(`${Math.round(cloud.totalHours).toLocaleString()} h`, `the whole of ${ctx.year}`)
+      // The last step is a span, not a total: the headline already says the hours.
+      drawLabel('1 year', 'across, one galaxy')
     } else {
       drawLabel(powerLabel(steps[stepIndex]), `hours across`)
     }
