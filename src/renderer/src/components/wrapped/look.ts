@@ -50,5 +50,32 @@ export const FINISH = {
   /** Vignette darkening at the corners, 0-1. */
   vignette: 0.35,
   /** Soft glow: brightness above `threshold` bleeds by `strength`. */
-  glow: { threshold: 0.72, strength: 0.45 }
+  glow: { threshold: 0.72, strength: 0.45 },
+  /**
+   * The bloom's second, wide octave: its radius in texels and how much of it
+   * shows beside the tight one. Two radii rather than one is what turns a halo
+   * into light sitting in air, which is the whole of the Rui Huang reference -
+   * one hot source and everything near it hazed by it.
+   */
+  bloom: { radius: 11, wide: 0.7 },
+  /**
+   * Chromatic aberration, in texels at the very corner. Radial and quadratic,
+   * so the centre of the frame - where the type and the hero sit - is clean and
+   * only the edges fringe, which is how a fast lens behaves.
+   */
+  aberration: 2.6,
+  /**
+   * Atmosphere: how far the blacks lift toward `HERO_GLOW`, strongest in the
+   * middle of the frame and where the picture is already lit. It is the gold
+   * thread again rather than a fourth colour, so a scene's one hot light reads
+   * as lighting the air rather than as a sticker on black.
+   */
+  haze: 0.085,
+  /**
+   * Motion blur: how much of the previous two frames is left behind. Taken as a
+   * maximum rather than an average, so a trail only ever adds light - an
+   * average would dim every frame by a third and undo the levels each scene
+   * was tuned at.
+   */
+  trail: 0.45
 } as const
