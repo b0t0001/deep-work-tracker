@@ -823,8 +823,7 @@ function populate(
   state: SceneState,
   labelLayer: HTMLDivElement,
   model: Model,
-  colours: string[],
-  backdrop: boolean
+  colours: string[]
 ): () => void {
   disposeTree(state.content)
   if (state.glow !== null) {
@@ -958,7 +957,7 @@ function populate(
   /* The height ruler is a scale, and a scale with its labels hidden is a
      stray line. Wrapped's sky hides the panel's chrome in CSS; this is the
      one piece of it that lives in the scene. */
-  ruler.visible = !sphere && !backdrop
+  ruler.visible = !sphere
   state.ruler = sphere ? null : ruler
 
   state.content.add(guides, ruler, lines, points)
@@ -1058,12 +1057,6 @@ export interface ConstellationProps {
   /** Hidden projects as JSON text; null is the automatic view. See `projectChoices`. */
   hiddenProjects?: string | null
   onHiddenProjects?: (next: string[] | null) => void
-  /**
-   * Drawn as Wrapped's sky rather than as a panel: the chrome is hidden in CSS
-   * and the wrapper takes no pointer events, so the only thing this flag has
-   * to reach is the height ruler, which is geometry in the scene.
-   */
-  backdrop?: boolean
 }
 
 export default function Constellation({
@@ -1074,8 +1067,7 @@ export default function Constellation({
   accent,
   control,
   hiddenProjects = null,
-  onHiddenProjects,
-  backdrop = false
+  onHiddenProjects
 }: ConstellationProps): React.JSX.Element {
   const hidden = useMemo<string[] | null>(() => {
     if (hiddenProjects === null) return null
@@ -2001,8 +1993,8 @@ export default function Constellation({
     const state = sceneRef.current
     const labelLayer = labelsRef.current
     if (state === null || labelLayer === null) return
-    return populate(state, labelLayer, model, colours, backdrop)
-  }, [model, colours, backdrop])
+    return populate(state, labelLayer, model, colours)
+  }, [model, colours])
 
   /* The look: a material swap on the live cloud, nothing rebuilt. */
   useEffect(() => {

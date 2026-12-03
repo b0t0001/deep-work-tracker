@@ -62,21 +62,6 @@ const Stage = lazy(() => import('./wrapped/Stage'))
  */
 const TEXT_BOX = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 } as const
 
-/*
- * The opening slide's sky is the **real** Constellation, not a second scene.
- *
- * Same lazy chunk the Analytics panel loads, so Wrapped adds no bundle of its
- * own, and the geometry, colours and projection cannot drift from the panel's
- * - which they would the moment there were two scenes to keep in step.
- *
- * Every piece of chrome it carries is hidden in CSS and the whole wrapper is
- * `pointer-events: none`, rather than a `backdrop` flag threaded through
- * 2,300 lines: with no pointer events there is no hover, no wheel, no drag and
- * no legend to click, so the behaviour follows from one declaration instead of
- * ten conditionals in the file this project has lost three builds to.
- */
-const Constellation = lazy(() => import('./Constellation'))
-
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
 export function WrappedCard({
   year,
@@ -153,21 +138,15 @@ function useCountUp(headline: string, duration = 850): string {
 
 export function WrappedStory({
   slides,
-  accent,
   year,
   sessionRows,
-  clock,
-  hiddenProjects,
   onClose
 }: {
   slides: Slide[]
-  accent: string
   /** The year the story is about, for the scenes that say so. */
   year: number
-  /** The payload arrays the sky is built from - see `Constellation` above. */
+  /** Every session, for the scenes that read the history before the year. */
   sessionRows: SessionRow[]
-  clock: number[]
-  hiddenProjects: string | null
   onClose: () => void
 }): React.JSX.Element {
   const [at, setAt] = useState(0)
@@ -264,7 +243,7 @@ export function WrappedStory({
 
   return (
     <div
-      className={`wrapped${at === 0 ? ' has-sky' : ''}`}
+      className="wrapped"
       style={{ '--w-lead': lead, '--w-trail': trail, color: text } as React.CSSProperties}
       role="dialog"
       aria-label="Your year in review"
@@ -295,27 +274,6 @@ export function WrappedStory({
          * Declared in that order and before the content, which has to be
          * last for the drag-region rule.
          */}
-        {/*
-         * The sky, on the opening slide only. Mounting it per slide is also
-         * how the context is released: leaving slide one unmounts the panel,
-         * whose own cleanup calls `forceContextLoss`.
-         */}
-        {at === 0 && (
-          <span className="wrapped__sky">
-            <Suspense fallback={null}>
-              <Constellation
-                sessionRows={sessionRows}
-                clock={clock}
-                from={null}
-                to={null}
-                accent={accent}
-                control={null}
-                hiddenProjects={hiddenProjects}
-                backdrop
-              />
-            </Suspense>
-          </span>
-        )}
         {/*
          * The 3D stage, first so every other layer sits over it. It fills the
          * slide and takes no pointer events, so the click-to-advance surface
