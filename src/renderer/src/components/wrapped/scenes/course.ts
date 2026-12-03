@@ -1,29 +1,27 @@
 /**
- * The course slide: one stack of pages per course, as tall as its hours,
- * drawn in ink on a dark table, their top pages turning over. The top
- * course's pages unroll in front of them as a handscroll in gold mounts,
- * painted with a river town in ink.
+ * The course slide: a 山水 (shan shui) ink landscape, painted in as you
+ * watch and then left breathing. One peak per course, as tall as its hours,
+ * the top course the host mountain in front with the last light on its
+ * summit; the rest recede into paler washes behind it, as distance does in
+ * ink. Mist drifts between them, a cloud crosses the host's waist, a lone
+ * boat crosses the empty water, and the seal goes on last.
  *
- * The nod is Zhang Zeduan's *Along the River During the Qingming Festival*:
- * a long scroll read right to left, a river winding through it, roofs along
- * the banks, an arched bridge, boats - an ink sketch, never a copy.
+ * The nods: Fan Kuan's *Travellers among Mountains and Streams* for the
+ * monumental host peak in front, and Ma Yuan's *Angler on a Wintry Lake* for
+ * the boat on water left empty. Painted, never copied.
  *
- * Arrives by the ink transition. Five draw calls: backdrop, table, pages,
- * scroll, rollers.
+ * What makes it read as ink rather than as grey shapes, all in the shader:
+ * washes darkest at the contour and graded down into mist, pigment pooled at
+ * every wet edge (and at the front of a wash still being laid), a capillary
+ * bleed just outside the contour, layered washes with their own edges,
+ * hemp-fibre texture strokes and moss dots near the ridges, and paper fibre
+ * under everything. The water and sky are left as empty paper.
+ *
+ * Arrives by the ink transition. One draw call.
  */
-import {
-  CylinderGeometry,
-  InstancedMesh,
-  Matrix4,
-  Mesh,
-  PlaneGeometry,
-  Quaternion,
-  ShaderMaterial,
-  BoxGeometry,
-  Vector3
-} from 'three'
+import { Camera, Scene, Vector4 } from 'three'
 import { courseStacks } from '@shared/wrappedScenes/course'
-import { FOG, HAZE, HERO_GLOW, HERO_GOLD } from '../look'
+import { HERO_GLOW, HERO_GOLD } from '../look'
 import type { SceneFactory } from '../scene'
 import {
   GLSL_NOISE,
@@ -31,358 +29,296 @@ import {
   calmUniforms,
   disposeAll,
   drift,
-  ease,
-  frame,
   freeArea,
-  hazeScene,
-  houseCamera,
   shaderColor,
   spectrumAt
 } from '../kitC'
 
 export const transitionIn = 'ink'
 
-const DEPTH = 60
-const SHEET = 0.075
-const MAX_SHEETS = 64
-const TALLEST = 3.2
-const SCROLL_LENGTH = 16
-const SCROLL_WIDTH = 2.8
-const UNROLL_FROM = 700
-const UNROLL_TO = 3600
-const FLIP_EVERY = 3600
-const FLIP_MS = 1100
+const MAX_PEAKS = 6
+/** The host peak's height, as a fraction of the frame, above the water. */
+const TALLEST = 0.6
+const WATER = 0.2
+/** Painting in: the far range, the peaks far to near, texture, light, seal. */
+const PAINTED = 4800
+/** Where the other courses stand, beside the host peak, in frame heights. */
+const BESIDE = [-0.3, 0.26, -0.6, -0.92, -1.25]
 
 const course: SceneFactory = (ctx) => {
-  const stacks = courseStacks(ctx.rows)
+  const stacks = courseStacks(ctx.rows, MAX_PEAKS)
   const most = Math.max(...stacks.map((s) => s.hours), 1e-6)
-  const scene = hazeScene(DEPTH)
-  const camera = houseCamera(ctx.width, ctx.height, ctx.textBox)
+  const free = freeArea(ctx.textBox)
   const pixelRatio = ctx.renderer.getPixelRatio()
   const calm = calmUniforms(ctx.width, ctx.height, ctx.textBox, pixelRatio)
-  const time = { value: 0 }
-  const fog = {
-    haze: { value: shaderColor(HAZE) },
-    fogRange: { value: [FOG.near * DEPTH, FOG.far * DEPTH] }
-  }
-  const fogGlsl = /* glsl */ `
-    uniform vec3 haze; uniform vec2 fogRange;
-    vec3 fogged(vec3 c, float d) { return mix(c, haze, smoothstep(fogRange.x, fogRange.y, d)); }
-  `
+  const aspect = (): number => calm.resolution.value[0] / calm.resolution.value[1]
 
-  /* ---------------- a misty ink landscape far behind -------------------- */
+  // Front to back: the top course nearest and darkest, then by rank, paler.
+  // x is in frame heights from the left edge, so it is set again on resize.
+  const peaks = Array.from({ length: MAX_PEAKS }, () => new Vector4())
+  const depth = new Array<number>(MAX_PEAKS).fill(1)
+  const place = (): void => {
+    stacks.forEach((s, rank) => {
+      const share = s.hours / most
+      const d = rank === 0 ? 0 : 0.3 + (0.55 * (rank - 1)) / Math.max(1, stacks.length - 2)
+      const base = WATER + 0.07 * d
+      peaks[rank].set(
+        free.x * aspect() + (rank === 0 ? 0 : BESIDE[rank - 1]),
+        base,
+        TALLEST * share,
+        0.1 + 0.14 * share
+      )
+      depth[rank] = d
+    })
+  }
+  place()
+
+  const time = { value: 0 }
+  const paint = { value: 0 }
+  const sway = { value: 0 }
+  const uniforms = {
+    ...calm,
+    time,
+    paint,
+    sway,
+    peaks: { value: peaks },
+    depthOf: { value: depth },
+    count: { value: stacks.length },
+    gold: { value: shaderColor(HERO_GOLD) },
+    glow: { value: shaderColor(HERO_GLOW) },
+    seal: { value: spectrumAt(ctx.palette.spectrum, 0, '#b8474a').convertLinearToSRGB() },
+    boatX: { value: free.x }
+  }
+
+  const scene = new Scene()
   scene.add(
     backdrop(
       /* glsl */ `
       precision highp float;
       varying vec2 vUv;
-      uniform vec3 haze;
       ${GLSL_NOISE}
+      uniform float time;
+      uniform float paint;
+      uniform float sway;
+      uniform vec4 peaks[${MAX_PEAKS}];
+      uniform float depthOf[${MAX_PEAKS}];
+      uniform int count;
+      uniform vec3 gold;
+      uniform vec3 glow;
+      uniform vec3 seal;
+      uniform float boatX;
+
+      const vec3 INK = vec3(0.035, 0.036, 0.042);
+      const vec3 MIST = vec3(0.62, 0.6, 0.56);
+      const float WATER = ${WATER.toFixed(3)};
+
+      // Three octaves where five would not show: every peak evaluates its ridge.
+      float fbm3(vec2 p) { return 0.5 * noise(p) + 0.25 * noise(p * 2.03 + 17.0) + 0.125 * noise(p * 4.12 + 51.0) + 0.0625; }
+      float rev(float a, float b) { return clamp((paint - a) / (b - a), 0.0, 1.0); }
+      float line(float d, float w) { return 1.0 - smoothstep(w * 0.5, w, abs(d)); }
+
+      // The contour of peak i at x: a tall body, two shoulders, a ragged ridge.
+      float ridgeOf(vec4 P, float x, float seed) {
+        float u = (x - P.x) / P.w;
+        // Lopsided: a steep face on one side, stepped shoulders on the other.
+        float lean = mod(seed, 2.0) * 2.0 - 1.0;
+        float uu = u * (1.0 + 0.35 * lean * sign(u));
+        float s = max(exp(-pow(abs(uu), 1.3) * 2.8), max(0.62 * exp(-(u - 0.85) * (u - 0.85) * 6.0), 0.48 * exp(-(u + 1.0) * (u + 1.0) * 4.5)));
+        // Stacked boulders up the flanks, then a ridge broken at every scale.
+        s += 0.07 * sin(u * 5.0 + seed * 2.0) * s * (1.0 - s);
+        // A crown of small summits, the way the brush finishes a peak.
+        s += 0.06 * max(0.0, sin(u * 11.0 + seed * 3.0)) * s * s * s;
+        float j = fbm3(vec2(x * 5.0 + seed * 13.0, seed)) - 0.5;
+        float k = noise(vec2(x * 2.2 + seed * 7.0, seed + 3.0)) - 0.5;
+        return P.y + P.z * s + (0.09 * P.z + 0.01) * j * 2.0 + 0.12 * P.z * k * s;
+      }
+
+      // Front-to-back compositing: what is laid so far, and how much still shows through.
+      vec3 acc = vec3(0.0);
+      float T = 1.0;
+      void over(vec3 c, float a) { acc += T * a * c; T *= 1.0 - a; }
+
       void main() {
         float aspect = resolution.x / resolution.y;
-        vec3 c = haze;
-        // Three ridges of wash, paler with distance, as mist would leave them.
-        for (int i = 0; i < 3; i++) {
-          float k = float(i);
-          float ridge = 0.5 + 0.12 * k + 0.12 * fbm(vec2(vUv.x * aspect * (1.4 - 0.3 * k) + k * 5.0, k));
-          float body = smoothstep(ridge + 0.004, ridge - 0.004, vUv.y);
-          float mist = smoothstep(ridge - 0.25, ridge, vUv.y);
-          c = mix(c, vec3(0.10 + 0.035 * (2.0 - k)), body * (0.35 + 0.65 * mist) * 0.9);
+        vec2 p = vec2(vUv.x * aspect, vUv.y);
+        float y = p.y;
+        float fibre = 0.93 + 0.07 * noise(p * vec2(260.0, 90.0)) + 0.04 * noise(p * 40.0);
+
+        // ---- the seal, pressed last, in the free corner ----
+        vec2 sp = (p - vec2(aspect - 0.09, 0.075)) / 0.03;
+        if (max(abs(sp.x), abs(sp.y)) < 1.0) {
+          float carved = step(0.62, hash(floor((sp + 1.0) * 3.5))) * step(max(abs(sp.x), abs(sp.y)), 0.82);
+          float pressed = rev(4400.0, 4650.0) * step(0.18, noise(sp * 9.0));
+          over(seal * 0.85, pressed * (1.0 - carved) * 0.92);
         }
-        c = mix(c, haze, calm() * 0.6);
-        gl_FragColor = vec4(c, 1.0);
+
+        // ---- the near bank and two pines, in front of everything ----
+        float bx = p.x - (aspect - 0.22) - sway * 0.9;
+        if (bx > -0.75 && y < 0.62) {
+          float pr = rev(2700.0, 3700.0);
+          // Pines first, since they stand in front of the bank they grow from:
+          // a gnarled trunk, and tiers of needles brushed outward from it.
+          for (int k = 0; k < 2; k++) {
+            float fk = float(k);
+            vec2 root = vec2(aspect - 0.3 + fk * 0.14 + sway * 0.9, 0.15 - fk * 0.012);
+            float tall = 0.34 - fk * 0.1;
+            vec2 q = p - root;
+            if (abs(q.x) > 0.13 || q.y < -0.01 || q.y > tall + 0.04) continue;
+            float h = clamp(q.y / tall, 0.0, 1.0);
+            float lean = (0.05 * h * h + 0.006 * sin(h * 7.0 + fk)) * (fk * 2.0 - 1.0);
+            float girth = 0.011 * (1.0 - 0.55 * h);
+            float tx = q.x - lean;
+            float bark = 0.75 + 0.25 * step(0.5, noise(vec2(tx * 400.0, q.y * 30.0)));
+            float trunk = (1.0 - smoothstep(girth * 0.7, girth, abs(tx))) * step(0.0, q.y) * step(q.y, tall) * bark;
+            float tiers = 0.0;
+            for (int t = 0; t < 4; t++) {
+              float ft = float(t);
+              float side = mod(ft + fk, 2.0) * 2.0 - 1.0;
+              vec2 c = vec2(lean + side * (0.025 + 0.008 * ft), tall * (0.45 + 0.165 * ft));
+              vec2 e = (q - c) / vec2(0.1 - 0.016 * ft, 0.024);
+              float ragged = length(e) + 0.35 * (noise(q * vec2(25.0, 60.0) + ft * 3.0) - 0.5);
+              float blob = 1.0 - smoothstep(0.55, 1.0, ragged);
+              // Needles: short strokes fanning out, dense at the core, dry at the rim.
+              float needles = smoothstep(0.3, 0.6, noise(vec2((q.x + q.y * 0.5) * 230.0, (q.y - q.x * 0.4) * 45.0 + ft * 5.0)));
+              tiers = max(tiers, blob * mix(0.95, needles, smoothstep(0.15, 0.85, length(e))));
+            }
+            float reach = step(q.y, tall * pr * 1.15);
+            over(INK * fibre, max(trunk, tiers * 0.92) * reach);
+          }
+          float bank = -0.03 + 0.21 * exp(-bx * bx * 6.0) + 0.04 * (fbm(vec2(p.x * 5.0, 4.0)) - 0.5);
+          float dIn = bank - y;
+          float r = rev(2300.0, 3300.0);
+          float front = r * 1.6 - (1.0 - clamp(dIn / 0.12, 0.0, 1.0)) * 0.6 + (noise(p * 7.0) - 0.5) * 0.4;
+          float a = smoothstep(-0.002, 0.002, dIn) * smoothstep(0.0, 0.12, front);
+          float dens = 0.3 + 0.62 * exp(-dIn / 0.03) + 0.35 * exp(-dIn / 0.005)
+            + 0.3 * smoothstep(0.6, 0.75, noise(vec2((p.x + dIn * 0.8) * 70.0, y * 8.0)));
+          over(mix(MIST, INK, clamp(dens, 0.0, 0.97)) * fibre, a);
+        }
+
+        // ---- the peaks, nearest first, each behind its own veil of mist ----
+        for (int i = 0; i < ${MAX_PEAKS}; i++) {
+          if (i >= count || T < 0.02) break;
+          float fi = float(i);
+          float d = depthOf[i];
+          vec4 P = peaks[i];
+          P.x += sway * (0.25 + 0.6 * (1.0 - d));
+          // Mist drifting across the peak's foot, in front of it.
+          float bd = (y - (P.y + 0.06 + 0.12 * P.z)) / 0.1;
+          float band = exp(-bd * bd);
+          float mistN = 0.5;
+          if (band > 0.02) {
+            mistN = fbm3(vec2(p.x * 1.1 - time * 0.000018 * (1.0 + fi * 0.35), y * 6.0 + fi * 3.1));
+            over(MIST * fibre, 0.5 * band * smoothstep(0.38, 0.72, mistN) * rev(0.0, 1200.0));
+          }
+          if (i == 0) {
+            // A cloud across the host peak's waist, drifting: the classic cut.
+            float wd = (y - (P.y + 0.4 * P.z)) / 0.045;
+            float wb = exp(-wd * wd) * (1.0 - smoothstep(P.w * 1.2, P.w * 3.0, abs(p.x - P.x)));
+            if (wb > 0.02) {
+              float wisp = smoothstep(0.42, 0.72, fbm(vec2(p.x * 2.2 - time * 0.00004, y * 10.0 + 2.0)));
+              over(MIST * fibre, 0.85 * wb * wisp * rev(3000.0, 4300.0));
+            }
+          }
+          // Past its shoulders a peak is only its foot, long gone into mist.
+          if (abs(p.x - P.x) > P.w * 2.6) continue;
+          float ridge = ridgeOf(P, p.x, fi + 1.0);
+          float dIn = ridge - y;
+          if (dIn < -0.01 || y < WATER - 0.02) continue;
+          // Painted in summit first, the wash spreading down from it.
+          float start = fi == 0.0 ? 1300.0 : 250.0 + (float(count) - fi) * 260.0;
+          float r = rev(start, start + 1500.0);
+          float v = clamp(dIn / max(P.z, 0.02), 0.0, 1.0);
+          float front = r * 1.7 - v * 1.1 + (noise(p * vec2(5.0, 9.0) + fi) - 0.5) * 0.5;
+          float laid = smoothstep(0.0, 0.1, front);
+          float wetFront = exp(-abs(front) / 0.05) * (1.0 - r);
+          // Coverage: the body, a bleed just outside it, the foot gone into mist.
+          float body = smoothstep(-0.0015, 0.0015, dIn);
+          float bleed = (1.0 - body) * exp(min(dIn, 0.0) / 0.0035) * 0.35 * noise(p * vec2(140.0, 60.0));
+          float foot = smoothstep(P.y - 0.03, P.y + 0.06 + 0.22 * P.z, y + 0.08 * (mistN - 0.5));
+          float a = (body + bleed) * foot * laid * mix(1.0, 0.82, d);
+          // Density: darkest at the contour, graded down; two layered washes, each with an edge.
+          float dens = 0.12 + 0.38 * (1.0 - d) + 0.5 * exp(-dIn / (0.14 * P.z + 0.012));
+          for (int w = 0; w < 2; w++) {
+            float fw = float(w);
+            float n = noise(p * vec2(4.0 + fw * 3.0, 7.0) + fi * 5.0 + fw * 11.0);
+            float edge = n - 0.42 - 0.45 * v;
+            dens += 0.13 * smoothstep(0.0, 0.025, edge) + 0.16 * exp(-abs(edge) / 0.01) * (1.0 - v);
+          }
+          dens += 0.45 * exp(-dIn / 0.0055); // pigment pooled at the wet contour
+          dens += 0.5 * wetFront;
+          // Texture: hemp-fibre strokes down the slopes, moss dots along the ridge.
+          float cr = rev(2600.0 + fi * 120.0, 3900.0);
+          float fibreStroke = smoothstep(0.58, 0.74, noise(vec2((p.x + 0.35 * dIn) * 95.0, y * 7.0 + fi)));
+          dens += 0.55 * fibreStroke * exp(-dIn / (0.25 * P.z + 0.02)) * cr;
+          vec2 cell = floor(p / 0.011);
+          vec2 inCell = fract(p / 0.011) - 0.5;
+          float dotted = step(0.86, hash(cell + fi * 7.0)) * step(length(inCell), 0.28) * step(dIn, 0.045);
+          dens += 0.7 * dotted * cr;
+          // Distance is paleness: far peaks are thinner washes of the same ink.
+          vec3 tone = mix(INK, MIST, 0.15 + 0.62 * d);
+          vec3 c = mix(MIST, tone, clamp(dens, 0.0, 0.96));
+          if (i == 0) {
+            // The last light, on the host summit only.
+            float light = rev(3400.0, 4600.0) * exp(-dIn / 0.01) * smoothstep(0.55, 0.95, (y - P.y) / max(P.z, 0.02));
+            c = mix(c, gold * 0.95, light * 0.75);
+          }
+          over(c * fibre, a);
+        }
+
+        // ---- the far range, barely there ----
+        float farRidge = 0.31 + 0.11 * fbm3(vec2((p.x + sway * 0.15) * 1.4, 7.0));
+        float farIn = farRidge - y;
+        float fa = smoothstep(-0.002, 0.002, farIn) * smoothstep(WATER, 0.33, y) * 0.5 * rev(0.0, 1400.0);
+        over(mix(MIST, INK, 0.3 + 0.25 * exp(-farIn / 0.01)) * fibre, fa);
+
+        // ---- sky and water: empty paper ----
+        vec3 ground = mix(MIST, vec3(0.13, 0.13, 0.14), smoothstep(0.3, 1.0, y));
+        if (count > 0) {
+          vec4 H = peaks[0];
+          vec2 g = (p - vec2(H.x + sway * 0.85, H.y + H.z)) * vec2(1.0, 1.3);
+          ground += glow * 0.16 * exp(-dot(g, g) / 0.03) * rev(3400.0, 4600.0);
+        }
+        if (y < WATER) {
+          ground = mix(MIST * 0.82, MIST * 0.62, smoothstep(WATER, 0.0, y));
+          // A few dry-brush ripples, sparse: the water is mostly left alone.
+          float ry = y * 38.0 + 0.3 * noise(vec2(p.x * 3.0, y * 20.0));
+          float ripple = line(fract(ry) - 0.5, 0.1) * step(0.74, noise(vec2(p.x * 9.0 - time * 0.0002, floor(ry) * 3.7))) * step(0.45, noise(vec2(p.x * 1.3, floor(ry))));
+          ground = mix(ground, INK, ripple * 0.35 * rev(3000.0, 4000.0));
+          // The boat: a hull, a seated angler, a line, gliding.
+          vec2 b = p - vec2(boatX * aspect - 0.5 + time * 0.0000025 + sway * 1.1, 0.13);
+          float hull = step(length(b * vec2(9.0, 70.0)), 1.0) * step(b.y, 0.002);
+          float angler = step(length((b - vec2(0.012, 0.012)) * vec2(1.0, 0.6)), 0.006);
+          float rod = line(b.y - 0.012 - (b.x + 0.005) * 0.55, 0.0016) * step(-0.005, b.x) * step(b.x, 0.07);
+          ground = mix(ground, INK, max(max(hull, angler), rod * 0.8) * rev(3600.0, 4200.0));
+        }
+        vec3 col = acc + T * ground * fibre;
+        col = mix(col, col * 0.38, calm());
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
-      { ...calm, haze: fog.haze }
+      uniforms
     )
   )
+  const camera = new Camera()
 
-  /* ---------------- the table ------------------------------------------ */
-  const table = new Mesh(
-    new PlaneGeometry(DEPTH * 3, DEPTH * 2),
-    new ShaderMaterial({
-      uniforms: { ...fog },
-      vertexShader: /* glsl */ `
-        varying vec3 vW;
-        void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec3 vW;
-        ${fogGlsl}
-        void main() {
-          // Dark lacquer, a faint lift where the light falls.
-          vec3 c = vec3(0.045, 0.04, 0.038) + 0.07 * exp(-dot(vW.xz, vW.xz) * 0.012);
-          gl_FragColor = vec4(fogged(c, distance(vW, cameraPosition)), 1.0);
-        }
-      `
-    })
-  )
-  table.rotation.x = -Math.PI / 2
-  scene.add(table)
-
-  /* ---------------- the stacks ------------------------------------------ */
-  // Top course in the middle, the rest alternating outward by rank.
-  const slotX = (rank: number): number =>
-    rank === 0 ? 0 : (rank % 2 === 1 ? -1 : 1) * Math.ceil(rank / 2) * 2.6
-  const sheetsOf = stacks.map((s) =>
-    Math.max(2, Math.min(MAX_SHEETS, Math.round((0.25 + TALLEST * (s.hours / most)) / SHEET)))
-  )
-  const count = sheetsOf.reduce((a, b) => a + b, 0)
-  const pageGeometry = new BoxGeometry(1.7, SHEET * 0.82, 2.2)
-  const pages = new InstancedMesh(
-    pageGeometry,
-    new ShaderMaterial({
-      uniforms: { ...fog, ...calm },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv; varying vec3 vN; varying vec3 vW;
-        void main() {
-          vUv = uv;
-          vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
-          vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vW = w.xyz;
-          gl_Position = projectionMatrix * viewMatrix * w;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec2 vUv; varying vec3 vN; varying vec3 vW;
-        ${fogGlsl}
-        float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-        void main() {
-          vec3 n = normalize(vN);
-          float lit = 0.55 + 0.45 * max(dot(n, normalize(vec3(-0.4, 0.9, 0.5))), 0.0);
-          vec3 paper = vec3(0.80, 0.76, 0.66) * lit;
-          // An ink outline round every face, its weight wavering like a brush.
-          vec2 e = min(vUv, 1.0 - vUv);
-          float wob = 0.035 + 0.025 * hash(floor(vW.xz * 3.0) + floor(vW.y * 20.0));
-          float ink = 1.0 - smoothstep(wob * 0.6, wob, min(e.x, e.y));
-          // On the top face, a few lines of writing.
-          float lines = step(0.5, n.y) * step(0.2, vUv.x) * step(vUv.x, 0.8) * step(0.18, vUv.y) * step(vUv.y, 0.82)
-            * step(0.55, fract(vUv.y * 9.0)) * step(0.35, hash(vec2(floor(vUv.y * 9.0), floor(vUv.x * 7.0) + floor(vW.y * 40.0))));
-          vec3 c = mix(paper, vec3(0.07, 0.07, 0.08), max(ink, lines * 0.55));
-          gl_FragColor = vec4(fogged(c, distance(vW, cameraPosition)), 1.0);
-        }
-      `
-    }),
-    Math.max(1, count)
-  )
-  pages.count = count
-  const firstSheet: number[] = []
-  const m = new Matrix4()
-  const q = new Quaternion()
-  const up = new Vector3(0, 1, 0)
-  const one = new Vector3(1, 1, 1)
-  let index = 0
-  stacks.forEach((_, rank) => {
-    firstSheet.push(index)
-    for (let k = 0; k < sheetsOf[rank]; k += 1) {
-      // A hand-stacked pile: each sheet a little off square.
-      const j = Math.sin((rank * 97 + k) * 12.9898) * 43758.5453
-      const r = j - Math.floor(j)
-      q.setFromAxisAngle(up, (r - 0.5) * 0.05)
-      m.compose(new Vector3(slotX(rank) + (r - 0.5) * 0.04, SHEET * (k + 0.5), -1.6), q, one)
-      pages.setMatrixAt(index, m)
-      index += 1
-    }
-  })
-  scene.add(pages)
-
-  // The top sheet of each stack turns over now and then, about its left edge.
-  const turnTop = (t: number, still: boolean): void => {
-    stacks.forEach((_, rank) => {
-      const i = firstSheet[rank] + sheetsOf[rank] - 1
-      const phase = still ? 0 : (t + rank * 1300) % FLIP_EVERY
-      // Lifted at its right edge and laid back down, as a hand riffles a pile.
-      const turn = Math.sin(ease(phase, 0, FLIP_MS) * Math.PI) * 1.2
-      const x0 = slotX(rank) - 0.85
-      const top = SHEET * (sheetsOf[rank] - 0.5)
-      q.setFromAxisAngle(new Vector3(0, 0, 1), turn)
-      const offset = new Vector3(0.85, 0, 0).applyQuaternion(q)
-      m.compose(new Vector3(x0 + offset.x, top + offset.y + Math.sin(turn) * 0.15, -1.6), q, one)
-      pages.setMatrixAt(i, m)
-    })
-    pages.instanceMatrix.needsUpdate = true
-  }
-
-  /* ---------------- the handscroll ------------------------------------- */
-  const unrolled = { value: 0 }
-  const seal = spectrumAt(ctx.palette.spectrum, 0, '#b8474a').convertLinearToSRGB()
-  const scroll = new Mesh(
-    new PlaneGeometry(SCROLL_LENGTH, SCROLL_WIDTH),
-    new ShaderMaterial({
-      uniforms: {
-        ...fog,
-        ...calm,
-        time,
-        unrolled,
-        gold: { value: shaderColor(HERO_GOLD) },
-        seal: { value: seal },
-        aspect: { value: SCROLL_LENGTH / SCROLL_WIDTH }
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv; varying vec3 vW;
-        void main() { vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec2 vUv; varying vec3 vW;
-        uniform float unrolled; uniform vec3 gold; uniform vec3 seal; uniform float aspect;
-        ${GLSL_NOISE}
-        ${fogGlsl}
-        float line(float d, float w) { return 1.0 - smoothstep(w * 0.5, w, abs(d)); }
-        void main() {
-          // Read right to left: x is how far along the scroll from its start.
-          float x = 1.0 - vUv.x;
-          if (x > unrolled) discard;
-          float y = vUv.y;
-          vec2 p = vec2(x * aspect, y);
-          vec3 c = vec3(0.84, 0.80, 0.69);
-          c *= 0.94 + 0.08 * fbm(p * vec2(1.5, 6.0));
-          float ink = 0.0;
-          // Distant hills in a pale wash along the top.
-          float ridge = 0.74 + 0.1 * fbm(vec2(p.x * 1.3, 2.0));
-          ink = max(ink, smoothstep(ridge, ridge + 0.02, y) * (1.0 - smoothstep(0.86, 0.9, y)) * 0.22);
-          // The river, winding the length of the scroll, with ripple strokes.
-          float river = 0.42 + 0.1 * sin(p.x * 0.55) + 0.04 * sin(p.x * 1.7 + 1.0);
-          float inRiver = 1.0 - smoothstep(0.075, 0.085, abs(y - river));
-          ink = max(ink, inRiver * (0.12 + 0.12 * fbm(p * vec2(1.0, 4.0))));
-          ink = max(ink, inRiver * line(fract(p.x * 1.6 + y * 3.0 + noise(p * 4.0)) - 0.5, 0.06) * 0.35 * step(0.5, noise(p * vec2(2.0, 9.0))));
-          ink = max(ink, line(y - river - 0.085, 0.012) * 0.8);
-          ink = max(ink, line(y - river + 0.085, 0.012) * 0.8);
-          // Roofs along both banks: low gables, packed like a market street.
-          for (int side = 0; side < 2; side++) {
-            float s = float(side) * 2.0 - 1.0;
-            float cell = floor(p.x * 2.2 + float(side) * 0.5);
-            float fx = fract(p.x * 2.2 + float(side) * 0.5);
-            float has = step(0.4, hash(vec2(cell, float(side))));
-            float base = river + s * 0.12 + (s > 0.0 ? 0.0 : -0.11);
-            float h = 0.05 + 0.035 * hash(vec2(cell, 5.0 + float(side)));
-            float span = step(0.12, fx) * step(fx, 0.88);
-            // An upturned eave: a brush line that lifts at both ends.
-            float eaveY = base + h + 0.05 * pow(abs(fx - 0.5) * 2.0, 3.0);
-            float eave = line(y - eaveY, 0.014) * span;
-            float wall = step(base, y) * step(y, base + h) * step(0.2, fx) * step(fx, 0.8);
-            float posts = wall * (line(fx - 0.24, 0.02) + line(fx - 0.76, 0.02));
-            ink = max(ink, has * max(max(eave, posts * 0.8), wall * 0.12));
-          }
-          // The arched bridge, where the river is busiest.
-          vec2 b = p - vec2(aspect * 0.52, river - 0.02);
-          ink = max(ink, line(length(b * vec2(0.55, 1.0)) - 0.13, 0.016) * step(-0.02, b.y));
-          // Boats and little figures: dots of ink on the water and the banks.
-          ink = max(ink, inRiver * step(0.995, hash(floor(p * vec2(4.0, 40.0)))) * 0.9);
-          // Willows: soft dark blots between the houses.
-          ink = max(ink, smoothstep(0.62, 0.78, fbm(p * vec2(2.2, 7.0) + 9.0)) * 0.55 * step(0.2, y) * step(y, 0.72));
-          // A column of title at the start, and the seal beside it.
-          float title = step(0.025, x) * step(x, 0.032) * step(0.3, y) * step(y, 0.78) * step(0.35, fract(y * 14.0));
-          ink = max(ink, title * 0.9);
-          vec3 col = mix(c, vec3(0.06, 0.06, 0.07), ink);
-          float stamp = step(abs(x - 0.05) * aspect, 0.06) * step(abs(y - 0.3), 0.06);
-          col = mix(col, seal * 0.85, stamp * (0.7 + 0.3 * noise(p * 60.0)));
-          // Gold silk mounting along both long edges.
-          float mount = step(y, 0.09) + step(0.91, y);
-          vec3 silk = gold * (0.75 + 0.25 * step(0.5, fract((p.x + y) * 6.0)) * step(0.5, fract((p.x - y) * 6.0)));
-          col = mix(col, silk, min(mount, 1.0));
-          col = mix(col, col * 0.4, calm());
-          gl_FragColor = vec4(fogged(col, distance(vW, cameraPosition)), 1.0);
-        }
-      `
-    })
-  )
-  scroll.rotation.x = -Math.PI / 2
-  scroll.position.set(0, 0.02, 2.3)
-  scene.add(scroll)
-
-  // Two gold rollers: the stick it starts from, and the roll still to unroll.
-  const rollerGeometry = new CylinderGeometry(0.2, 0.2, SCROLL_WIDTH + 0.4, 24)
-  rollerGeometry.rotateX(Math.PI / 2)
-  const rollers = new InstancedMesh(
-    rollerGeometry,
-    new ShaderMaterial({
-      uniforms: {
-        gold: { value: shaderColor(HERO_GOLD) },
-        glow: { value: shaderColor(HERO_GLOW) },
-        ...fog
-      },
-      vertexShader: /* glsl */ `
-        varying vec3 vN; varying vec3 vW;
-        void main() {
-          vN = normalize(mat3(modelMatrix * instanceMatrix) * normal);
-          vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vW = w.xyz;
-          gl_Position = projectionMatrix * viewMatrix * w;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        precision highp float;
-        varying vec3 vN; varying vec3 vW;
-        uniform vec3 gold; uniform vec3 glow;
-        ${fogGlsl}
-        void main() {
-          vec3 n = normalize(vN);
-          vec3 v = normalize(cameraPosition - vW);
-          float d = max(dot(n, normalize(vec3(-0.3, 1.0, 0.6))), 0.0);
-          float spec = pow(max(dot(reflect(-v, n), normalize(vec3(-0.3, 1.0, 0.6))), 0.0), 24.0);
-          vec3 c = gold * (0.35 + 0.65 * d) + glow * spec * 0.8;
-          gl_FragColor = vec4(fogged(c, distance(vW, cameraPosition)), 1.0);
-        }
-      `
-    }),
-    2
-  )
-  const startX = SCROLL_LENGTH / 2
-  m.compose(new Vector3(startX + 0.15, 0.2, 2.3), new Quaternion(), new Vector3(0.7, 1, 0.7))
-  rollers.setMatrixAt(0, m)
-  scene.add(rollers)
-
-  /* ---------------- frame --------------------------------------------- */
   let skipped = 0
-  // Where the text leaves only a narrow column, the table is seen from its
-  // right-hand end, so the scroll recedes from its start into the distance
-  // rather than running out of the frame.
-  const free = freeArea(ctx.textBox)
-  const freeWide =
-    (free.x === 0.5 ? 1 : 2 * Math.min(free.x, 1 - free.x)) * (ctx.width / ctx.height)
-  const turn = freeWide < 1.4 ? 0.85 : 0
-  const distance = (turn > 0 ? 17 : 13) / Math.pow(free.scale, 0.5)
-  const roll = new Quaternion()
   const draw = (t: number, still: boolean): void => {
-    const at = Math.max(t, skipped)
+    paint.value = Math.max(t, skipped)
     time.value = still ? 0 : t
-    const d = still ? { orbit: 0, bob: 0 } : drift(t)
-    camera.position.set(
-      Math.sin(turn + d.orbit) * distance,
-      distance * (0.42 + d.bob),
-      Math.cos(turn + d.orbit) * distance + 1
-    )
-    camera.lookAt(turn > 0 ? 3.5 : 0, 0.9, 0.8)
-    const u = ease(at, UNROLL_FROM, UNROLL_TO)
-    unrolled.value = u
-    // The roll travels left, turning as it goes.
-    const x = startX - u * SCROLL_LENGTH
-    roll.setFromAxisAngle(new Vector3(0, 0, 1), (u * SCROLL_LENGTH) / 0.2)
-    const radius = 1 - 0.45 * u
-    m.compose(
-      new Vector3(x - 0.2 * radius, 0.2 * radius, 2.3),
-      roll,
-      new Vector3(radius, 1, radius)
-    )
-    rollers.setMatrixAt(1, m)
-    rollers.instanceMatrix.needsUpdate = true
-    turnTop(at - UNROLL_TO, still)
+    sway.value = still ? 0 : drift(t).orbit * 0.4
     ctx.renderer.render(scene, camera)
   }
 
   return {
     introMs: 0,
     frame: (t) => draw(t, false),
-    still: () => draw(UNROLL_TO + 500, true),
+    still: () => draw(PAINTED, true),
     skipIntro: () => {
-      skipped = UNROLL_TO
+      skipped = PAINTED
     },
     resize: (width, height) => {
-      frame(camera, width, height, ctx.textBox)
       calm.resolution.value = [width * pixelRatio, height * pixelRatio]
+      place()
     },
     dispose: () => disposeAll(scene)
   }

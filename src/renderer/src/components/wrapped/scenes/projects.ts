@@ -1,413 +1,619 @@
 /**
- * Projects: a skyline, one tower per project of the year, as tall as its
- * hours. The tallest stands at the end of the avenue in gold - Metropolis's
- * New Tower of Babel - and a drone flies down the avenue and lands on it.
+ * Projects: a megastructure district. One tower complex per project of the
+ * year, as tall as its hours - a core, setback shafts, fins and a mast, every
+ * face plated, ribbed and studded with thousands of lights. The tallest stands
+ * at the end of the avenue and its crown is the one hot light in the haze; the
+ * camera tears down the avenue at it and settles looking up.
  *
- * The nod is Lang's *Metropolis* (1927): stepped Art Deco setbacks, ribbed
- * pilasters, towers lit from the street, searchlights, a silver monochrome
- * with one thread of gold.
+ * The look is Rui Huang's: enormous scale, dense detail, near-monochrome steel
+ * in haze, one hot light. Everything dense is instanced.
  *
- * Draw calls: towers 1, ground 1, beams 1, drone 2.
+ * Draw calls: sky 1, ground 1, structure 1, lamps 1, traffic 1, core glow 1,
+ * light shaft 1.
  */
 import {
   AdditiveBlending,
+  BackSide,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CatmullRomCurve3,
   CylinderGeometry,
-  DoubleSide,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
-  MeshBasicMaterial,
-  Object3D,
   PlaneGeometry,
   Points,
   ShaderMaterial,
+  SphereGeometry,
   Vector3
 } from 'three'
 import { skyline } from '@shared/wrappedScenes/projects'
-import { HERO_GLOW, HERO_GOLD } from '../look'
+import { HERO_GLOW, HERO_GOLD, HAZE } from '../look'
 import type { SceneFactory } from '../scene'
-import { FOG_GLSL, disposeAll, drift, fogUniforms, lin, skyDome, smooth, stage } from '../kitB'
+import { disposeAll, drift, lin, stage } from '../kitB'
 
-/** The tallest tower, in world units. */
-const TALLEST = 20
-/** Avenue spacing between tower rows. */
-const ROW = 3.8
-/** The drone's flight, then the camera settling. */
-const FLIGHT_MS = 3400
-const SETTLE_MS = 1600
-const BEAMS = 5
-const BEAM_LEN = 70
+/** The tallest complex, in world units: a city block is about 10. */
+const TALLEST = 130
+const AVENUE = 16
+const PITCH = 30
+const FLIGHT_MS = 2600
+const MAX_GREEBLES = 9000
+const MAX_LAMPS = 9000
+const TRAFFIC = 2400
 
-const TOWER_VERT = /* glsl */ `
+/** Haze with light scattered round the hot light, shared by every shader. */
+const ATMOS_GLSL = /* glsl */ `
+uniform vec3 uHaze;
+uniform vec3 uScatter;
+uniform vec3 uSun;
+uniform vec2 uFog;
+vec3 atmos(vec3 c, vec3 world) {
+  vec3 ray = world - cameraPosition;
+  float depth = length(ray);
+  vec3 v = ray / depth;
+  float s = max(dot(v, normalize(uSun - cameraPosition)), 0.0);
+  vec3 fogc = uHaze + uScatter * (pow(s, 24.0) * 0.9 + pow(s, 6.0) * 0.06);
+  // Distance haze, thicker near the ground.
+  float f = smoothstep(uFog.x, uFog.y, depth);
+  f = max(f, (1.0 - exp(-depth * 0.0035)) * exp(-max(world.y, 0.0) / 45.0));
+  return mix(c, fogc, clamp(f, 0.0, 1.0));
+}
+`
+
+const BLOCK_VERT = /* glsl */ `
 attribute float aHero;
+attribute float aKind;
 attribute float aSeed;
 attribute float aTop;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vHero;
+varying float vKind;
 varying float vSeed;
 varying float vTop;
-varying float vDepth;
 void main() {
   mat4 m = modelMatrix * instanceMatrix;
   vec4 w = m * vec4(position, 1.0);
   vNormal = normalize(mat3(m) * normal);
   vWorld = w.xyz;
   vHero = aHero;
+  vKind = aKind;
   vSeed = aSeed;
   vTop = aTop;
-  vec4 mv = viewMatrix * w;
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
+  gl_Position = projectionMatrix * viewMatrix * w;
 }
 `
 
-const TOWER_FRAG = /* glsl */ `
-uniform vec3 uStone;
+const BLOCK_FRAG = /* glsl */ `
+uniform vec3 uSteel;
 uniform vec3 uWindow;
-uniform vec3 uGold;
 uniform vec3 uGlow;
-uniform vec3 uKey;
+uniform vec3 uHot;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying float vHero;
+varying float vKind;
 varying float vSeed;
 varying float vTop;
-varying float vDepth;
-${FOG_GLSL}
+${ATMOS_GLSL}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
   vec3 n = normalize(vNormal);
-  float key = 0.25 + 0.75 * max(dot(n, uKey), 0.0);
-  float h = vWorld.y / vTop;
-  // Lit from the street, as Metropolis's towers are: bright feet, dark crowns.
-  float street = 0.5 * exp(-h * 2.6);
-  vec3 body = mix(uStone, uGold * 0.75, vHero);
-  vec3 col = body * (0.16 * key + street);
-  if (abs(n.y) < 0.5) {
-    float u = abs(n.x) > 0.5 ? vWorld.z : vWorld.x;
-    vec2 cell = vec2(u * 4.2, vWorld.y * 3.0);
-    vec2 f = fract(cell);
-    float win = step(0.28, f.x) * step(f.x, 0.72) * step(0.22, f.y) * step(f.y, 0.78);
-    // Pilasters: every fourth column is a rib, not a window.
-    float rib = step(2.0, mod(floor(cell.x), 3.0));
-    float lit = step(0.58, hash(floor(cell) + vSeed * 13.7));
-    vec3 light = mix(uWindow, uGlow, vHero);
-    col = mix(col, light * (0.3 + 0.9 * lit), win * (1.0 - rib) * (0.08 + 0.92 * lit) * (0.45 + 0.55 * vHero + 0.4 * exp(-h * 2.0)));
-    col *= 1.0 - 0.35 * rib;
-  } else {
-    col *= 1.15;
+  vec3 v = normalize(cameraPosition - vWorld);
+  vec3 l = normalize(uSun - vWorld);
+  float side = step(abs(n.y), 0.5);
+  float u = abs(n.x) > 0.5 ? vWorld.z : vWorld.x;
+  vec2 face = vec2(u, vWorld.y);
+  // Plating: panels of slightly different steel, dark seams between them.
+  vec2 cell = floor(face / vec2(3.2, 2.4));
+  vec2 seam = abs(fract(face / vec2(3.2, 2.4)) - 0.5);
+  float plate = 0.75 + 0.5 * hash(cell + vSeed);
+  float seams = smoothstep(0.47, 0.5, max(seam.x, seam.y));
+  vec3 steel = uSteel * plate * (1.0 - 0.55 * seams);
+  // Light: the hot light (falling off with distance), a cool sky above, and
+  // a rim where a face turns away from the camera towards the light.
+  float d = distance(uSun, vWorld);
+  float hot = max(dot(n, l), 0.0) * 2600.0 / (d * d + 900.0);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0) * max(dot(-v, l), 0.0) * 0.6;
+  vec3 col = steel * (0.05 + 0.08 * max(n.y, 0.0) + 0.04 * (1.0 - abs(n.y)))
+    + steel * uHot * (hot + rim);
+  if (abs(vKind - 1.0) > 0.5 && side > 0.5) {
+    // Window bands: one floor in three, a quarter of the bays lit.
+    float floorY = vWorld.y / 3.6;
+    float band = step(0.62, fract(floorY)) * step(fract(floorY), 0.9);
+    vec2 bay = vec2(floor(u / 1.6), floor(floorY));
+    float lit = step(0.74, hash(bay + vSeed * 7.3));
+    float bayEdge = step(0.15, fract(u / 1.6));
+    vec3 win = mix(uWindow, uGlow * 1.3, vHero);
+    col += win * band * bayEdge * lit * (0.55 + 0.45 * hash(bay.yx));
+    // Ribs: every eighth panel column stands proud and darker.
+    col *= 1.0 - 0.4 * step(7.0, mod(floor(u / 3.2) + vSeed, 8.0));
   }
-  // The hero's crown and spire burn.
-  col += uGlow * vHero * smoothstep(0.82, 1.05, h) * 0.9;
-  gl_FragColor = vec4(haze(col, vDepth), 1.0);
+  // The hero's crown is the hot light itself.
+  col += uGlow * vHero * smoothstep(0.88, 0.99, vWorld.y / vTop) * 2.2;
+  gl_FragColor = vec4(atmos(col, vWorld), 1.0);
   #include <colorspace_fragment>
 }
 `
 
 const GROUND_VERT = /* glsl */ `
 varying vec3 vWorld;
-varying float vDepth;
 void main() {
   vec4 w = modelMatrix * vec4(position, 1.0);
   vWorld = w.xyz;
-  vec4 mv = viewMatrix * w;
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
+  gl_Position = projectionMatrix * viewMatrix * w;
 }
 `
 
 const GROUND_FRAG = /* glsl */ `
-uniform vec3 uLine;
-uniform vec3 uGlow;
-uniform float uTime;
-uniform float uLength;
-uniform vec3 uHorizon;
+uniform vec3 uHot;
+uniform float uAvenue;
 varying vec3 vWorld;
-varying float vDepth;
-${FOG_GLSL}
+${ATMOS_GLSL}
 void main() {
-  vec3 col = uHaze * 1.4;
-  // A faint street grid.
-  vec2 g = abs(fract(vWorld.xz / ${ROW.toFixed(1)} + 0.5) - 0.5);
-  float grid = 1.0 - smoothstep(0.0, 0.025, min(g.x, g.y));
-  col += uLine * grid * 0.05;
-  // The avenue: two lanes of light running to the tower.
-  float lane = exp(-pow((abs(vWorld.x) - 0.55) * 9.0, 2.0));
-  float on = step(vWorld.z, uLength) * step(-1.5, vWorld.z);
-  float dash = 0.55 + 0.45 * step(0.5, fract(vWorld.z * 0.35 + uTime * 0.0006 * sign(vWorld.x)));
-  col += uLine * lane * on * dash * 0.35;
-  // The pool of light at the foot of the tower.
-  col += uGlow * exp(-dot(vWorld.xz, vWorld.xz) * 0.06) * 0.22;
-  // Far ground melts into the horizon band rather than into black, so the
-  // plane's edge never shows.
-  gl_FragColor = vec4(mix(col, uHorizon, smoothstep(uFog.x, uFog.y, vDepth)), 1.0);
+  vec3 v = normalize(vWorld - cameraPosition);
+  vec3 l = normalize(uSun - vWorld);
+  // Wet deck: dark, with the hot light smeared along it.
+  float spec = pow(max(dot(reflect(v, vec3(0.0, 1.0, 0.0)), l), 0.0), 60.0);
+  vec2 g = abs(fract(vWorld.xz / 6.0) - 0.5);
+  float grid = smoothstep(0.47, 0.5, max(g.x, g.y));
+  vec3 col = vec3(0.012, 0.014, 0.018) * (1.0 + grid * 0.6) + uHot * spec * 0.9;
+  float lane = step(abs(vWorld.x), uAvenue) * smoothstep(0.42, 0.5, abs(fract(vWorld.x / 4.0) - 0.5));
+  col += vec3(0.05, 0.055, 0.065) * lane;
+  gl_FragColor = vec4(atmos(col, vWorld), 1.0);
   #include <colorspace_fragment>
 }
 `
 
-const BEAM_VERT = /* glsl */ `
-varying float vAlong;
-varying float vEdge;
-varying float vDepth;
+const SKY_FRAG = /* glsl */ `
+uniform vec3 uHaze;
+uniform vec3 uScatter;
+uniform vec3 uSun;
+varying vec3 vDir;
 void main() {
-  vAlong = position.y / ${BEAM_LEN.toFixed(1)};
-  mat4 m = modelMatrix * instanceMatrix;
-  vec4 mv = viewMatrix * m * vec4(position, 1.0);
-  vec3 nv = normalize(mat3(viewMatrix) * mat3(m) * normal);
-  vEdge = abs(dot(nv, normalize(-mv.xyz)));
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const BEAM_FRAG = /* glsl */ `
-uniform vec3 uBeam;
-uniform float uFade;
-varying float vAlong;
-varying float vEdge;
-varying float vDepth;
-${FOG_GLSL}
-void main() {
-  float a = pow(1.0 - vAlong, 1.3) * smoothstep(0.0, 0.08, vAlong) * pow(vEdge, 3.0) * 0.06 * uFade;
-  a *= 1.0 - smoothstep(uFog.x, uFog.y * 1.4, vDepth);
-  gl_FragColor = vec4(uBeam * a, 1.0);
+  vec3 l = normalize(uSun - cameraPosition);
+  float s = max(dot(normalize(vDir), l), 0.0);
+  float horizon = exp(-abs(vDir.y) * 5.0);
+  vec3 col = uHaze * (1.0 + 1.2 * horizon) + uScatter * (pow(s, 24.0) * 0.9 + pow(s, 6.0) * 0.06);
+  gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
 }
 `
 
-const LIGHT_VERT = /* glsl */ `
+const SKY_VERT = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  // Centred on the camera and drawn at the far plane: a sky, not a ball.
+  vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+  gl_Position = p.xyww;
+}
+`
+
+const LAMP_VERT = /* glsl */ `
 attribute vec3 color;
-attribute float phase;
-uniform float uTime;
+attribute float size;
+attribute float blink;
 uniform float uScale;
+uniform float uTime;
 varying vec3 vColor;
-varying float vOn;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vColor = color;
-  vOn = 0.35 + 0.65 * step(0.75, fract(uTime * 0.0011 + phase));
-  gl_PointSize = clamp(uScale / max(0.1, -mv.z), 2.0, 22.0);
+  float on = blink > 0.0 ? step(0.82, fract(uTime * 0.0008 + blink)) : 1.0;
+  float depth = max(1.0, -mv.z);
+  // Haze swallows the far lamps.
+  vColor = color * on * exp(-depth * 0.0018);
+  gl_PointSize = clamp(size * uScale / depth, 1.2, 14.0);
   gl_Position = projectionMatrix * mv;
 }
 `
 
-const LIGHT_FRAG = /* glsl */ `
+const LAMP_FRAG = /* glsl */ `
 varying vec3 vColor;
-varying float vOn;
 void main() {
   float r = length(gl_PointCoord * 2.0 - 1.0);
   if (r > 1.0) discard;
-  float a = (1.0 - smoothstep(0.25, 0.35, r) + exp(-r * r * 6.0) * 0.5) * vOn;
-  gl_FragColor = vec4(mix(vColor, vec3(1.0), 0.3 * (1.0 - r)) * a, 1.0);
+  float a = 1.0 - smoothstep(0.2, 0.45, r) + exp(-r * r * 5.0) * 0.4;
+  gl_FragColor = vec4(vColor * a, 1.0);
   #include <colorspace_fragment>
 }
 `
 
+const TRAFFIC_VERT = /* glsl */ `
+attribute vec3 color;
+attribute vec3 lane;
+uniform float uScale;
+uniform float uTime;
+uniform float uLength;
+varying vec3 vColor;
+void main() {
+  // lane: x, height, speed (signed); position.z holds the phase.
+  float z = mod(position.z + uTime * lane.z * 0.001, uLength) - 40.0;
+  vec4 mv = modelViewMatrix * vec4(lane.x, lane.y, z, 1.0);
+  float depth = max(1.0, -mv.z);
+  vColor = color * exp(-depth * 0.002);
+  gl_PointSize = clamp(0.5 * uScale / depth, 1.2, 9.0);
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+const GLOW_VERT = /* glsl */ `
+uniform float uScale;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_PointSize = clamp(38.0 * uScale / max(1.0, -mv.z), 24.0, 900.0);
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+const GLOW_FRAG = /* glsl */ `
+uniform vec3 uGlow;
+void main() {
+  float r = length(gl_PointCoord * 2.0 - 1.0);
+  if (r > 1.0) discard;
+  float a = exp(-r * r * 9.0) * 1.6 + exp(-r * 3.2) * 0.35;
+  gl_FragColor = vec4(mix(uGlow, vec3(1.0), exp(-r * r * 40.0)) * a * (1.0 - r), 1.0);
+  #include <colorspace_fragment>
+}
+`
+
+const SHAFT_VERT = /* glsl */ `
+varying float vAlong;
+varying float vEdge;
+void main() {
+  vAlong = uv.y;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vEdge = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
+  gl_Position = projectionMatrix * mv;
+}
+`
+
+const SHAFT_FRAG = /* glsl */ `
+uniform vec3 uGlow;
+varying float vAlong;
+varying float vEdge;
+void main() {
+  float a = pow(vEdge, 3.0) * pow(1.0 - vAlong, 1.5) * 0.22;
+  gl_FragColor = vec4(uGlow * a, 1.0);
+  #include <colorspace_fragment>
+}
+`
+
+/** A seeded random, so the district is the same city every time it opens. */
+function rng(seed: number): () => number {
+  let s = seed
+  return () => {
+    s = (s * 16807) % 2147483647
+    return (s - 1) / 2147483646
+  }
+}
+
+interface Block {
+  x: number
+  y: number
+  z: number
+  w: number
+  h: number
+  d: number
+  hero: number
+  kind: number
+  seed: number
+  top: number
+}
+
 const scene: SceneFactory = (ctx) => {
   const st = stage(ctx)
-  let height = ctx.height
+  const rand = rng(11)
   const towers = skyline(ctx.rows)
   if (towers.length === 0) towers.push({ name: '', hours: 1 })
   const max = towers[0].hours
 
-  // Tallest at the end of the avenue; the rest alternate sides towards the
-  // camera, the bigger ones nearest it, so the avenue climbs to the hero.
-  const tiers: Array<{
-    x: number
-    z: number
-    w: number
-    y0: number
-    h: number
-    hero: number
-    top: number
-    seed: number
-  }> = []
+  // The complexes: the tallest at the end of the avenue, the rest down both
+  // sides, largest nearest it, so the avenue climbs to the hero.
+  const blocks: Block[] = []
   let length = 0
+  let heroTop = 0
   towers.forEach((t, i) => {
-    const H = Math.max(0.8, (t.hours / max) * TALLEST)
+    const H = Math.max(6, (t.hours / max) * TALLEST)
+    const F = 9 + 10 * Math.sqrt(t.hours / max)
     const hero = i === 0 ? 1 : 0
     const k = Math.ceil(i / 2)
     const side = i % 2 === 1 ? -1 : 1
-    const x = i === 0 ? 0 : side * (3.3 + ((i * 37) % 7) * 0.08)
-    const z = i === 0 ? 0 : 3.2 + (k - 1) * ROW
+    const x = hero ? 0 : side * (AVENUE + F / 2 + rand() * 4)
+    const z = hero ? -F / 2 : 18 + (k - 1) * PITCH + rand() * 6
     length = Math.max(length, z)
-    const w = i === 0 ? 2.6 : 1.7 + ((i * 53) % 5) * 0.1
-    const spire = H > 3 ? Math.min(0.3 * H, 4) : 0
-    const top = H + spire
-    const seed = i + 1
-    // Setbacks: base, middle, crown, spire.
-    tiers.push({ x, z, w, y0: 0, h: 0.62 * H, hero, top, seed })
-    tiers.push({ x, z, w: 0.78 * w, y0: 0.62 * H, h: 0.24 * H, hero, top, seed })
-    tiers.push({ x, z, w: 0.52 * w, y0: 0.86 * H, h: 0.14 * H, hero, top, seed })
-    if (spire > 0) tiers.push({ x, z, w: 0.1 * w, y0: H, h: spire, hero, top, seed })
-  })
-  const heroTop = tiers.filter((t) => t.hero === 1).reduce((a, t) => Math.max(a, t.y0 + t.h), 0)
-  const depth = length + 60
-
-  const box = new BoxGeometry(1, 1, 1)
-  box.translate(0, 0.5, 0)
-  const fog = fogUniforms(depth)
-  const towerMat = new ShaderMaterial({
-    vertexShader: TOWER_VERT,
-    fragmentShader: TOWER_FRAG,
-    uniforms: {
-      ...fog,
-      uStone: { value: lin('#8d94a1') },
-      uWindow: { value: lin('#e3e9f2') },
-      uGold: { value: lin(HERO_GOLD) },
-      uGlow: { value: lin(HERO_GLOW) },
-      uKey: { value: new Vector3(-0.6, 0.45, 0.65).normalize() }
+    const mast = H > 20 ? H * 0.22 : 0
+    const top = H + mast
+    if (hero) heroTop = top
+    const seed = i * 3.7 + 1
+    const add = (bx: number, bz: number, w: number, h: number, d: number): void => {
+      blocks.push({ x: x + bx, y: 0, z: z + bz, w, h, d, hero, kind: 0, seed, top })
     }
-  })
-  const city = new InstancedMesh(box, towerMat, tiers.length)
-  const heroA = new Float32Array(tiers.length)
-  const seedA = new Float32Array(tiers.length)
-  const topA = new Float32Array(tiers.length)
-  const m = new Matrix4()
-  tiers.forEach((t, i) => {
-    m.makeScale(t.w, t.h, t.w).setPosition(t.x, t.y0, t.z)
-    city.setMatrixAt(i, m)
-    heroA[i] = t.hero
-    seedA[i] = t.seed
-    topA[i] = t.top
-  })
-  box.setAttribute('aHero', new InstancedBufferAttribute(heroA, 1))
-  box.setAttribute('aSeed', new InstancedBufferAttribute(seedA, 1))
-  box.setAttribute('aTop', new InstancedBufferAttribute(topA, 1))
-  city.frustumCulled = false
-  st.scene.add(city)
-
-  const horizon = lin('#232833')
-  const groundMat = new ShaderMaterial({
-    vertexShader: GROUND_VERT,
-    fragmentShader: GROUND_FRAG,
-    uniforms: {
-      ...fog,
-      uLine: { value: lin('#c9d2e0') },
-      uGlow: { value: lin('#e8ecf4') },
-      uTime: { value: 0 },
-      uLength: { value: length + 6 },
-      uHorizon: { value: horizon }
+    add(0, 0, F, H, F)
+    // Setback shafts at the corners, fins on two faces, a mast on top.
+    for (const [sx, sz] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1]
+    ]) {
+      add(sx * F * 0.42, sz * F * 0.42, F * 0.38, H * (0.45 + rand() * 0.4), F * 0.38)
     }
+    add(F * 0.52, 0, F * 0.06, H * 0.92, F * 0.5)
+    add(-F * 0.52, 0, F * 0.06, H * 0.8, F * 0.5)
+    add(0, 0, F * 0.55, H * 1.04, F * 0.55)
+    if (mast > 0) add(0, 0, F * 0.05, top, F * 0.05)
   })
-  const ground = new Mesh(new PlaneGeometry(depth * 2.4, depth * 2.4), groundMat)
+
+  // Greebles: tanks, vents and conduits bolted to every structural face.
+  const structural = blocks.slice()
+  const faceArea = structural.reduce((s, b) => s + 2 * (b.w + b.d) * b.h, 0)
+  const per = Math.min(1 / 22, MAX_GREEBLES / faceArea)
+  for (const b of structural) {
+    const n = Math.round(2 * (b.w + b.d) * b.h * per)
+    for (let g = 0; g < n; g++) {
+      const f = Math.floor(rand() * 4)
+      const along = rand() - 0.5
+      const y = rand() * b.h * 0.97
+      const gw = 0.6 + rand() * 2.6
+      const gh = 0.4 + rand() * (rand() < 0.15 ? 9 : 2)
+      const gd = 0.3 + rand() * 1.4
+      const onX = f < 2
+      const sgn = f % 2 === 0 ? 1 : -1
+      blocks.push({
+        x: b.x + (onX ? sgn * (b.w / 2 + gd / 2) : along * b.w),
+        y,
+        z: b.z + (onX ? along * b.d : sgn * (b.d / 2 + gd / 2)),
+        w: onX ? gd : gw,
+        h: gh,
+        d: onX ? gw : gd,
+        hero: b.hero,
+        kind: 1,
+        seed: b.seed,
+        top: b.top
+      })
+    }
+  }
+
+  // The district beyond: low massing that the haze takes, so the complexes
+  // stand out of a city rather than out of nothing.
+  for (let i = 0; i < 1400; i++) {
+    const sx = rand() < 0.5 ? -1 : 1
+    const bx = sx * (AVENUE + 110 + rand() * 420)
+    const bz = -380 + rand() * (length + 700)
+    const w = 6 + rand() * 18
+    blocks.push({
+      x: bx,
+      y: 0,
+      z: bz,
+      w,
+      h: 3 + Math.pow(rand(), 2) * 22,
+      d: 6 + rand() * 18,
+      hero: 0,
+      kind: 2,
+      seed: i,
+      top: 30
+    })
+  }
+
+  const sun = new Vector3(0, heroTop + 4, -10)
+  const shared = {
+    uHaze: {
+      value: lin(HAZE)
+        .multiplyScalar(1.3)
+        .add(new Vector3(0.004, 0.006, 0.01))
+    },
+    uScatter: { value: lin('#ffd9a0') },
+    uSun: { value: sun },
+    uFog: { value: [80, length + 900] }
+  }
+  const hot = lin('#ffe6c2')
+
+  const sky = new Mesh(
+    new SphereGeometry(1, 32, 16),
+    new ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      uniforms: shared,
+      side: BackSide,
+      depthWrite: false
+    })
+  )
+  sky.frustumCulled = false
+  sky.renderOrder = -1
+  st.scene.add(sky)
+
+  const ground = new Mesh(
+    new PlaneGeometry(4000, 4000),
+    new ShaderMaterial({
+      vertexShader: GROUND_VERT,
+      fragmentShader: GROUND_FRAG,
+      uniforms: { ...shared, uHot: { value: hot }, uAvenue: { value: AVENUE - 2 } }
+    })
+  )
   ground.rotation.x = -Math.PI / 2
   st.scene.add(ground)
 
-  // The sky: haze overhead, a faint silver band of city light on the horizon.
-  st.scene.add(skyDome(depth * 1.3, horizon))
+  const box = new BoxGeometry(1, 1, 1)
+  box.translate(0, 0.5, 0)
+  const n = blocks.length
+  const city = new InstancedMesh(
+    box,
+    new ShaderMaterial({
+      vertexShader: BLOCK_VERT,
+      fragmentShader: BLOCK_FRAG,
+      uniforms: {
+        ...shared,
+        uSteel: { value: lin('#8d97a6') },
+        uWindow: { value: lin('#9fb6d6') },
+        uGlow: { value: lin(HERO_GLOW) },
+        uHot: { value: hot }
+      }
+    }),
+    n
+  )
+  const aHero = new Float32Array(n)
+  const aKind = new Float32Array(n)
+  const aSeed = new Float32Array(n)
+  const aTop = new Float32Array(n)
+  const m = new Matrix4()
+  blocks.forEach((b, i) => {
+    m.makeScale(b.w, b.h, b.d).setPosition(b.x, b.y, b.z)
+    city.setMatrixAt(i, m)
+    aHero[i] = b.hero
+    aKind[i] = b.kind
+    aSeed[i] = b.seed
+    aTop[i] = b.top
+  })
+  box.setAttribute('aHero', new InstancedBufferAttribute(aHero, 1))
+  box.setAttribute('aKind', new InstancedBufferAttribute(aKind, 1))
+  box.setAttribute('aSeed', new InstancedBufferAttribute(aSeed, 1))
+  box.setAttribute('aTop', new InstancedBufferAttribute(aTop, 1))
+  city.frustumCulled = false
+  st.scene.add(city)
 
-  // Searchlights behind the tower, sweeping the sky.
-  const cone = new CylinderGeometry(3.2, 0.12, BEAM_LEN, 24, 1, true)
-  cone.translate(0, BEAM_LEN / 2, 0)
-  const beamMat = new ShaderMaterial({
-    vertexShader: BEAM_VERT,
-    fragmentShader: BEAM_FRAG,
-    uniforms: { ...fog, uBeam: { value: lin('#dfe6f2') }, uFade: { value: 1 } },
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending,
-    side: DoubleSide
-  })
-  const beams = new InstancedMesh(cone, beamMat, BEAMS)
-  beams.frustumCulled = false
-  st.scene.add(beams)
-  const beamBase = Array.from({ length: BEAMS }, (_, i) => {
-    const a = (i / (BEAMS - 1) - 0.5) * 2
-    return new Vector3(a * 14, 0, -6 - Math.abs(a) * 5)
-  })
-  const pivot = new Object3D()
-  function aimBeams(t: number): void {
-    for (let i = 0; i < BEAMS; i++) {
-      const s = t / 1000
-      pivot.position.copy(beamBase[i])
-      pivot.rotation.set(
-        -0.28 + 0.1 * Math.sin(s * 0.21 + i * 2.1),
-        0,
-        (i / (BEAMS - 1) - 0.5) * 0.9 + 0.32 * Math.sin(s * 0.17 + i * 1.3)
-      )
-      pivot.updateMatrix()
-      beams.setMatrixAt(i, pivot.matrix)
+  // Lamps: corner lights up every structure, beacons on the masts.
+  const scale = { value: 1 }
+  const time = { value: 0 }
+  const lp: number[] = []
+  const lc: number[] = []
+  const ls: number[] = []
+  const lb: number[] = []
+  const cool = lin('#cfe0ff')
+  const gold = lin(HERO_GOLD)
+  const accent = lin(ctx.palette.spectrum[0] ?? '#ff4d5e')
+  const lampEvery = Math.max(2.2, (structural.reduce((s, b) => s + b.h * 4, 0) / MAX_LAMPS) * 1.1)
+  for (const b of structural) {
+    const c = b.hero ? gold : cool
+    for (const [cx, cz] of [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1]
+    ]) {
+      for (let y = 1.5 + rand() * 2; y < b.h; y += lampEvery * (0.7 + rand() * 0.6)) {
+        lp.push(b.x + (cx * b.w) / 2, y, b.z + (cz * b.d) / 2)
+        const k = 0.35 + rand() * 0.65
+        lc.push(c.x * k, c.y * k, c.z * k)
+        ls.push(0.5 + rand() * 0.4)
+        lb.push(0)
+      }
     }
-    beams.instanceMatrix.needsUpdate = true
+    if (b.w < 1.5 && b.h > 20) {
+      lp.push(b.x, b.h + 0.5, b.z)
+      lc.push(accent.x * 2, accent.y * 2, accent.z * 2)
+      ls.push(1.4)
+      lb.push(rand() + 0.01)
+    }
   }
-
-  // The drone: a dark body and three lights, white and two spectrum accents.
-  const drone = new Mesh(
-    new BoxGeometry(0.55, 0.1, 0.55),
-    new MeshBasicMaterial({ color: '#15171c' })
+  const lampGeo = new BufferGeometry()
+  lampGeo.setAttribute('position', new BufferAttribute(new Float32Array(lp), 3))
+  lampGeo.setAttribute('color', new BufferAttribute(new Float32Array(lc), 3))
+  lampGeo.setAttribute('size', new BufferAttribute(new Float32Array(ls), 1))
+  lampGeo.setAttribute('blink', new BufferAttribute(new Float32Array(lb), 1))
+  const additive = { transparent: true, depthWrite: false, blending: AdditiveBlending } as const
+  const lamps = new Points(
+    lampGeo,
+    new ShaderMaterial({
+      vertexShader: LAMP_VERT,
+      fragmentShader: LAMP_FRAG,
+      uniforms: { uScale: scale, uTime: time },
+      ...additive
+    })
   )
-  const lightGeo = new BufferGeometry()
-  lightGeo.setAttribute(
-    'position',
-    new BufferAttribute(new Float32Array([0, 0.12, 0, -0.32, 0, 0, 0.32, 0, 0]), 3)
+  lamps.frustumCulled = false
+  st.scene.add(lamps)
+
+  // Traffic down the avenue: white coming, red going.
+  const tp = new Float32Array(TRAFFIC * 3)
+  const tc = new Float32Array(TRAFFIC * 3)
+  const tl = new Float32Array(TRAFFIC * 3)
+  const runLength = length + 200
+  for (let i = 0; i < TRAFFIC; i++) {
+    const toward = rand() < 0.5
+    const laneX = (toward ? 1 : -1) * (1.5 + Math.floor(rand() * 3) * 3.4)
+    tp[i * 3 + 2] = rand() * runLength
+    tl[i * 3] = laneX
+    tl[i * 3 + 1] = 0.8
+    tl[i * 3 + 2] = (toward ? 1 : -1) * (40 + rand() * 50)
+    const c = toward ? cool : accent
+    const k = toward ? 1.2 : 0.9
+    tc.set([c.x * k, c.y * k, c.z * k], i * 3)
+  }
+  const trafficGeo = new BufferGeometry()
+  trafficGeo.setAttribute('position', new BufferAttribute(tp, 3))
+  trafficGeo.setAttribute('color', new BufferAttribute(tc, 3))
+  trafficGeo.setAttribute('lane', new BufferAttribute(tl, 3))
+  const traffic = new Points(
+    trafficGeo,
+    new ShaderMaterial({
+      vertexShader: TRAFFIC_VERT,
+      fragmentShader: LAMP_FRAG,
+      uniforms: { uScale: scale, uTime: time, uLength: { value: runLength } },
+      ...additive
+    })
   )
-  const spec = ctx.palette.spectrum
-  const c0 = lin(spec[0] ?? '#ff5a5a')
-  const c1 = lin(spec[Math.min(2, spec.length - 1)] ?? '#5affa0')
-  lightGeo.setAttribute(
-    'color',
-    new BufferAttribute(new Float32Array([1, 1, 1, c0.x, c0.y, c0.z, c1.x, c1.y, c1.z]), 3)
+  traffic.frustumCulled = false
+  st.scene.add(traffic)
+
+  // The hot light: a blazing core on the crown and a shaft up into the haze.
+  const glowGeo = new BufferGeometry()
+  glowGeo.setAttribute('position', new BufferAttribute(new Float32Array(sun.toArray()), 3))
+  const glow = new Points(
+    glowGeo,
+    new ShaderMaterial({
+      vertexShader: GLOW_VERT,
+      fragmentShader: GLOW_FRAG,
+      uniforms: { uScale: scale, uGlow: { value: lin(HERO_GLOW) } },
+      ...additive
+    })
   )
-  lightGeo.setAttribute('phase', new BufferAttribute(new Float32Array([0, 0.33, 0.66]), 1))
-  const lightMat = new ShaderMaterial({
-    vertexShader: LIGHT_VERT,
-    fragmentShader: LIGHT_FRAG,
-    uniforms: { uTime: { value: 0 }, uScale: { value: 1 } },
-    transparent: true,
-    depthWrite: false,
-    blending: AdditiveBlending
-  })
-  const lights = new Points(lightGeo, lightMat)
-  lights.frustumCulled = false
-  drone.add(lights)
-  st.scene.add(drone)
+  glow.frustumCulled = false
+  st.scene.add(glow)
+  const shaftGeo = new CylinderGeometry(6, 1.2, 400, 24, 1, true)
+  shaftGeo.translate(0, 200, 0)
+  const shaft = new Mesh(
+    shaftGeo,
+    new ShaderMaterial({
+      vertexShader: SHAFT_VERT,
+      fragmentShader: SHAFT_FRAG,
+      uniforms: { uGlow: { value: lin(HERO_GLOW) } },
+      side: BackSide,
+      ...additive
+    })
+  )
+  shaft.position.copy(sun)
+  st.scene.add(shaft)
 
-  const landing = new Vector3(0, heroTop + 0.06, 0)
-  const flight = new CatmullRomCurve3([
-    new Vector3(0, 3.2, length + 16),
-    new Vector3(0, 3.8, length * 0.55 + 4),
-    new Vector3(0, 6, 6),
-    new Vector3(0.6, heroTop * 0.75, 3),
-    new Vector3(0.2, heroTop + 1.6, 1),
-    landing
-  ])
+  let height = ctx.height
+  const setScale = (): void => {
+    scale.value = (ctx.renderer.getPixelRatio() * height) / (2 * Math.tan((19 * Math.PI) / 180))
+  }
+  setScale()
 
-  // Where the camera rests: a three-quarter view down the avenue at the tower.
-  const target = new Vector3(0, heroTop * 0.58, 0)
-  const dist = (heroTop * 0.62) / Math.tan(((38 / 2) * Math.PI) / 180) + 4
-  const rest = (orbit: number): Vector3 =>
-    new Vector3(Math.sin(0.55 + orbit) * dist, target.y + dist * 0.2, Math.cos(0.55 + orbit) * dist)
-
+  // The flight: in fast and low down the avenue, braking hard into a low
+  // view looking up at the hero.
   const cam = st.camera
-  const p = new Vector3()
+  const restDist = heroTop * 1.2 + 20
+  const target = new Vector3(0, heroTop * 0.5, 0)
+  const start = new Vector3(-3, 4, length + 260)
+  const end = new Vector3()
   const look = new Vector3()
   let offset = 0
   let last = 0
-
   function pose(t: number): void {
-    const u = smooth(t / FLIGHT_MS)
-    flight.getPointAt(u, p)
-    drone.position.copy(p)
-    drone.rotation.y = t * 0.0004
-    // Chase: behind and above the drone.
-    const chase = new Vector3(p.x + 0.8, p.y + 1.4, p.z + 6.5)
-    const settle = smooth((t - FLIGHT_MS * 0.7) / SETTLE_MS)
-    const d = drift(Math.max(0, t - FLIGHT_MS - SETTLE_MS))
-    cam.position.lerpVectors(chase, rest(d.orbit), settle)
-    cam.position.y += d.bob * dist
-    look.lerpVectors(p, target, settle)
+    time.value = t
+    const u = Math.min(1, t / FLIGHT_MS)
+    const e = 1 - Math.pow(1 - u, 3)
+    const d = drift(Math.max(0, t - FLIGHT_MS))
+    const az = -0.12 + d.orbit
+    end.set(Math.sin(az) * restDist, 12 + d.bob * restDist, Math.cos(az) * restDist)
+    cam.position.lerpVectors(start, end, e)
+    // A little lift mid-flight, so the run clears the traffic.
+    cam.position.y += Math.sin(Math.PI * e) * 10
+    look.set(0, 20 + (target.y - 20) * e, 0)
     cam.lookAt(look)
-    aimBeams(t)
-    groundMat.uniforms.uTime.value = t
-    lightMat.uniforms.uTime.value = t
-    lightMat.uniforms.uScale.value = (ctx.renderer.getPixelRatio() * height) / 9
   }
 
   return {
@@ -418,15 +624,16 @@ const scene: SceneFactory = (ctx) => {
       ctx.renderer.render(st.scene, cam)
     },
     still() {
-      pose(FLIGHT_MS + SETTLE_MS + 2000)
+      pose(FLIGHT_MS + 1500)
       ctx.renderer.render(st.scene, cam)
     },
     skipIntro() {
-      offset = Math.max(offset, FLIGHT_MS + SETTLE_MS - last)
+      offset = Math.max(offset, FLIGHT_MS - last)
     },
     resize(width, h) {
       st.resize(width, h)
       height = h
+      setScale()
     },
     dispose() {
       disposeAll(st.scene)

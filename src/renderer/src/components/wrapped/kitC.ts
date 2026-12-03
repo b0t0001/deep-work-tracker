@@ -1,8 +1,7 @@
 /**
- * What the weekday, peak, course and timer scenes share: the house camera
- * framed beside the slide's text, the drift, a full-frame painted backdrop,
- * and disposal. One file so four scenes do not carry four copies; named for
- * its group so it collides with nobody else's.
+ * What the peak and course scenes share: the house camera framed beside the
+ * slide's text, the drift, a full-frame painted backdrop, and disposal. Named
+ * for its group so it collides with nobody else's.
  */
 import {
   Color,

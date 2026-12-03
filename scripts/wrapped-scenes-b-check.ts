@@ -1,6 +1,6 @@
 /**
- * The figures behind Wrapped's skyline, dial, hourglass and dominoes
- * (`src/shared/wrappedScenes/{projects,bigday,longest,streak}.ts`), on years
+ * The figures behind Wrapped's district, dial and streak
+ * (`src/shared/wrappedScenes/{projects,bigday,streak}.ts`), on years
  * small enough to total by hand, and checked against the slides themselves:
  * a scene that disagrees with the headline over it is the one failure here
  * that the user would see.
@@ -13,7 +13,6 @@
 import { buildWrapped } from '../src/shared/wrapped'
 import { skyline } from '../src/shared/wrappedScenes/projects'
 import { bigDay } from '../src/shared/wrappedScenes/bigday'
-import { longestSession } from '../src/shared/wrappedScenes/longest'
 import { longestStreak } from '../src/shared/wrappedScenes/streak'
 import type { SessionRow } from '../src/shared/analytics'
 
@@ -117,16 +116,7 @@ eq('past 24 h is squeezed onto the dial, first of equals is the hero', bigDay(ov
 })
 eq('no day', bigDay([]), null)
 
-console.log('\nlongest: one grain per minute')
-eq('longest', longestSession(year), { date: '2026-01-13', hours: 3.5, minutes: 210 })
-eq(
-  'the earliest of equals',
-  longestSession([row('2026-01-02', 'A', 2, 'app', 0), row('2026-01-01', 'B', 2, 'import')])?.date,
-  '2026-01-01'
-)
-eq('none', longestSession([]), null)
-
-console.log('\nstreak: a domino per day')
+console.log('\nstreak: a silhouette per day')
 eq('streak', longestStreak(year), {
   from: '2026-01-10',
   to: '2026-01-13',
@@ -154,12 +144,7 @@ const slides = buildWrapped(year, 2026)
 const slide = (id: string): string | undefined => slides.find((s) => s.id === id)?.headline
 eq('tallest tower is the projects headline', skyline(year)[0].name, slide('projects'))
 eq('dial hours are the bigday headline', `${bigDay(year)?.hours.toFixed(1)} h`, slide('bigday'))
-eq(
-  'hourglass is the longest headline',
-  `${longestSession(year)?.hours.toFixed(1)} h`,
-  slide('longest')
-)
-eq('dominoes are the streak headline', `${longestStreak(year)?.days.length}`, slide('streak'))
+eq('silhouettes are the streak headline', `${longestStreak(year)?.days.length}`, slide('streak'))
 
 console.log(`\n${passed}/${passed + failed} passed`)
 if (failed > 0) process.exit(1)

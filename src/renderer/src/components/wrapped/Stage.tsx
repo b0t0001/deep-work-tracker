@@ -451,7 +451,13 @@ export default function Stage({
     hostRef.current?.classList.remove('has-scene')
 
     void (async () => {
-      const module = await loadScene(slide, unitKey)
+      /* A chunk that fails to load (a rebuild under a running app renames them)
+         must fall back to the slide's fill like a scene that throws, not leave
+         the loop waiting on a promise that rejected. */
+      const module = await loadScene(slide, unitKey).catch((error: unknown) => {
+        console.error(`wrapped: scene "${slide.id}" failed to load`, error)
+        return null
+      })
       if (cancelled || gl.current !== state || state.token !== token) {
         return
       }
