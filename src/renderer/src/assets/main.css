@@ -3531,6 +3531,8 @@ select:focus-visible {
   position: fixed;
   inset: 0;
   z-index: 50;
+  background: #14161a;
+  color: #f2f4f7;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3579,61 +3581,97 @@ select:focus-visible {
 }
 
 /*
- * Soft shapes that drift behind the type.
+ * The colour field.
  *
- * A radial gradient to transparent rather than a solid circle, because the
- * soft edge then costs nothing: a `filter: blur()` on a moving element
- * repaints every frame, while a gradient is rasterised once and only
- * translated after that. Two animations run, and they are kept to different
- * properties on purpose - opacity for the entrance, transform for the drift -
- * since two animations on one property would fight and the later would win.
+ * Measured off the reference rather than invented: between 2:15.0 and 2:16.5
+ * the bands are concentric arcs that **expand outward** from a source above
+ * the top edge, each spreading and thinning as it goes, with a new one behind
+ * it - an emission, not a drift. A radial-gradient ring on a wide ellipse is
+ * that arc, and scaling the ellipse is that expansion, so the whole thing is
+ * one transform per element and composites.
+ *
+ * It is allowed to be vivid - 0.55 against the 0.13 the old shapes were held
+ * to - because `.wrapped__plate` below puts the type on solid near-black. That
+ * is the trick the reference turns and the reason this replaced faint tints:
+ * contrast is guaranteed by the plate, so the colour never has to be quiet.
  */
-.wrapped__blob {
+.wrapped__arc {
   position: absolute;
+  left: 50%;
+  top: -30vmin;
+  width: 150vmax;
+  height: 96vmin;
+  margin-left: -75vmax;
   border-radius: 50%;
-  background: radial-gradient(circle, currentColor 0%, transparent 68%);
-  opacity: 0.13;
   pointer-events: none;
-  will-change: transform;
-  animation-name: wrapped-blob, wrapped-drift;
-  animation-timing-function: ease-out, ease-in-out;
-  animation-fill-mode: both, none;
-  animation-iteration-count: 1, infinite;
-  animation-direction: normal, alternate;
-  animation-duration: 760ms, 26s;
+  will-change: transform, opacity;
+  /*
+   * A resting composition, which the animation overrides while it runs. It is
+   * what `prefers-reduced-motion` leaves behind, and without it three arcs
+   * with no animation sit at scale 1 and full opacity - exactly on top of each
+   * other, which is one hard ring rather than a field. It is also what every
+   * screenshot of this panel shows, since the harness shoots with motion off.
+   */
+  opacity: 0.78;
+  transform: scale(0.78);
+  animation: wrapped-emit 9s linear infinite;
 }
 
-/* Different durations and a negative offset each, so the three never move in
-   lockstep - which would read as the whole background sliding. */
-.wrapped__blob--a {
-  top: -16vmin;
-  right: -12vmin;
-  width: 62vmin;
-  height: 62vmin;
-  animation-duration: 760ms, 23s;
+.wrapped__arc--a {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
 }
 
-.wrapped__blob--b {
-  bottom: -22vmin;
-  left: 24vw;
-  width: 54vmin;
-  height: 54vmin;
-  animation-duration: 760ms, 31s;
-  animation-delay:
-    0ms,
-    -9s;
+.wrapped__arc--b {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-trail) 54%, transparent 70%);
+  opacity: 0.6;
+  transform: scale(1.14);
+  animation-delay: -3s;
 }
 
-.wrapped__blob--c {
-  top: 18vh;
-  left: -16vmin;
-  width: 40vmin;
-  height: 40vmin;
-  opacity: 0.1;
-  animation-duration: 760ms, 27s;
-  animation-delay:
-    0ms,
-    -16s;
+.wrapped__arc--c {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
+  opacity: 0.4;
+  transform: scale(1.5);
+  animation-delay: -6s;
+}
+
+/*
+ * A still wash in the far corners, so the bottom of the slide is not bare
+ * between one arc and the next. Two ellipses, no animation: the arcs carry the
+ * motion and a second moving layer only muddies them.
+ */
+.wrapped__wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.75;
+  background:
+    radial-gradient(60vmax 40vmin at 18% 104%, var(--w-trail), transparent 70%),
+    radial-gradient(44vmax 30vmin at 96% 92%, var(--w-lead), transparent 72%);
+}
+
+/*
+ * The plate the type sits on.
+ *
+ * Solid `--surface`, so every figure on it is the app's own white or an accent
+ * on near-black - exactly the two contrasts `accents-check` already holds, and
+ * nothing to re-measure when the field changes. It fades out top and bottom
+ * rather than ending on a line, which is what keeps it reading as a band of
+ * calm in the colour instead of a box laid over it.
+ */
+.wrapped__plate {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(20, 22, 26, 0) 0%,
+    rgba(20, 22, 26, 0.86) 12%,
+    #14161a 24%,
+    #14161a 76%,
+    rgba(20, 22, 26, 0.86) 88%,
+    rgba(20, 22, 26, 0) 100%
+  );
 }
 
 /*
@@ -3834,19 +3872,25 @@ select:focus-visible {
   }
 }
 
-/* Opacity only - the drift owns the transform. */
-@keyframes wrapped-blob {
-  from {
+/*
+ * One arc's life: born small and dim behind the top edge, spreading outward
+ * and fading as it widens. Linear rather than eased, because three of these
+ * are phase-offset on one cycle and any easing makes them bunch.
+ */
+@keyframes wrapped-emit {
+  0% {
+    transform: scale(0.35);
     opacity: 0;
   }
-}
-
-@keyframes wrapped-drift {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
+  18% {
+    opacity: 0.8;
   }
-  to {
-    transform: translate3d(-6vmin, 5vmin, 0) scale(1.14);
+  75% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
   }
 }
 
@@ -3857,7 +3901,7 @@ select:focus-visible {
  */
 @media (prefers-reduced-motion: reduce) {
   .wrapped__slide,
-  .wrapped__blob,
+  .wrapped__arc,
   .wrapped__headline,
   .wrapped__caption,
   .wrapped__detail,

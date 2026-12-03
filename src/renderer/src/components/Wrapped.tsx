@@ -10,12 +10,22 @@
  * second window would need a route, a size, an accent of its own and a way
  * back, and none of that is what was asked for.
  *
- * **Colour is three tones taken from the accent**, and the text colour of each
- * is computed rather than chosen: `onAccent` picks whichever of the app's
- * white and near-black reads on that fill, which is the rule in CLAUDE.md -
- * accent text on an accent tint is the red-on-red the user rejected. The
- * decorative shapes use `currentColor`, so they can never need a contrast
- * decision of their own.
+ * **Every slide is near-black carrying a vivid colour field**, which is the
+ * grammar of the thing the user pointed at (ohnepixel's Wrapped walk-through,
+ * frame-stepped at 1:02, 2:15, 3:45 and 5:00). Spotify does not tint its type
+ * against a coloured page: it goes loud with colour at the edges, carves a
+ * dark plate out of the middle, and puts bright accent type on that. Three
+ * things follow, and the third is why this replaced a rotation of three solid
+ * fills:
+ *
+ * - **The field can be as loud as it likes**, because no text sits on it.
+ * - **The headline takes the slide's own hue**, alternating accent and its
+ *   complement, which at display size clears the 3:1 large text needs on all
+ *   seven accents (`accents-check`); the caption and detail stay the app's
+ *   white at 16:1, since the accent at caption size does not.
+ * - **The red-on-red case cannot arise.** A solid-accent slide had to compute
+ *   its text colour with `onAccent` and keep every decorative shape faint
+ *   enough to read through. On one dark plate that whole class is gone.
  *
  * **The motion is all transform and opacity**, so it composites rather than
  * repainting: the drifting shapes are translated, the row bars are scaled, and
@@ -23,7 +33,7 @@
  * turns off every piece of it, the counting headline included.
  */
 import { useCallback, useEffect, useState } from 'react'
-import { complementAccent, onAccent } from '@shared/accents'
+import { complementAccent } from '@shared/accents'
 import type { Slide } from '@shared/wrapped'
 
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
@@ -150,29 +160,18 @@ export function WrappedStory({
   }, [advance, retreat, onClose])
 
   const complement = complementAccent(accent)
-  /*
-   * Three fills in rotation, each with the text colour that reads on it.
-   *
-   * The dark tone carries the accent on the **headline only**. Accent text at
-   * caption and detail size on near-black is the case that fails: Ruby on
-   * `--surface` is about 4:1, under the 4.5 small text needs, while the same
-   * red at 184px is large text and clears its 3:1 easily. So the small type
-   * there is the app's own white and the giant figure keeps the colour.
-   */
-  const tones: Array<{ background: string; color: string; headline?: string }> = [
-    { background: accent, color: onAccent(accent) },
-    { background: complement, color: onAccent(complement) },
-    { background: '#14161a', color: '#f2f4f7', headline: accent }
-  ]
   const slide = slides[Math.min(at, slides.length - 1)]
-  const tone = tones[at % tones.length]
+  /* The hue leading this slide. The field carries both either way, so
+     alternating only changes which one is in front and which is the headline. */
+  const lead = at % 2 === 0 ? accent : complement
+  const trail = at % 2 === 0 ? complement : accent
   const figure = useCountUp(slide.headline)
   const last = at + 1 >= slides.length
 
   return (
     <div
       className="wrapped"
-      style={{ background: tone.background, color: tone.color }}
+      style={{ '--w-lead': lead, '--w-trail': trail } as React.CSSProperties}
       role="dialog"
       aria-label="Your year in review"
     >
@@ -185,18 +184,28 @@ export function WrappedStory({
       {/* Declared before the slide so a click anywhere advances, with the
           footer and close button after it to stay clickable. */}
       <button type="button" className="wrapped__advance" onClick={advance} aria-label="Next">
-        {/* Three drifting shapes per slide, keyed so they are re-made and
-            re-animated on each one. Radial gradients rather than solid
-            circles, so the edge is soft without a blur filter to repaint. */}
-        <span key={`${slide.id}-a`} className="wrapped__blob wrapped__blob--a" />
-        <span key={`${slide.id}-b`} className="wrapped__blob wrapped__blob--b" />
-        <span key={`${slide.id}-c`} className="wrapped__blob wrapped__blob--c" />
+        {/*
+         * The colour field: arcs radiating outward from beyond the top edge,
+         * which is the motion measured in the reference - rings emitted from
+         * a source and expanding, not shapes drifting about. Three of them on
+         * one cycle at a third-phase each, so one is always arriving as
+         * another leaves.
+         *
+         * Then the plate the type sits on, then the grain over everything.
+         * Declared in that order and before the content, which has to be
+         * last for the drag-region rule.
+         */}
+        <span className="wrapped__arc wrapped__arc--a" />
+        <span className="wrapped__arc wrapped__arc--b" />
+        <span className="wrapped__arc wrapped__arc--c" />
+        <span className="wrapped__wash" />
+        <span className="wrapped__plate" />
         <span className="wrapped__grain" />
 
         <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
           <p
             className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
-            style={{ color: tone.headline }}
+            style={{ color: lead }}
           >
             {figure}
           </p>
