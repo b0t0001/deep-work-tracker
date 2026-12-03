@@ -799,8 +799,8 @@ function wrappedShot(accent: string, hex: string, width: number, at: number): Sh
       window.dispatchEvent(new StorageEvent('storage', { key: 'dwt.accent', newValue: '${hex}' }));
       click('.tabs .tab:nth-child(3)'); await wait(1200);
       if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
-      click('.wrapped-card'); await wait(500);
-      for (let i = 0; i < ${at}; i += 1) { click('.wrapped__advance'); await wait(460) }
+      click('.wrapped-card'); await wait(1400);
+      for (let i = 0; i < ${at}; i += 1) { click('.wrapped__advance'); await wait(1100) }
     `,
     note: `Wrapped slide ${at + 1} on ${accent} at ${width}px.`
   }
@@ -815,25 +815,66 @@ const WRAPPED_IDS: Shot = {
   drive: `
     click('.tabs .tab:nth-child(3)'); await wait(1200);
     if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
-    click('.wrapped-card'); await wait(500);
+    click('.wrapped-card'); await wait(1400);
     const closes = [...document.querySelectorAll('*')]
       .filter((el) => el.children.length === 0 && (el.textContent || '').trim() === 'Close')
       .map((el) => { const r = el.getBoundingClientRect(); return el.className + '@' + Math.round(r.left) + ',' + Math.round(r.top) });
     const ghost = document.elementFromPoint(372, 40);
     const atGhost = ghost ? ghost.tagName.toLowerCase() + '.' + (ghost.className || '') : 'nothing';
     const seen = [];
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 30; i += 1) {
       const head = document.querySelector('.wrapped__headline');
       if (!head) break;
       seen.push(head.textContent.trim() + ' | ' + document.querySelector('.wrapped__caption').textContent.trim());
       const next = document.querySelector('.wrapped__advance');
       if (!next) break;
       next.click();
-      await wait(320);
+      await wait(1100);
     }
     document.title = seen.length + ' slides :: closes=' + closes.length + ' ' + closes.join(' ') + ' at372,40=' + atGhost + ' :: ' + seen.join(' // ');
   `,
   note: 'Every slide the real year supports, as text.'
+}
+
+/**
+ * Whether Back actually goes back - which no screenshot can say.
+ *
+ * Reads the headline and the counter at each step, forward three, back two,
+ * then back again with the keyboard, and finally Back on the first slide,
+ * which must do nothing rather than wrap round to the end. Run with
+ * `--reduced-motion`: the headline counts up over 850ms and a hidden window
+ * draws about one frame a second, so without it every figure read here is a
+ * number part-way to its target.
+ */
+const WRAPPED_BACK: Shot = {
+  id: 'probe-wrapped-back',
+  width: 1400,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(600);
+    const read = () => document.querySelector('.wrapped__count').textContent.trim()
+      + ' ' + document.querySelector('.wrapped__headline').textContent.trim();
+    const steps = ['open ' + read()];
+    const nextBtn = () => [...document.querySelectorAll('.wrapped__step')].at(-1);
+    const backBtn = () => [...document.querySelectorAll('.wrapped__step')][0];
+    for (let i = 0; i < 3; i += 1) { nextBtn().click(); await wait(300); steps.push('next ' + read()) }
+    for (let i = 0; i < 2; i += 1) { backBtn().click(); await wait(300); steps.push('back ' + read()) }
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await wait(300); steps.push('arrowleft ' + read());
+    const dirBack = document.querySelector('.wrapped__slide').className;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await wait(300); steps.push('arrowright ' + read());
+    const dirFwd = document.querySelector('.wrapped__slide').className;
+    while (!backBtn().disabled) { backBtn().click(); await wait(120) }
+    steps.push('at the start ' + read() + ', back disabled=' + backBtn().disabled);
+    backBtn().click(); await wait(300);
+    steps.push('clicking it anyway ' + read());
+    document.title = steps.join(' // ') + ' :: classes back=' + dirBack + ' fwd=' + dirFwd;
+  `,
+  note: 'Back and forward, driven. The counter and headline must move together and the first slide must be a floor.'
 }
 
 const WRAPPED_SHOTS: Shot[] = [
@@ -841,13 +882,14 @@ const WRAPPED_SHOTS: Shot[] = [
   ['jade', '#2eb85c']
 ].flatMap(([accent, hex]) =>
   [1150, 1900].flatMap((width) =>
-    Array.from({ length: 10 }, (_, at) => wrappedShot(accent, hex, width, at))
+    Array.from({ length: 13 }, (_, at) => wrappedShot(accent, hex, width, at))
   )
 )
 
 const SHOTS: Shot[] = [
   ...INSIGHT_SHOTS,
   WRAPPED_IDS,
+  WRAPPED_BACK,
   ...WRAPPED_SHOTS,
   ...CONSTELLATION_SHOTS,
   ...CST_PERF_SHOTS,

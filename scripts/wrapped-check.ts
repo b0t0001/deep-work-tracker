@@ -104,6 +104,9 @@ section('--- the slides, totalled by hand ---')
 eq('only this year counts', by.get('hours')?.headline, '5.5 h')
 eq('and the sessions and days under it', by.get('hours')?.detail, '5 sessions across 5 days')
 
+eq('where the year started', by.get('first')?.headline, '03/02')
+eq('with what it was', by.get('first')?.detail, 'HW, "CIS 1200 pset", 60 min')
+
 eq('the top project', by.get('projects')?.headline, 'HW')
 eq('with its share of the year', by.get('projects')?.detail, '5.0 h of 5.5 h')
 eq('and the list behind it, largest first', by.get('projects')?.rows, [
@@ -111,11 +114,25 @@ eq('and the list behind it, largest first', by.get('projects')?.rows, [
   { label: 'Startup', value: '0.5 h', share: 0.1 }
 ])
 
+// HW goes back to 2025 in ALL, so only Startup is new this year.
+eq('the projects that are new this year', by.get('newprojects')?.headline, '1')
+eq('named in the singular', by.get('newprojects')?.caption, 'new project this year')
+eq('with the biggest of them', by.get('newprojects')?.detail, 'the biggest was Startup at 0.5 h')
+
 eq('the biggest month', by.get('month')?.headline, 'March')
 eq(
   'against an average one',
   by.get('month')?.detail,
   '3.5 h, against 2.8 h in an average month this year'
+)
+
+/* 03/02 is a Monday, so the three March sessions are one week (3.5 h) and
+   the two October ones another (2.0 h), from the Monday of 10/05. */
+eq('the biggest week', by.get('week')?.headline, '3.5 h')
+eq(
+  'dated from its Monday, against the weeks that had work',
+  by.get('week')?.detail,
+  'the week of 03/02, against 2.8 h in an average week you worked'
 )
 
 eq('the biggest day', by.get('bigday')?.headline, '2.0 h')
@@ -126,12 +143,64 @@ eq(
   '1 session, your longest day of the year'
 )
 
+/*
+ * 03/03 is both the biggest day and the longest session, at 2.0 h either way,
+ * so the longest-session slide is left out rather than repeating the figure
+ * the slide before it just showed. It returns as soon as a day is more than
+ * one session: 06/01 below totals 2.5 h from a 1.5 h run and a 1.0 h one.
+ */
+eq('a day that was one session says it once', by.get('longest'), undefined)
+
+const SPLIT: SessionRow[] = [
+  row('2026-06-01', 'HW', 'morning', 5400, 3600),
+  row('2026-06-01', 'HW', 'evening', 3600, 3600),
+  row('2026-06-03', 'HW', 'x', 1800, 1800),
+  row('2026-06-04', 'HW', 'y', 1800, 1800),
+  row('2026-06-05', 'HW', 'z', 1800, 1800)
+]
+const split = new Map(buildWrapped(SPLIT, 2026).map((s) => [s.id, s]))
+
+eq('a split day is still the biggest day', split.get('bigday')?.headline, '2.5 h')
+eq('and the longest run inside it is its own slide', split.get('longest')?.headline, '1.5 h')
+eq('with where it was and when', split.get('longest')?.detail, 'HW, "morning", on 06/01')
+
 eq('the longest streak is the March one', by.get('streak')?.headline, '3')
 eq('with its dates', by.get('streak')?.detail, '03/02 to 03/04, your longest streak of 2026')
 
 eq('the headline output is the biggest unit', by.get('output')?.headline, '35')
 eq('and it carries a verb', by.get('output')?.caption, 'questions answered')
-eq('over the sessions that had one', by.get('output')?.detail, 'across 3 sessions')
+eq(
+  'over the sessions that had one, saying what the bars are',
+  by.get('output')?.detail,
+  'across 3 sessions; the bars are the hours each kind took, never the counts'
+)
+
+/*
+ * Questions took 4.5 h of the 5 h that produced anything and slides 0.5 h, so
+ * the bars are 1 and 0.5/4.5. Asserted to four places because the
+ * quantity-based bar it must not be - 4 slides against 35 questions - is
+ * 0.1143 against 0.1111, and three places would not tell them apart.
+ */
+eq(
+  'the list behind it, each in its own unit',
+  by.get('output')?.rows?.map((r) => `${r.label} ${r.value}`),
+  ['questions 35', 'slides 4']
+)
+eq(
+  'with bars drawn from hours, never from quantities',
+  by.get('output')?.rows?.map((r) => Number(r.share.toFixed(4))),
+  [1, 0.1111]
+)
+// A unit on its own is a figure, not a ranking: no bars, and no mention of
+// them in the detail.
+eq(
+  'one kind of output gets no list',
+  buildWrapped(
+    YEAR.map((r) => (r.unit === null ? r : { ...r, unit: 'question', quantity: 5 })),
+    2026
+  ).find((s) => s.id === 'output')?.detail,
+  'across 4 sessions'
+)
 
 eq('the top course', by.get('course')?.headline, 'CIS 1200')
 eq('with the runner-up named', by.get('course')?.detail, '3.0 h, ahead of MATH 1410 at 2.0 h')
@@ -199,6 +268,100 @@ eq(
   ).some((s) => s.id === 'timer'),
   false
 )
+
+// -------------------------------------------------- the gated slides -----
+
+/*
+ * Three slides need more than this year holds, and a slide that is silent for
+ * want of data looks exactly like one that is broken. Each is checked on a
+ * fixture that clears its threshold and again where it does not.
+ */
+section('--- the slides that wait for enough data ---')
+
+eq('5.5 h is not ten workdays', by.get('equivalent'), undefined)
+eq('and 5.5 h over five sessions names no strongest weekday', by.get('weekday'), undefined)
+eq('nor a peak two hours, on five timed sessions', by.get('peak'), undefined)
+
+/*
+ * Twenty app-timed sessions of an hour over five days: ten at 2 PM and one at
+ * 3 PM, so the peak pair is 14-16 holding 11 h of 20. The single 3 PM hour is
+ * what breaks the tie - with ten hours in one hour and nothing beside it, the
+ * 13-15 pair holds the same 10 h and a first-wins scan takes the earlier one.
+ */
+const TIMED_AT = [14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 15, 8, 9, 10, 11, 12, 17, 18, 19, 20]
+const TIMED: SessionRow[] = TIMED_AT.map((hour, i) => ({
+  ...row(`2026-05-${String(11 + (i % 5)).padStart(2, '0')}`, 'HW', 'reading', 3600, 3600),
+  hour
+}))
+const timed = new Map(buildWrapped(TIMED, 2026).map((s) => [s.id, s]))
+
+eq('the peak two hours', timed.get('peak')?.headline, '2–4 PM')
+eq(
+  'with its share, its hours and its sessions',
+  timed.get('peak')?.detail,
+  '55% of the 20.0 h this app timed, over 20 sessions'
+)
+eq(
+  'one session short of the floor says nothing',
+  buildWrapped(TIMED.slice(0, 19), 2026).some((s) => s.id === 'peak'),
+  false
+)
+eq(
+  'and an imported row carries no clock time, however many there are',
+  buildWrapped(
+    TIMED.map((r) => ({ ...r, source: 'import' })),
+    2026
+  ).some((s) => s.id === 'peak'),
+  false
+)
+
+eq('twenty hours is two and a half workdays', timed.get('equivalent')?.headline, '2.5')
+eq('with the basis named', timed.get('equivalent')?.detail, '20.0 h in all, at 8 h a day')
+
+/*
+ * Six Wednesdays and two Mondays at 1.5 h: 12 h, of which Wednesday holds
+ * 9 h against 12/7 = 1.7 h on an average day of the week - well past the 20%
+ * lift a weekday needs before it is a pattern.
+ */
+const WED = ['03-04', '03-11', '03-18', '03-25', '04-01', '04-08']
+const MON = ['03-02', '03-09']
+const WEEKDAY: SessionRow[] = [...WED, ...MON].map((md) =>
+  row(`2026-${md}`, 'HW', 'reading', 5400, 5400)
+)
+const weekday = new Map(buildWrapped(WEEKDAY, 2026).map((s) => [s.id, s]))
+
+eq('the day of the week with the most on it', weekday.get('weekday')?.headline, 'Wednesday')
+eq(
+  'against an average day, and saying which rows it read',
+  weekday.get('weekday')?.detail,
+  '9.0 h against 1.7 h on an average day of the week, flexible work only'
+)
+
+// A flat week has enough hours and no strongest day; 3% above average is not
+// a pattern, which is the floor these rules exist for.
+eq(
+  'an even week names no day at all',
+  buildWrapped(
+    ['03-02', '03-03', '03-04', '03-05', '03-06', '03-07', '03-08'].map((md) =>
+      row(`2026-${md}`, 'HW', 'reading', 5400, 5400)
+    ),
+    2026
+  ).some((s) => s.id === 'weekday'),
+  false
+)
+
+// A scheduled project is not a pattern of when you choose to work: every one
+// of these is on a Wednesday and JPL is on the named list.
+eq(
+  'and a scheduled project never makes one',
+  buildWrapped(
+    WED.concat(WED).map((md, i) => row(`2026-${md}`, 'JPL', `reading ${i}`, 5400, 5400)),
+    2026
+  ).some((s) => s.id === 'weekday'),
+  false
+)
+
+section('--- the stack ---')
 
 // One slide per id, because the story is rendered as a stack keyed on it.
 eq('every slide id is distinct', slides.length, new Set(slides.map((s) => s.id)).size)

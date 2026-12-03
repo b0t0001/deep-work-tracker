@@ -16,6 +16,11 @@
  * accent text on an accent tint is the red-on-red the user rejected. The
  * decorative shapes use `currentColor`, so they can never need a contrast
  * decision of their own.
+ *
+ * **The motion is all transform and opacity**, so it composites rather than
+ * repainting: the drifting shapes are translated, the row bars are scaled, and
+ * nothing animates a gradient's position or a filter. `prefers-reduced-motion`
+ * turns off every piece of it, the counting headline included.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { complementAccent, onAccent } from '@shared/accents'
@@ -38,6 +43,63 @@ export function WrappedCard({
   )
 }
 
+function reducedMotion(): boolean {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+/**
+ * The headline counting up to its figure - the one Wrapped move everybody
+ * recognises.
+ *
+ * Only a headline that **starts with a number and holds no slash** counts:
+ * `1,007 h` and `125.9` do, `MATH 1410`, `+34%` and `12/25` do not. A
+ * percentage counting up reads as a figure still being computed, and a date
+ * counting up reads as a different date every frame.
+ *
+ * The decimals and the suffix are taken from the text itself, so the last
+ * frame is exactly the string the builder produced rather than a
+ * re-formatting of it that could round differently.
+ *
+ * **The tween is keyed on the headline and only ever written from inside the
+ * frame callback.** Resetting to zero in the effect body is the obvious way to
+ * write this and it is a synchronous `setState` in an effect, which cascades a
+ * render - so instead a tween belonging to another headline simply does not
+ * apply, and the value falls back to the figure itself. That also makes
+ * `prefers-reduced-motion` the case where this hook does nothing at all.
+ *
+ * The one frame between the slide mounting and the first tick therefore shows
+ * the final figure, which is invisible: `wrapped-rise` starts the headline at
+ * zero opacity, so the count has begun before there is anything to see.
+ */
+function useCountUp(headline: string, duration = 850): string {
+  const match = headline.includes('/') ? null : /^(\d[\d,]*(?:\.\d+)?)(.*)$/.exec(headline)
+  const target = match === null ? null : Number(match[1].replace(/,/g, ''))
+  const decimals = match === null ? 0 : (match[1].split('.')[1] ?? '').length
+  const [tween, setTween] = useState<{ key: string; value: number } | null>(null)
+  const shown = tween !== null && tween.key === headline ? tween.value : target
+
+  useEffect(() => {
+    if (target === null || reducedMotion()) return
+    let frame = 0
+    const started = performance.now()
+    const tick = (now: number): void => {
+      const t = Math.min(1, (now - started) / duration)
+      // Ease out cubic, so the number lands rather than stopping dead.
+      setTween({ key: headline, value: target * (1 - Math.pow(1 - t, 3)) })
+      if (t < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [headline, target, duration])
+
+  if (match === null || shown === null) return headline
+  const figure = shown.toLocaleString(undefined, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  })
+  return `${figure}${match[2]}`
+}
+
 export function WrappedStory({
   slides,
   accent,
@@ -48,9 +110,12 @@ export function WrappedStory({
   onClose: () => void
 }): React.JSX.Element {
   const [at, setAt] = useState(0)
+  /* Which way the last move went, so a slide arrives from the side it came
+     from. Without it, stepping back still slid upward and read as forward. */
+  const [back, setBack] = useState(false)
 
   /*
-   * Closing happens here, not inside a `setAt` updater.
+   * Moving happens here, not inside a `setAt` updater.
    *
    * `setAt((n) => (n + 1 >= slides.length ? (onClose(), n) : n + 1))` reads as
    * the tidy way to put the decision beside the state, and it is a side effect
@@ -59,8 +124,17 @@ export function WrappedStory({
    */
   const advance = useCallback(() => {
     if (at + 1 >= slides.length) onClose()
-    else setAt(at + 1)
+    else {
+      setBack(false)
+      setAt(at + 1)
+    }
   }, [at, slides.length, onClose])
+
+  const retreat = useCallback(() => {
+    if (at === 0) return
+    setBack(true)
+    setAt(at - 1)
+  }, [at])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -68,12 +142,12 @@ export function WrappedStory({
       if (!keys.includes(event.key)) return
       event.preventDefault()
       if (event.key === 'Escape') onClose()
-      else if (event.key === 'ArrowLeft') setAt((n) => Math.max(0, n - 1))
+      else if (event.key === 'ArrowLeft') retreat()
       else advance()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [advance, onClose])
+  }, [advance, retreat, onClose])
 
   const complement = complementAccent(accent)
   /*
@@ -92,6 +166,8 @@ export function WrappedStory({
   ]
   const slide = slides[Math.min(at, slides.length - 1)]
   const tone = tones[at % tones.length]
+  const figure = useCountUp(slide.headline)
+  const last = at + 1 >= slides.length
 
   return (
     <div
@@ -107,23 +183,29 @@ export function WrappedStory({
       </div>
 
       {/* Declared before the slide so a click anywhere advances, with the
-          close button after it to stay clickable. */}
+          footer and close button after it to stay clickable. */}
       <button type="button" className="wrapped__advance" onClick={advance} aria-label="Next">
-        {/* Two shapes per slide, keyed so they are re-made and re-animated
-            on each one. */}
+        {/* Three drifting shapes per slide, keyed so they are re-made and
+            re-animated on each one. Radial gradients rather than solid
+            circles, so the edge is soft without a blur filter to repaint. */}
         <span key={`${slide.id}-a`} className="wrapped__blob wrapped__blob--a" />
         <span key={`${slide.id}-b`} className="wrapped__blob wrapped__blob--b" />
+        <span key={`${slide.id}-c`} className="wrapped__blob wrapped__blob--c" />
+        <span className="wrapped__grain" />
 
-        <div key={slide.id} className="wrapped__slide">
+        <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
           <p className="wrapped__headline" style={{ color: tone.headline }}>
-            {slide.headline}
+            {figure}
           </p>
           <p className="wrapped__caption">{slide.caption}</p>
           {slide.rows && (
             <ul className="wrapped__rows">
-              {slide.rows.map((row) => (
-                <li key={row.label}>
-                  <span className="wrapped__rowbar" style={{ width: `${row.share * 100}%` }} />
+              {slide.rows.map((row, i) => (
+                <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
+                  <span
+                    className="wrapped__rowbar"
+                    style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
+                  />
                   <span className="wrapped__rowlabel">{row.label}</span>
                   <span className="wrapped__rowvalue">{row.value}</span>
                 </li>
@@ -134,12 +216,27 @@ export function WrappedStory({
         </div>
       </button>
 
+      <div className="wrapped__foot">
+        <button
+          type="button"
+          className="wrapped__step"
+          onClick={retreat}
+          disabled={at === 0}
+          aria-label="Previous"
+        >
+          &lsaquo; Back
+        </button>
+        <span className="wrapped__count">
+          {at + 1} / {slides.length}
+        </span>
+        <button type="button" className="wrapped__step" onClick={advance}>
+          {last ? 'Finish' : 'Next'} &rsaquo;
+        </button>
+      </div>
+
       <button type="button" className="wrapped__close" onClick={onClose}>
         Close
       </button>
-      <span className="wrapped__count">
-        {at + 1} / {slides.length}
-      </span>
     </div>
   )
 }
