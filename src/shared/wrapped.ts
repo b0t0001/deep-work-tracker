@@ -11,6 +11,7 @@
  * The rules in `insightKit` apply here too: exact figures, no comparison
  * under 20%, never a zero, and a rate only ever within one unit.
  */
+import { unitKey } from './constellation'
 import { courseFrom } from './courses'
 import { pluralUnit, verbFor } from './facts'
 import { INSIGHT_MIN } from './insights'
@@ -121,6 +122,12 @@ export interface Slide {
    * number beside it, has none - the user cuts anything they already know.
    */
   chart?: SlideChart
+  /**
+   * The output slide's unit, collapsed by `unitKey`, which picks the scene
+   * behind it: `scenes/output-word.ts` before `scenes/output.ts`. Only the
+   * output slide carries one.
+   */
+  unitKey?: string
 }
 
 /** The bare noun. `plural` includes the count, which is wrong where the
@@ -497,10 +504,6 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
     )
   )
   if (units.length > 0) {
-    const [unit, qty] = units[0]
-    const tasks = folded.filter((r) => r.unit === unit).map((r) => r.task ?? '')
-    const verb = verbFor(unit, tasks)
-    const sessions = folded.filter((r) => r.unit === unit).length.toLocaleString()
     /*
      * The five kinds of output behind the headline one - and **the bars are
      * hours, not quantities**. A bar scaled across units would put 97,679
@@ -521,8 +524,25 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       )
     ).slice(0, 5)
     const most = byHours[0]?.[1] ?? 0
+    /*
+     * **The headline unit is the one with the most hours, not the biggest
+     * count.** By count, words win every year - a word is a small unit and an
+     * essay has thousands of them - so a scene built for questions, slides or
+     * components would never be the one on screen. Hours are what the unit cost
+     * to produce, which is also the measure the five rows below are already
+     * drawn in, so the slide now agrees with its own chart. The figure is still
+     * that unit's quantity: the sentence is "97,679 words written".
+     */
+    const unit = byHours[0]?.[0] ?? units[0][0]
+    const qty = qtyOf.get(unit) ?? 0
+    const tasks = folded.filter((r) => r.unit === unit).map((r) => r.task ?? '')
+    const verb = verbFor(unit, tasks)
+    const sessions = folded.filter((r) => r.unit === unit).length.toLocaleString()
     slides.push({
       id: 'output',
+      /* The unit, collapsed the way the constellation collapses it, so a
+         scene file is `output-word` whether the year said word or Words. */
+      unitKey: unitKey(unit),
       headline: Number(qty.toFixed(2)).toLocaleString(),
       caption: `${word(qty, unit)}${verb === '' ? '' : ` ${verb}`}`,
       detail:
