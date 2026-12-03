@@ -120,3 +120,26 @@ encoding is unchanged.
 The user approved these unchanged: the hourglass (LiDAR, itself a nod to Hourglass), the
 dominoes, the favourite-timer ring, the Matrix words and the heatmap flyby. *"new and old. i
 like that."*: the Sun Stone and the Voyager record are a pair of famous discs.
+
+## House style (approved 12/03/2026)
+
+The user: *"make sure that the things are cohesive though. even though it is different art styles
+it shouldn't look like an amalgamation of random shit"*. The styles vary; the frame does not. The
+values live in `src/renderer/src/components/wrapped/look.ts`, which every scene imports.
+
+1. **One thread of gold.**
+   - The element the headline is about is lit in `HERO_GOLD` (or `HERO_GLOW` if it emits),
+     and nothing else in any scene uses it.
+   - In practice: January's segment on the Sun Stone, the biggest week's groove on the
+     Voyager record, the tallest tower, the winning pillar, the window that completes the
+     count.
+2. **One camera.** Every scene uses `LENS` and settles to `DRIFT` after any intro, fogging into
+   `HAZE`, so they feel shot by the same drone. The warp flight is that camera flying on.
+3. **One finish.** The host applies `FINISH` (grain, vignette, soft glow) over every scene and
+   transition. Scenes add no grain, vignette or bloom of their own.
+4. **The spectrum is accent, never ground.** Inside a scene, spectrum colours only touch
+   details.
+5. **One text frame**, owned by the host.
+
+Rejected: forcing every scene into one style (all ink, or all LiDAR). It is safer, but it
+throws away the nods the user chose.
