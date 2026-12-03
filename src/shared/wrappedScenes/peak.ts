@@ -15,6 +15,16 @@ export interface DayLight {
   total: number
 }
 
+/**
+ * Whether the peak two hours are at night, so the scene raises a moon
+ * rather than a sun. The user: peak hours of 10-12 PM should show the moon.
+ * Night is judged at the window's middle: 7 PM up to 6 AM.
+ */
+export function peakAtNight(peakStart: number): boolean {
+  const middle = (peakStart + 1) % 24
+  return middle >= 19 || middle < 6
+}
+
 export function dayLight(rows: readonly SessionRow[]): DayLight {
   const perHour = new Array<number>(24).fill(0)
   for (const r of rows) {

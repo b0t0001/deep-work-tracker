@@ -13,7 +13,7 @@
 import { buildWrapped } from '../src/shared/wrapped'
 import { hourWindow } from '../src/shared/insightKit'
 import { weekdayPillars } from '../src/shared/wrappedScenes/weekday'
-import { dayLight } from '../src/shared/wrappedScenes/peak'
+import { dayLight, peakAtNight } from '../src/shared/wrappedScenes/peak'
 import { courseStacks } from '../src/shared/wrappedScenes/course'
 import { dialSweep, timerLengths } from '../src/shared/wrappedScenes/timer'
 import type { SessionRow } from '../src/shared/analytics'
@@ -146,6 +146,13 @@ const wrap = dayLight([
   row({ date: '2026-11-02', runningS: 3 * H, source: 'app', hour: 12 })
 ])
 eq('a peak wraps past midnight', wrap.peakStart, 23)
+eq('10 PM-12 AM is a moon', peakAtNight(22), true)
+eq('9-11 PM is a moon', peakAtNight(21), true)
+eq('11 PM-1 AM is a moon', peakAtNight(23), true)
+eq('4-6 AM is a moon', peakAtNight(4), true)
+eq('5-7 AM is a sun', peakAtNight(5), false)
+eq('2-4 PM is a sun', peakAtNight(14), false)
+eq('6-8 PM is a sun', peakAtNight(18), false)
 
 console.log('\ncourse')
 eq('CIS 1200 4 h, MATH 1410 3 h', courseStacks(fixture), [
