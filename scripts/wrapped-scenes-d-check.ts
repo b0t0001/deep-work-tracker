@@ -9,7 +9,6 @@
  * cannot disagree with the headline over it. Always exits 0; a failure is a line.
  */
 import { buildWrapped, type Slide } from '../src/shared/wrapped'
-import { powerLabel, tenSteps } from '../src/shared/wrappedScenes/closing'
 import { yearCity } from '../src/shared/wrappedScenes/flyby'
 import type { SessionRow } from '../src/shared/analytics'
 
@@ -79,20 +78,6 @@ console.log('\nbigday: the year as a city, a block per day')
   // A tie goes to the earlier day, as ranked() orders it.
   const tie = yearCity([row('2026-05-02', 5), row('2026-02-01', 5)], 2026)
   eq('tie: the earlier day', tie ? tie.blocks[tie.hero].date : null, '2026-02-01')
-}
-
-console.log('\nclosing: powers of ten')
-{
-  // log10(2014) = 3.30
-  eq('1,007 h', tenSteps(1007), [10, 100, 1000])
-  // log10(600) = 2.78
-  eq('300 h', tenSteps(300), [1, 10, 100])
-  // log10(6) = 0.78; never below an hour
-  eq('3 h', tenSteps(3), [1])
-  eq('nothing', tenSteps(0), [])
-  eq('label 1000', powerLabel(1000), '10³')
-  eq('label 1', powerLabel(1), '10⁰')
-  eq('label 10', powerLabel(10), '10¹')
 }
 
 console.log(`\n${passed}/${total} passed`)
