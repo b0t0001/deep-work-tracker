@@ -135,12 +135,8 @@ void main() {
 }
 `
 
-/** The house text box, until `TransitionFactory`'s context carries it. */
-const HOUSE_TEXT = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 }
-
 const createTransition: TransitionFactory = (ctx) => {
-  // shortcut: reads `textBox` if a host passes one, else the house box; drop once scene.ts types it.
-  const box = (ctx as { textBox?: typeof HOUSE_TEXT }).textBox ?? HOUSE_TEXT
+  const box = ctx.textBox
   const centre = freeCentre(box)
   const uniforms = {
     uFrom: { value: null as Texture | null },

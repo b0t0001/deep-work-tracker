@@ -3651,26 +3651,35 @@ select:focus-visible {
 }
 
 /*
- * The plate the type sits on.
+ * The scrim the type sits on.
  *
- * Solid `--surface`, so every figure on it is the app's own white or an accent
- * on near-black - exactly the two contrasts `accents-check` already holds, and
- * nothing to re-measure when the field changes. It fades out top and bottom
- * rather than ending on a line, which is what keeps it reading as a band of
- * calm in the colour instead of a box laid over it.
+ * **It must never read as a rectangle.** It was a full-width band fading at
+ * top and bottom only, which over a flat colour field read as calm and over a
+ * scene read as exactly what the user called it: *"a black rectangle... it's
+ * kinda cutting off a lot of the fireworks"*. A band with two soft edges and
+ * two hard ones is still a box; the eye finds the straight sides.
+ *
+ * So it is one wide ellipse centred on the text, feathered to nothing in every
+ * direction before it reaches the right of the window - which is where
+ * `textBox` sends every scene's subject. The type keeps its ground and the
+ * scene keeps its light.
+ *
+ * It is no longer stood down when a scene is live. A feathered scrim is not a
+ * second colour field (the arcs and the wash are, and they still go), and over
+ * a busy scene it is the only thing guaranteeing the headline's contrast -
+ * with the text shadow below as the belt to its braces.
  */
 .wrapped__plate {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    rgba(20, 22, 26, 0) 0%,
-    rgba(20, 22, 26, 0.86) 12%,
-    #14161a 24%,
-    #14161a 76%,
-    rgba(20, 22, 26, 0.86) 88%,
-    rgba(20, 22, 26, 0) 100%
+  background: radial-gradient(
+    125% 88% at 32% 52%,
+    rgba(10, 11, 14, 0.93) 0%,
+    rgba(10, 11, 14, 0.84) 30%,
+    rgba(10, 11, 14, 0.48) 58%,
+    rgba(10, 11, 14, 0.16) 72%,
+    rgba(10, 11, 14, 0) 84%
   );
 }
 
@@ -3734,8 +3743,7 @@ select:focus-visible {
 .wrapped__stage.has-scene ~ .wrapped__wash,
 /* The finish pass grains every frame, so the DOM's grain would be a second
    one over the top of it. */
-.wrapped__stage.has-scene ~ .wrapped__grain,
-.wrapped__stage.has-scene ~ .wrapped__plate {
+.wrapped__stage.has-scene ~ .wrapped__grain {
   display: none;
 }
 
@@ -3771,6 +3779,19 @@ select:focus-visible {
   font-size: clamp(40px, 6vw, 104px);
   line-height: 0.95;
 }
+/*
+ * One shadow for all three lines of type, so contrast does not depend on the
+ * scrim alone. Two offsets: a wide soft one that separates the glyph from a
+ * lit scene behind it, and a tight one that keeps the edge crisp.
+ */
+.wrapped__headline,
+.wrapped__caption,
+.wrapped__detail {
+  text-shadow:
+    0 2px 26px rgba(0, 0, 0, 0.72),
+    0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
 .wrapped__headline {
   margin: 0;
   font-size: clamp(56px, 10.5vw, 184px);
@@ -4016,7 +4037,15 @@ select:focus-visible {
   margin-top: 7px;
   font-size: clamp(10px, 0.9vw, 15px);
   font-weight: 600;
-  color: rgba(242, 244, 247, 0.45);
+  /*
+   * **0.45 measured 3.9:1 on the near-black ground** - under the 4.5:1 this
+   * file holds every piece of small text to, and no scene behind it can
+   * rescue a colour that is too dim on its own. 0.75 reads 8.3:1, which keeps
+   * the headroom for a lit scene under it. The arithmetic: a white at alpha a
+   * over #14161a blends to 242a + 20(1-a) per channel, and 4.5:1 needs that
+   * to reach 130, so anything under about 0.5 fails outright.
+   */
+  color: rgba(242, 244, 247, 0.75);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4037,7 +4066,7 @@ select:focus-visible {
 }
 
 .wch__month {
-  fill: rgba(242, 244, 247, 0.4);
+  fill: rgba(242, 244, 247, 0.75);
   font-size: 2.1px;
   font-weight: 700;
 }

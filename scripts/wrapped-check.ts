@@ -171,11 +171,7 @@ eq('with its dates', by.get('streak')?.detail, '03/02 to 03/04, your longest str
 
 eq('the headline output is the biggest unit', by.get('output')?.headline, '35')
 eq('and it carries a verb', by.get('output')?.caption, 'questions answered')
-eq(
-  'over the sessions that had one, saying what the bars are',
-  by.get('output')?.detail,
-  'across 3 sessions; the bars are the hours each kind took, never the counts'
-)
+eq('over the sessions that had one', by.get('output')?.detail, 'across 3 sessions')
 
 /*
  * Questions took 4.5 h of the 5 h that produced anything and slides 0.5 h, so

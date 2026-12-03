@@ -53,16 +53,21 @@ export interface StageHandle {
 
 export interface StageProps {
   slide: Slide
-  /**
-   * True when the move was Back, which plays the transition in reverse.
+  /*
+   * There is no `back` and no `previous`. **Back plays the move forward, the
+   * same as Next**, at the user's request: *"clicking 'back' should also
+   * replay the same transition, because what if i want to see it more than
+   * once??"* It used to run the transition in reverse, on the argument that
+   * stepping back should not look like stepping forward - which is true of
+   * the text, where the slide still slides in from the other side, and wrong
+   * of the move itself, which is a thing worth watching twice.
    *
-   * There is no `previous` prop: the scene stepped away from is still alive in
-   * the stage, so the transition's `from` is that scene's own next frame
-   * rather than a rebuild of it from the slide it belonged to. Arriving with no
-   * live scene behind you - the first slide of a run - is then simply the case
-   * with nothing to transition from.
+   * The scene stepped away from is still alive in the stage, so the
+   * transition's `from` is that scene's own next frame rather than a rebuild
+   * from the slide it belonged to. Arriving with no live scene behind you -
+   * the first slide of a run - is simply the case with nothing to transition
+   * from.
    */
-  back: boolean
   rows: readonly SessionRow[]
   allRows: readonly SessionRow[]
   year: number
@@ -176,7 +181,6 @@ function disposePass(pass: Pass): void {
 
 export default function Stage({
   slide,
-  back,
   rows,
   allRows,
   year,
@@ -225,9 +229,18 @@ export default function Stage({
     startedAt: number
     /** When the transition began, or null outside one. */
     movingAt: number | null
-    reverse: boolean
     introMs: number
     introDone: boolean
+    /**
+     * Set by `skipIntro` while the slide's scene is still being imported.
+     *
+     * A scene arrives asynchronously, and the loader used to set `introMs` and
+     * `introDone` from it on arrival - which **undid** a skip asked for during
+     * the load, because the newly built scene reported its full intro again.
+     * The press that skipped then looked like a press that did nothing, and
+     * the user needed three to get past a slide instead of two.
+     */
+    skipAsked: boolean
     frame: number
     visible: boolean
     /** Rejects a scene that finished loading after the slide moved on. */
@@ -297,9 +310,9 @@ export default function Stage({
       transition: null,
       startedAt: performance.now(),
       movingAt: null,
-      reverse: false,
       introMs: 0,
       introDone: true,
+      skipAsked: false,
       frame: -1,
       visible: true,
       token: 0,
@@ -374,6 +387,15 @@ export default function Stage({
      * *"animations are overlapping each other"*.
      */
     hostRef.current?.classList.remove('has-scene')
+    /*
+     * The intro is marked as running **before** the import, not after it. Held
+     * over from the slide before, `introDone` was whatever that slide ended
+     * on, so a press in the load window acted on the wrong slide - usually by
+     * stepping straight past a slide whose picture had not been drawn yet.
+     */
+    state.introMs = 0
+    state.introDone = false
+    state.skipAsked = false
 
     void (async () => {
       /* A chunk that fails to load (a rebuild under a running app renames them)
@@ -427,8 +449,10 @@ export default function Stage({
       hostRef.current?.classList.toggle('has-scene', state.current !== null)
       state.startedAt = performance.now()
       state.wake?.()
-      state.introMs = reduced ? 0 : (state.current?.introMs ?? 0)
-      state.introDone = state.introMs <= 0
+      const wanted = reduced || state.skipAsked ? 0 : (state.current?.introMs ?? 0)
+      if (state.skipAsked) state.current?.skipIntro()
+      state.introMs = wanted
+      state.introDone = wanted <= 0
       if (state.introDone) onTextShow()
       // Reduced motion draws its one frame here, the moment there is something
       // to draw, rather than hoping a timer lands after the chunk.
@@ -442,10 +466,10 @@ export default function Stage({
             renderer: state.renderer,
             width: state.width,
             height: state.height,
-            palette
+            palette,
+            textBox
           })
           state.movingAt = performance.now()
-          state.reverse = back
           state.wake?.()
         }
       }
@@ -506,11 +530,7 @@ export default function Stage({
 
       if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
         const progress = Math.min(1, (now - state.movingAt) / state.transition.durationMs)
-        /* Reversed for Back: the same move, read the other way, so stepping
-           back does not look like another step forward. */
-        const [fromScene, toScene] = state.reverse
-          ? [state.current, state.outgoing]
-          : [state.outgoing, state.current]
+        const [fromScene, toScene] = [state.outgoing, state.current]
         const [fromTarget, toTarget] = [state.targetA, state.targetB]
         renderer.setRenderTarget(fromTarget)
         renderer.clear()
@@ -520,11 +540,7 @@ export default function Stage({
         toScene?.frame(now - state.startedAt)
         renderer.setRenderTarget(state.targetMain)
         renderer.clear()
-        state.transition.frame(
-          state.reverse ? 1 - progress : progress,
-          fromTarget.texture,
-          toTarget.texture
-        )
+        state.transition.frame(progress, fromTarget.texture, toTarget.texture)
         source = state.targetMain.texture
         if (progress >= 1) {
           state.transition.dispose()
@@ -626,6 +642,7 @@ export default function Stage({
       skipIntro: () => {
         const state = gl.current
         if (state === null || state.introDone) return
+        state.skipAsked = true
         state.current?.skipIntro()
         state.introDone = true
         state.introMs = 0

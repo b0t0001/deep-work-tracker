@@ -545,10 +545,9 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       unitKey: unitKey(unit),
       headline: Number(qty.toFixed(2)).toLocaleString(),
       caption: `${word(qty, unit)}${verb === '' ? '' : ` ${verb}`}`,
-      detail:
-        byHours.length > 1
-          ? `across ${sessions} sessions; the bars are the hours each kind took, never the counts`
-          : `across ${sessions} sessions`,
+      /* No mention of bars: the slide has a scene, and a scene stands its
+         slide's rows down - the sentence described a chart nobody can see. */
+      detail: `across ${sessions} sessions`,
       rows:
         byHours.length > 1
           ? byHours.map(([u, hrs]) => {
