@@ -193,6 +193,40 @@ eq(
   by.get('output')?.rows?.map((r) => Number(r.share.toFixed(4))),
   [1, 0.1111]
 )
+/*
+ * **The headline unit follows hours, not counts.**
+ *
+ * A year of 1,300 words in three quarters of an hour and 20 questions in four:
+ * words win the count thirteen hundred to twenty, and questions took five
+ * times the work. By
+ * count, words win every real year - an essay has thousands of them - so a
+ * scene built for questions would never be the one on screen.
+ *
+ * The figure stays that unit's own quantity, so the sentence is still
+ * "20 questions answered", and `unitKey` is what the scene is found by.
+ */
+const byHours = new Map(
+  buildWrapped(
+    [
+      row('2026-04-01', 'HW', 'essay', 1800, 1800, 'word', 900),
+      row('2026-04-02', 'HW', 'CIS 1200 pset', 14400, 14400, 'question', 20),
+      row('2026-04-03', 'HW', 'reflection', 900, 900, 'word', 400),
+      // Two unquantified sessions, only to clear `minSessions`.
+      row('2026-04-04', 'HW', 'reading', 1800, 1800),
+      row('2026-04-05', 'HW', 'reading', 1800, 1800)
+    ],
+    2026
+  ).map((s) => [s.id, s])
+)
+eq('the headline unit is the one with the most hours', byHours.get('output')?.headline, '20')
+eq(
+  'with its own quantity, not the bigger count',
+  byHours.get('output')?.caption,
+  'questions answered'
+)
+eq('and the unit key that picks its scene', byHours.get('output')?.unitKey, 'question')
+eq('only the output slide carries one', by.get('month')?.unitKey, undefined)
+
 // A unit on its own is a figure, not a ranking: no bars, and no mention of
 // them in the detail.
 eq(
