@@ -3493,6 +3493,13 @@ select:focus-visible {
   border: 0;
   border-radius: 14px;
   background: var(--accent);
+  /* Declared after the shorthand, which would otherwise reset it. The sheen
+     peaks in the empty top-right corner, away from the text. */
+  background-image: radial-gradient(
+    120% 190% at 100% 0%,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0) 62%
+  );
   color: var(--on-accent);
   text-align: left;
   cursor: pointer;
@@ -3565,34 +3572,89 @@ select:focus-visible {
   cursor: pointer;
 }
 
+/*
+ * Soft shapes that drift behind the type.
+ *
+ * A radial gradient to transparent rather than a solid circle, because the
+ * soft edge then costs nothing: a `filter: blur()` on a moving element
+ * repaints every frame, while a gradient is rasterised once and only
+ * translated after that. Two animations run, and they are kept to different
+ * properties on purpose - opacity for the entrance, transform for the drift -
+ * since two animations on one property would fight and the later would win.
+ */
 .wrapped__blob {
   position: absolute;
-  background: currentColor;
-  opacity: 0.1;
+  border-radius: 50%;
+  background: radial-gradient(circle, currentColor 0%, transparent 68%);
+  opacity: 0.13;
   pointer-events: none;
-  animation: wrapped-blob 700ms ease-out both;
+  will-change: transform;
+  animation-name: wrapped-blob, wrapped-drift;
+  animation-timing-function: ease-out, ease-in-out;
+  animation-fill-mode: both, none;
+  animation-iteration-count: 1, infinite;
+  animation-direction: normal, alternate;
+  animation-duration: 760ms, 26s;
 }
 
+/* Different durations and a negative offset each, so the three never move in
+   lockstep - which would read as the whole background sliding. */
 .wrapped__blob--a {
-  top: -8vmin;
-  right: -6vmin;
-  width: 44vmin;
-  height: 44vmin;
-  border-radius: 50%;
+  top: -16vmin;
+  right: -12vmin;
+  width: 62vmin;
+  height: 62vmin;
+  animation-duration: 760ms, 23s;
 }
 
 .wrapped__blob--b {
-  bottom: -14vmin;
-  left: 28vw;
-  width: 38vmin;
-  height: 38vmin;
-  border-radius: 18%;
+  bottom: -22vmin;
+  left: 24vw;
+  width: 54vmin;
+  height: 54vmin;
+  animation-duration: 760ms, 31s;
+  animation-delay:
+    0ms,
+    -9s;
+}
+
+.wrapped__blob--c {
+  top: 18vh;
+  left: -16vmin;
+  width: 40vmin;
+  height: 40vmin;
+  opacity: 0.1;
+  animation-duration: 760ms, 27s;
+  animation-delay:
+    0ms,
+    -16s;
+}
+
+/*
+ * Film grain, which is most of what stops a flat fill reading as a flat fill.
+ * One SVG noise tile, rasterised once and repeated; `%23` because a literal
+ * `#` would end the data URI. The noise is dark, so it very slightly darkens
+ * the fill - the safe direction, since every tone here carries light text or
+ * near-black text on a light fill.
+ */
+.wrapped__grain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 .wrapped__slide {
   position: relative;
   max-width: 1100px;
-  animation: wrapped-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wrapped-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Stepping back has to look like stepping back, or Back reads as another
+   Next. Same curve, opposite side. */
+.wrapped__slide.is-back {
+  animation-name: wrapped-in-back;
 }
 
 .wrapped__headline {
@@ -3601,9 +3663,14 @@ select:focus-visible {
   font-weight: 900;
   letter-spacing: -0.045em;
   line-height: 0.88;
+  /* Tabular figures, because the headline counts up: proportional digits
+     change width as it climbs and the whole line jitters. */
+  font-variant-numeric: tabular-nums;
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wrapped__caption {
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
   margin: 10px 0 0;
   font-size: clamp(19px, 2.3vw, 40px);
   font-weight: 600;
@@ -3612,6 +3679,7 @@ select:focus-visible {
 }
 
 .wrapped__detail {
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 210ms both;
   margin: 18px 0 0;
   font-size: clamp(13px, 1.1vw, 18px);
   font-weight: 500;
@@ -3625,7 +3693,9 @@ select:focus-visible {
   max-width: 620px;
 }
 
+/* The delay is set inline, per row, since it counts up with the index. */
 .wrapped__rows li {
+  animation: wrapped-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
   position: relative;
   display: flex;
   justify-content: space-between;
@@ -3642,6 +3712,10 @@ select:focus-visible {
   border-radius: 7px;
   background: currentColor;
   opacity: 0.18;
+  /* Grown with a transform rather than by animating the inline width, which
+     would be a layout pass per frame for every row at once. */
+  transform-origin: left center;
+  animation: wrapped-grow 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wrapped__rowlabel,
@@ -3653,21 +3727,59 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.wrapped__close,
-.wrapped__count {
-  position: absolute;
-  top: 26px;
-  font-size: 13px;
-  font-weight: 600;
+/*
+ * Back and Next are real buttons in a row of their own, not halves of the
+ * stage. Invisible tap zones are the control nobody knows exists, which is the
+ * rule the pace window's close button was fixed for; and the stage click still
+ * advances, so the fast way round is unchanged.
+ *
+ * Declared after `.wrapped__advance` in the markup as well as here, since the
+ * stage covers the window and a sibling before it would be under it.
+ */
+.wrapped__foot {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 clamp(20px, 4vw, 48px) clamp(16px, 3vh, 32px);
+}
+
+.wrapped__step {
+  padding: 9px 18px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: none;
   color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.wrapped__step:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* Disabled rather than missing on the first slide: a control that disappears
+   moves the two beside it. */
+.wrapped__step:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 
 .wrapped__close {
+  position: absolute;
+  top: 26px;
   right: 18px;
   padding: 6px 12px;
   border: 1px solid currentColor;
   border-radius: 999px;
   background: none;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
   opacity: 0.75;
 }
@@ -3677,29 +3789,69 @@ select:focus-visible {
 }
 
 .wrapped__count {
-  left: 18px;
+  font-size: 13px;
+  font-weight: 600;
   opacity: 0.6;
   font-variant-numeric: tabular-nums;
 }
 
+/* Sideways, so forward and back are told apart. */
 @keyframes wrapped-in {
   from {
     opacity: 0;
-    transform: translateY(26px);
+    transform: translate3d(46px, 0, 0);
   }
 }
 
+@keyframes wrapped-in-back {
+  from {
+    opacity: 0;
+    transform: translate3d(-46px, 0, 0);
+  }
+}
+
+@keyframes wrapped-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+}
+
+@keyframes wrapped-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* Opacity only - the drift owns the transform. */
 @keyframes wrapped-blob {
   from {
     opacity: 0;
-    transform: scale(0.8);
   }
 }
 
-/* The motion is the only thing that goes; the layout and the colour stay. */
+@keyframes wrapped-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(-6vmin, 5vmin, 0) scale(1.14);
+  }
+}
+
+/*
+ * The motion is the only thing that goes; the layout, the colour and the grain
+ * stay. The counting headline is turned off in the hook rather than here - a
+ * `none` would stop the tween and still leave the number starting at zero.
+ */
 @media (prefers-reduced-motion: reduce) {
   .wrapped__slide,
-  .wrapped__blob {
+  .wrapped__blob,
+  .wrapped__headline,
+  .wrapped__caption,
+  .wrapped__detail,
+  .wrapped__rows li,
+  .wrapped__rowbar {
     animation: none;
   }
 }
