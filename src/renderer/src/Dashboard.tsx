@@ -1840,6 +1840,7 @@ function AnalyticsTab(): React.JSX.Element {
         <WrappedStory
           slides={slides}
           accent={accent}
+          year={year ?? new Date().getFullYear()}
           sessionRows={data.sessionRows}
           clock={data.sessionClock}
           hiddenProjects={

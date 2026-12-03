@@ -32,11 +32,35 @@
  * nothing animates a gradient's position or a filter. `prefers-reduced-motion`
  * turns off every piece of it, the counting headline included.
  */
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { complementAccent } from '@shared/accents'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRow } from '@shared/analytics'
+import { GROUND, slideColours, SPECTRUM } from '@shared/wrappedPalette'
 import type { Slide } from '@shared/wrapped'
 import { SlideChartView } from './WrappedCharts'
+import type { StageHandle } from './wrapped/Stage'
+
+/*
+ * The 3D stage: one WebGL renderer for the whole story, with the scene behind
+ * each slide loaded by file name (`components/wrapped/scene.ts`). Lazy, and in
+ * the same chunk as the constellation, so three.js stays out of every window
+ * but this tab.
+ *
+ * **A slide with no scene module draws nothing** and keeps the flat fill
+ * below, which is what makes the stage safe to add before the scenes exist.
+ */
+const Stage = lazy(() => import('./wrapped/Stage'))
+
+/**
+ * Where the slide's text sits, as fractions of the window, so a scene can keep
+ * its busiest part out from under it. Measured off the CSS: the type block is
+ * left-aligned inside the advance button's padding and vertically centred, and
+ * the widest headline runs to a little past half the width.
+ *
+ * It is a constant rather than a measurement of the live elements: a scene asks
+ * for it once, at build time, and a box that moved as the headline's length
+ * changed would have scenes rearranging between slides.
+ */
+const TEXT_BOX = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 } as const
 
 /*
  * The opening slide's sky is the **real** Constellation, not a second scene.
@@ -130,6 +154,7 @@ function useCountUp(headline: string, duration = 850): string {
 export function WrappedStory({
   slides,
   accent,
+  year,
   sessionRows,
   clock,
   hiddenProjects,
@@ -137,6 +162,8 @@ export function WrappedStory({
 }: {
   slides: Slide[]
   accent: string
+  /** The year the story is about, for the scenes that say so. */
+  year: number
   /** The payload arrays the sky is built from - see `Constellation` above. */
   sessionRows: SessionRow[]
   clock: number[]
@@ -165,17 +192,46 @@ export function WrappedStory({
    * in a function React may call during the render phase - the fault recorded
    * against the panel drag in CLAUDE.md, where it cost a silently wrong write.
    */
+  /*
+   * The scene's intro, and the text waiting for it.
+   *
+   * A scene may open with a shot of its own - the fireworks' drone flight is
+   * the case this exists for - and the headline has to wait for it, or the
+   * figure is on screen before the picture it belongs to. The stage owns the
+   * clock, because it is the thing drawing the frames, and says when the text
+   * may appear; a slide with no scene, or reduced motion, says so at once.
+   *
+   * `showText` is written only from the stage's callback, which is why that
+   * callback has to be stable: it is a dependency of the frame loop, and a new
+   * identity each render would tear the loop down and start it again.
+   */
+  const [showText, setShowText] = useState(true)
+  const onTextShow = useCallback(() => setShowText(true), [])
+  const view = useRef<StageHandle>(null)
+
   const advance = useCallback(() => {
+    /* During an intro, Next skips it rather than stepping past the slide:
+       nobody means "I have read that" about a headline not yet on screen. */
+    if (view.current?.introRunning() === true) {
+      view.current.skipIntro()
+      return
+    }
     if (at + 1 >= slides.length) onClose()
     else {
       setBack(false)
+      setShowText(false)
       setAt(at + 1)
     }
   }, [at, slides.length, onClose])
 
   const retreat = useCallback(() => {
+    if (view.current?.introRunning() === true) {
+      view.current.skipIntro()
+      return
+    }
     if (at === 0) return
     setBack(true)
+    setShowText(false)
     setAt(at - 1)
   }, [at])
 
@@ -192,19 +248,24 @@ export function WrappedStory({
     return () => window.removeEventListener('keydown', onKey)
   }, [advance, retreat, onClose])
 
-  const complement = complementAccent(accent)
   const slide = slides[Math.min(at, slides.length - 1)]
-  /* The hue leading this slide. The field carries both either way, so
-     alternating only changes which one is in front and which is the headline. */
-  const lead = at % 2 === 0 ? accent : complement
-  const trail = at % 2 === 0 ? complement : accent
+  /* The slide's own colour out of the spectrum, and the next one behind it -
+     see `shared/wrappedPalette.ts` for why the ground stays dark. */
+  const { lead, trail, text } = slideColours(at)
+  const reduced = reducedMotion()
+  /* The year's own sessions, for a scene that draws them. The whole history
+     goes through as `allRows` for anything that needs what came before. */
+  const yearRows = useMemo(
+    () => sessionRows.filter((row) => row.date.startsWith(`${year}-`)),
+    [sessionRows, year]
+  )
   const figure = useCountUp(slide.headline)
   const last = at + 1 >= slides.length
 
   return (
     <div
       className={`wrapped${at === 0 ? ' has-sky' : ''}`}
-      style={{ '--w-lead': lead, '--w-trail': trail } as React.CSSProperties}
+      style={{ '--w-lead': lead, '--w-trail': trail, color: text } as React.CSSProperties}
       role="dialog"
       aria-label="Your year in review"
     >
@@ -255,6 +316,26 @@ export function WrappedStory({
             </Suspense>
           </span>
         )}
+        {/*
+         * The 3D stage, first so every other layer sits over it. It fills the
+         * slide and takes no pointer events, so the click-to-advance surface
+         * above is unaffected.
+         */}
+        <Suspense fallback={null}>
+          <Stage
+            ref={view}
+            slide={slide}
+            back={back}
+            rows={yearRows}
+            allRows={sessionRows}
+            year={year}
+            unitKey={slide.unitKey}
+            palette={{ background: GROUND, headline: lead, text, spectrum: SPECTRUM }}
+            textBox={TEXT_BOX}
+            reduced={reduced}
+            onTextShow={onTextShow}
+          />
+        </Suspense>
         <span className="wrapped__arc wrapped__arc--a" />
         <span className="wrapped__arc wrapped__arc--b" />
         <span className="wrapped__arc wrapped__arc--c" />
@@ -262,35 +343,43 @@ export function WrappedStory({
         <span className="wrapped__plate" />
         <span className="wrapped__grain" />
 
-        <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
-          <p
-            className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
-            style={{ color: lead }}
-          >
-            {figure}
-          </p>
-          <p className="wrapped__caption">{slide.caption}</p>
-          {slide.rows && (
-            <ul className="wrapped__rows">
-              {slide.rows.map((row, i) => (
-                <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
-                  <span
-                    className="wrapped__rowbar"
-                    style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
-                  />
-                  <span className="wrapped__rowlabel">{row.label}</span>
-                  <span className="wrapped__rowvalue">{row.value}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {slide.chart && (
-            <div className="wrapped__chart">
-              <SlideChartView chart={slide.chart} lead={lead} />
-            </div>
-          )}
-          {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
-        </div>
+        {/*
+         * The text, held back while a scene's intro runs. It is *not rendered*
+         * rather than hidden, so its entrance animations play when it arrives
+         * - hiding it would spend the whole rise behind an opacity of zero and
+         * the figure would appear already settled.
+         */}
+        {showText && (
+          <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
+            <p
+              className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
+              style={{ color: lead }}
+            >
+              {figure}
+            </p>
+            <p className="wrapped__caption">{slide.caption}</p>
+            {slide.rows && (
+              <ul className="wrapped__rows">
+                {slide.rows.map((row, i) => (
+                  <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
+                    <span
+                      className="wrapped__rowbar"
+                      style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
+                    />
+                    <span className="wrapped__rowlabel">{row.label}</span>
+                    <span className="wrapped__rowvalue">{row.value}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {slide.chart && (
+              <div className="wrapped__chart">
+                <SlideChartView chart={slide.chart} lead={lead} />
+              </div>
+            )}
+            {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
+          </div>
+        )}
       </button>
 
       <div className="wrapped__foot">
