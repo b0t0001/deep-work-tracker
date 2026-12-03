@@ -1,359 +1,334 @@
 /**
- * The biggest day: a 24-hour dial lying on a ledge in space, each of that
- * day's sessions a neon arc rising off it at its clock hour and as long as it
- * ran. The longest is gold. As the arcs rise the dial softens and droops over
- * the ledge's edge - Dali's *The Persistence of Memory*, a day of deep work
- * being the one where time goes soft.
+ * The biggest day: the heatmap flyby. The year's calendar is a city at night,
+ * one block per day - a street of weeks running away from the camera, seven
+ * rows of weekdays - each block as tall as that day's hours and lit as the
+ * calendar shades it. A fast, low drone tears down the avenue between
+ * Wednesday and Thursday from the far end of the year, brakes, and rises
+ * beside the one tower burning gold: the slide's day.
  *
- * Midnight hangs over the edge, so the hours a day of work usually spans lie
- * flat. A day with any imported or manual session has no clock to stand on:
- * its arcs are laid end to end from noon's side, and the dial carries no
- * hour marks, so nothing on screen claims a time.
+ * Direction B: Rui Huang's look. Near-monochrome blocks in haze, cool white
+ * windows, and one hot light - the hero - which also pools on the street.
+ * The drone always starts at the end of the year farther from the hero, so
+ * the run is long whether the day was in January or December.
  *
- * Draw calls: sky 1, ledge 1, dial 1, arcs 1, arc glow 1.
+ * Draw calls: ground 1, blocks 1, hero glow 1.
  */
 import {
   AdditiveBlending,
   BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
-  Curve,
-  DoubleSide,
+  Color,
+  InstancedBufferAttribute,
+  InstancedMesh,
+  Matrix4,
   Mesh,
-  RingGeometry,
+  PlaneGeometry,
+  Scene,
   ShaderMaterial,
-  TubeGeometry,
   Vector3
 } from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { bigDay } from '@shared/wrappedScenes/bigday'
-import { HERO_GLOW } from '../look'
+import { yearCity } from '@shared/wrappedScenes/flyby'
+import { DAILY_TARGET_HOURS } from '@shared/dayShade'
+import { HAZE, HERO_GLOW } from '../look'
 import type { SceneFactory } from '../scene'
-import { FOG_GLSL, disposeAll, drift, fogUniforms, lin, skyDome, smooth, stage } from '../kitB'
+import { drift, frameAt, freeCentre, houseCamera } from '../houseCamera'
 
-/** Where the ledge ends, on the dial's own radius-1 plane (+z is towards you). */
-const EDGE = 0.12
-const MELT_MS = 3200
-const ORBIT_MS = 4200
-const RISE_MS = 1300
+/** World units of height per hour worked. */
+const PER_HOUR = 0.42
+/** A day with no work is a dark pad, not a hole in the grid. */
+const PAD = 0.05
+/** The extra width of the avenue between Wednesday and Thursday. */
+const AVENUE = 1.6
+const FLY_MS = 5200
+const FOG_NEAR = 8
+const FOG_FAR = 48
 
-/** The drape, shared by the dial and the arcs so the arcs stay rooted on it. */
-const DRAPE_GLSL = /* glsl */ `
-uniform float uMelt;
-vec3 drape(vec2 q) {
-  vec3 p = vec3(q.x, 0.0, q.y);
-  float d = q.y - ${EDGE.toFixed(2)};
-  if (d > 0.0) {
-    float rb = 0.16;
-    float th = d / rb;
-    vec3 bent = th < 1.5708
-      ? vec3(q.x, -rb * (1.0 - cos(th)), ${EDGE.toFixed(2)} + rb * sin(th))
-      : vec3(q.x, -rb - (d - rb * 1.5708), ${EDGE.toFixed(2)} + rb);
-    // The drip: the middle of the hanging part sags further than its sides.
-    bent.y -= d * d * 0.9 * exp(-q.x * q.x * 2.2);
-    bent.z += d * 0.08 * sin(q.x * 3.0);
-    p = mix(p, bent, uMelt);
-  }
-  // The part on the ledge goes soft too: a slow rumple.
-  // Upward only: a dip below the ledge's top would vanish into it.
-  p.y += 0.006 + uMelt * 0.035 * (0.5 + 0.5 * sin(q.x * 4.0 + q.y * 2.5)) * smoothstep(${EDGE.toFixed(2)}, -0.6, q.y);
-  return p;
+const FOG = `
+uniform vec3 uHaze;
+uniform float uFogNear;
+uniform float uFogFar;
+vec3 fogged(vec3 col, float dist) {
+  return mix(col, uHaze, smoothstep(uFogNear, uFogFar, dist));
 }
 `
 
-const DIAL_VERT = /* glsl */ `
-${DRAPE_GLSL}
-varying vec2 vQ;
-varying vec3 vWorld;
-varying float vDepth;
-void main() {
-  vQ = position.xy;
-  vec4 w = modelMatrix * vec4(drape(position.xy), 1.0);
-  vWorld = w.xyz;
-  vec4 mv = viewMatrix * w;
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const DIAL_FRAG = /* glsl */ `
-uniform vec3 uFace;
-uniform vec3 uRim;
-uniform vec3 uTick;
-uniform vec3 uKey;
-uniform float uTimed;
-varying vec2 vQ;
-varying vec3 vWorld;
-varying float vDepth;
-${FOG_GLSL}
-void main() {
-  // Faces the camera on either side, which is all the shading needs.
-  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
-  float key = 0.3 + 0.7 * max(dot(n, uKey), 0.0);
-  float r = length(vQ);
-  float a = atan(vQ.x, vQ.y);
-  vec3 col = uFace * key;
-  // A sheen, so it reads as enamel rather than paper.
-  col += vec3(0.35) * pow(max(dot(reflect(-uKey, n), vec3(0.0, 0.6, 0.8)), 0.0), 24.0) * 0.3;
-  // The case: a brighter band and a thin inner line.
-  col = mix(col, uRim * key * 1.2, smoothstep(0.9, 0.93, r));
-  col = mix(col, uRim * 0.8, (1.0 - smoothstep(0.0, 0.006, abs(r - 0.86))) * 0.8);
-  // Hour marks, only when the day has real clock times.
-  float hour = a / 6.2831853 * 24.0;
-  // Distance from the nearest hour line, along the face.
-  float along = abs(fract(hour + 0.5) - 0.5) * 0.2618 * r;
-  float major = step(abs(fract(hour / 6.0 + 0.5) - 0.5), 0.01);
-  float len = mix(0.05, 0.12, major);
-  float tick = (1.0 - smoothstep(0.004, 0.008 + 0.004 * major, along))
-    * step(0.86 - len, r) * step(r, 0.85);
-  col = mix(col, uTick, tick * uTimed);
-  gl_FragColor = vec4(haze(col, vDepth), 1.0);
-  #include <colorspace_fragment>
-}
-`
-
-const ARC_VERT = /* glsl */ `
-${DRAPE_GLSL}
-attribute vec3 color;
-attribute float aU;
-attribute float aStart;
-uniform float uTime;
-uniform float uWiden;
-varying vec3 vColor;
-varying float vU;
-varying float vShow;
-varying float vRun;
-varying float vEdge;
-varying float vDepth;
-void main() {
-  // The tube is built on the flat dial; its height is added after the drape.
-  vec3 p = drape(position.xz) + vec3(0.0, position.y, 0.0) + normal * uWiden;
-  vec4 w = modelMatrix * vec4(p, 1.0);
-  vec4 mv = viewMatrix * w;
-  vColor = color;
-  vU = aU;
-  // Each arc rises from its start to its end, one after another.
-  vShow = clamp((uTime - aStart) / ${RISE_MS.toFixed(1)}, 0.0, 1.0);
-  // A spark of light runs along every risen arc.
-  vRun = exp(-pow((aU - fract(uTime * 0.00018 + aStart * 0.0007)) * 14.0, 2.0)) * vShow;
-  vEdge = abs(dot(normalize(mat3(viewMatrix) * normal), normalize(-mv.xyz)));
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const ARC_FRAG = /* glsl */ `
-uniform float uHalo;
-varying vec3 vColor;
-varying float vU;
-varying float vShow;
-varying float vRun;
-varying float vEdge;
-varying float vDepth;
-${FOG_GLSL}
-void main() {
-  if (vU > vShow * 1.0001) discard;
-  vec3 c = vColor * (1.0 + vRun * 0.8);
-  if (uHalo > 0.5) {
-    float a = pow(vEdge, 2.5) * 0.35;
-    gl_FragColor = vec4(haze(c, vDepth) * a, 1.0);
-  } else {
-    // Neon: a white-hot core inside the colour.
-    c = mix(c, vec3(1.0), pow(vEdge, 4.0) * 0.45);
-    gl_FragColor = vec4(haze(c, vDepth), 1.0);
-  }
-  #include <colorspace_fragment>
-}
-`
-
-const LEDGE_VERT = /* glsl */ `
-varying vec3 vWorld;
+const BLOCK_VERT = `
+attribute float aHours;
+attribute float aHero;
+attribute float aSeed;
+varying vec3 vLocal;
 varying vec3 vNormal;
-varying float vDepth;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  vNormal = normalize(mat3(modelMatrix) * normal);
-  vec4 mv = viewMatrix * w;
-  vDepth = -mv.z;
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const LEDGE_FRAG = /* glsl */ `
-uniform vec3 uStone;
-uniform vec3 uKey;
 varying vec3 vWorld;
-varying vec3 vNormal;
-varying float vDepth;
-${FOG_GLSL}
+varying float vHours;
+varying float vHero;
+varying float vSeed;
 void main() {
-  float key = 0.18 + 0.82 * max(dot(normalize(vNormal), uKey), 0.0);
-  // Fades to nothing behind and below, so the ledge floats.
-  float fade = smoothstep(-2.4, -0.6, vWorld.z) * smoothstep(-0.8, -0.05, vWorld.y);
-  gl_FragColor = vec4(haze(uStone * key * (0.35 + 0.65 * fade), vDepth), 1.0);
-  #include <colorspace_fragment>
+  vLocal = position;
+  vNormal = normal;
+  vHours = aHours;
+  vHero = aHero;
+  vSeed = aSeed;
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
 }
 `
 
-/** A bridge over the dial from one angle to another, lifted at its middle. */
-class ArcCurve extends Curve<Vector3> {
-  constructor(
-    private a0: number,
-    private a1: number,
-    private r: number,
-    private lift: number
-  ) {
-    super()
+const BLOCK_FRAG = `
+uniform float uTarget;
+uniform vec3 uHot;
+uniform vec3 uHeroLight;
+uniform float uFlicker;
+varying vec3 vLocal;
+varying vec3 vNormal;
+varying vec3 vWorld;
+varying float vHours;
+varying float vHero;
+varying float vSeed;
+${FOG}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + vSeed * 17.3) * 43758.5453); }
+void main() {
+  // The calendar's own shade: share of the daily target, so a 4 h day is full.
+  float shade = vHours > 0.0 ? mix(0.18, 1.0, clamp(vHours / uTarget, 0.0, 1.0)) : 0.0;
+  // Facades are near-black, a touch lighter up high where the haze catches them.
+  vec3 facade = vec3(0.05, 0.055, 0.065) * (0.55 + 0.45 * clamp(vWorld.y / 4.0, 0.0, 1.0));
+  vec3 lamp = vec3(0.8, 0.86, 1.0);
+  vec3 col = facade;
+  bool top = vNormal.y > 0.5;
+  // Windows: a fine grid across each face, eight bays and a floor every 0.085.
+  float across = abs(vNormal.x) > 0.5 ? vLocal.z : vLocal.x;
+  vec2 g = vec2((across + 0.5) * 8.0, vWorld.y / 0.085);
+  vec2 cell = floor(g) + vec2(vNormal.x, vNormal.z) * 9.0;
+  vec2 f = fract(g);
+  float pane = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.7);
+  float side = step(abs(vNormal.y), 0.5);
+  if (top) {
+    col += lamp * 0.08 * shade;
+  } else if (vHours > 0.0) {
+    float lit = step(hash(cell), 0.12 + 0.45 * shade);
+    float level = mix(0.25, 0.85, hash(cell + 3.7));
+    col += lamp * pane * lit * level * (0.4 + 0.6 * shade) * side;
   }
-  getPoint(u: number, out = new Vector3()): Vector3 {
-    const a = this.a0 + (this.a1 - this.a0) * u
-    const y = this.lift * Math.pow(Math.sin(Math.PI * u), 0.75) + 0.012
-    return out.set(Math.sin(a) * this.r, y, Math.cos(a) * this.r)
+  // Light from the hero, falling off with distance: the one hot source.
+  float d = length(vWorld - uHeroLight);
+  col += uHot * 0.45 * exp(-d * 0.4) * (0.3 + 0.7 * max(0.0, dot(vNormal, normalize(uHeroLight - vWorld))));
+  if (vHero > 0.5) {
+    // The hero burns: nearly every window lit gold, the facade warm, the top white-hot.
+    float level = mix(0.6, 1.0, hash(cell + 1.3)) * step(hash(cell + 7.1), 0.92);
+    col = mix(uHot * 0.22, uHot * 1.5 * uFlicker * level, pane * side);
+    if (top) col = vec3(1.0, 0.95, 0.85) * 1.8;
   }
+  gl_FragColor = vec4(fogged(col, length(vWorld - cameraPosition)), 1.0);
 }
+`
 
-const scene: SceneFactory = (ctx) => {
-  const st = stage(ctx)
-  const day = bigDay(ctx.rows)
-  const timed = day?.timed ?? false
-  const arcs = day?.arcs ?? []
-  const longest = arcs.reduce((m, a) => Math.max(m, a.lengthMin), 1)
-  const depth = 14
-  const fog = fogUniforms(depth)
-  const key = new Vector3(-0.5, 0.8, 0.45).normalize()
-  st.scene.add(skyDome(depth * 2, lin('#1a2234')))
+const GROUND_VERT = `
+varying vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`
 
-  const ledge = new Mesh(
-    new BoxGeometry(3.6, 0.7, EDGE + 2.2),
-    new ShaderMaterial({
-      vertexShader: LEDGE_VERT,
-      fragmentShader: LEDGE_FRAG,
-      uniforms: { ...fog, uStone: { value: lin('#4a3f37') }, uKey: { value: key } }
-    })
-  )
-  ledge.position.set(0, -0.36, (EDGE - 2.2) / 2)
-  st.scene.add(ledge)
+const GROUND_FRAG = `
+uniform vec3 uHot;
+uniform vec3 uHeroLight;
+varying vec3 vWorld;
+${FOG}
+void main() {
+  vec3 col = uHaze * 1.4;
+  // The hero's light pooled on the wet street.
+  float d = length(vWorld.xz - uHeroLight.xz);
+  col += uHot * (exp(-d * 0.45) * 0.55 + exp(-d * 2.2) * 0.6);
+  gl_FragColor = vec4(fogged(col, length(vWorld - cameraPosition)), 1.0);
+}
+`
 
-  const melt = { value: 0 }
-  const dialGeo = new RingGeometry(0.0001, 1, 160, 40)
-  const dial = new Mesh(
-    dialGeo,
-    new ShaderMaterial({
-      vertexShader: DIAL_VERT,
-      fragmentShader: DIAL_FRAG,
-      uniforms: {
-        ...fog,
-        uMelt: melt,
-        uFace: { value: lin('#71849c') },
-        uRim: { value: lin('#c3ccd8') },
-        uTick: { value: lin('#1c2430') },
-        uKey: { value: key },
-        uTimed: { value: timed ? 1 : 0 }
-      },
-      side: DoubleSide
-    })
-  )
-  dial.frustumCulled = false
-  st.scene.add(dial)
+const GLOW_FRAG = `
+uniform vec3 uHot;
+uniform float uFlicker;
+varying vec2 vUv;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float a = exp(-r * 4.0) * 0.9 + exp(-r * 12.0);
+  gl_FragColor = vec4(uHot * a * uFlicker, 1.0);
+}
+`
 
-  // Arcs: one tube each, merged into one buffer, coloured from the spectrum
-  // with the longest in gold. Timed: at the clock. Untimed: from noon onwards.
-  const spec = ctx.palette.spectrum.length > 0 ? ctx.palette.spectrum : ['#5ac8ff']
-  const tubes: BufferGeometry[] = []
-  // Untimed, the chain is centred on noon, the side of the dial that lies flat.
-  const chainStart = 720 - arcs.reduce((s, a) => s + a.lengthMin, 0) / 2
-  arcs.forEach((arc, i) => {
-    const start = timed ? arc.startMin : arc.startMin + chainStart
-    const a0 = (start / 1440) * Math.PI * 2
-    const a1 = ((start + Math.max(arc.lengthMin, 6)) / 1440) * Math.PI * 2
-    const r = 0.74 - (i % 3) * 0.07
-    const lift = 0.18 + 0.85 * (arc.lengthMin / longest)
-    const segs = Math.max(24, Math.round((a1 - a0) * 40))
-    const g = new TubeGeometry(
-      new ArcCurve(a0, a1, r, lift),
-      segs,
-      i === day?.hero ? 0.026 : 0.018,
-      8,
-      false
-    )
-    const n = g.getAttribute('position').count
-    const c = lin(i === day?.hero ? HERO_GLOW : spec[i % spec.length])
-    const color = new Float32Array(n * 3)
-    const u = new Float32Array(n)
-    const startAt = new Float32Array(n).fill(500 + i * (2400 / Math.max(1, arcs.length)))
-    const uv = g.getAttribute('uv')
-    for (let k = 0; k < n; k++) {
-      color.set([c.x, c.y, c.z], k * 3)
-      u[k] = uv.getX(k)
-    }
-    g.setAttribute('color', new BufferAttribute(color, 3))
-    g.setAttribute('aU', new BufferAttribute(u, 1))
-    g.setAttribute('aStart', new BufferAttribute(startAt, 1))
-    tubes.push(g)
+const GLOW_VERT = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  // A billboard: the quad faces the camera wherever it is.
+  vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vec2 scale = vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz));
+  gl_Position = projectionMatrix * (centre + vec4(position.xy * scale, 0.0, 0.0));
+}
+`
+
+const createScene: SceneFactory = (ctx) => {
+  const scene = new Scene()
+  scene.background = new Color(HAZE)
+  const camera = houseCamera()
+  const city = yearCity(ctx.rows, ctx.year)
+
+  const hot = new Color(HERO_GLOW)
+  const fogUniforms = {
+    uHaze: { value: new Color(HAZE) },
+    uFogNear: { value: FOG_NEAR },
+    uFogFar: { value: FOG_FAR }
+  }
+  const shared = {
+    uHot: { value: new Vector3(hot.r, hot.g, hot.b) },
+    uHeroLight: { value: new Vector3() },
+    uFlicker: { value: 1 }
+  }
+
+  const rowZ = (weekday: number): number => weekday + (weekday >= 3 ? AVENUE : 0)
+  const avenueZ = 2 + (1 + AVENUE) / 2
+  const blocks = city?.blocks ?? []
+  const heroBlock = city ? blocks[city.hero] : undefined
+  const weeks = city?.weeks ?? 1
+
+  const boxGeo = new BoxGeometry(1, 1, 1)
+  boxGeo.translate(0, 0.5, 0)
+  const blockMat = new ShaderMaterial({
+    vertexShader: BLOCK_VERT,
+    fragmentShader: BLOCK_FRAG,
+    uniforms: { ...fogUniforms, ...shared, uTarget: { value: DAILY_TARGET_HOURS } }
   })
-  const time = { value: 0 }
-  if (tubes.length > 0) {
-    const merged = mergeGeometries(tubes)
-    for (const g of tubes) g.dispose()
-    const make = (halo: boolean): ShaderMaterial =>
-      new ShaderMaterial({
-        vertexShader: ARC_VERT,
-        fragmentShader: ARC_FRAG,
-        uniforms: {
-          ...fog,
-          uMelt: melt,
-          uTime: time,
-          uWiden: { value: halo ? 0.045 : 0 },
-          uHalo: { value: halo ? 1 : 0 }
-        },
-        ...(halo ? { transparent: true, depthWrite: false, blending: AdditiveBlending } : {})
-      })
-    const core = new Mesh(merged, make(false))
-    // The halo is the same tubes pushed out along their normals.
-    const halo = new Mesh(merged, make(true))
-    core.frustumCulled = false
-    halo.frustumCulled = false
-    st.scene.add(core, halo)
+  const mesh = new InstancedMesh(boxGeo, blockMat, Math.max(1, blocks.length))
+  mesh.count = blocks.length
+  const hoursAttr = new Float32Array(Math.max(1, blocks.length))
+  const heroAttr = new Float32Array(Math.max(1, blocks.length))
+  const seedAttr = new Float32Array(Math.max(1, blocks.length))
+  const m = new Matrix4()
+  blocks.forEach((b, i) => {
+    const h = b.hours > 0 ? 0.08 + b.hours * PER_HOUR : PAD
+    m.makeScale(0.78, h, 0.78).setPosition(b.week, 0, rowZ(b.weekday))
+    mesh.setMatrixAt(i, m)
+    hoursAttr[i] = b.hours
+    heroAttr[i] = city && i === city.hero ? 1 : 0
+    seedAttr[i] = (i * 0.6180339) % 1
+  })
+  boxGeo.setAttribute('aHours', new InstancedBufferAttribute(hoursAttr, 1))
+  boxGeo.setAttribute('aHero', new InstancedBufferAttribute(heroAttr, 1))
+  boxGeo.setAttribute('aSeed', new InstancedBufferAttribute(seedAttr, 1))
+  mesh.frustumCulled = false
+  scene.add(mesh)
+
+  const groundGeo = new PlaneGeometry(weeks + 80, 80)
+  groundGeo.rotateX(-Math.PI / 2)
+  const groundMat = new ShaderMaterial({
+    vertexShader: GROUND_VERT,
+    fragmentShader: GROUND_FRAG,
+    uniforms: { ...fogUniforms, ...shared }
+  })
+  const ground = new Mesh(groundGeo, groundMat)
+  ground.position.set(weeks / 2, 0, avenueZ)
+  scene.add(ground)
+
+  const heroX = heroBlock?.week ?? 0
+  const heroZ = heroBlock ? rowZ(heroBlock.weekday) : 0
+  const heroTop = heroBlock ? 0.08 + heroBlock.hours * PER_HOUR : 1
+  shared.uHeroLight.value.set(heroX, heroTop * 0.7, heroZ)
+
+  const glowGeo = new PlaneGeometry(1, 1)
+  const glowMat = new ShaderMaterial({
+    vertexShader: GLOW_VERT,
+    fragmentShader: GLOW_FRAG,
+    uniforms: shared,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false
+  })
+  const glow = new Mesh(glowGeo, glowMat)
+  glow.position.set(heroX, heroTop + 0.2, heroZ)
+  glow.scale.setScalar(5.5)
+  glow.frustumCulled = false
+  scene.add(glow)
+
+  // The run: from the end of the year farther from the hero, down the avenue.
+  const dir = heroX < weeks / 2 ? -1 : 1
+  const startX = dir < 0 ? weeks + 4 : -4
+  const stopX = heroX - dir * 12
+  const endEye = new Vector3(
+    stopX,
+    Math.max(4, heroTop * 1.15 + 1.2),
+    avenueZ + (heroZ < avenueZ ? 5 : -5)
+  )
+  const endTarget = new Vector3(heroX, heroTop * 0.45, heroZ)
+  const eye = new Vector3()
+  const target = new Vector3()
+  const ahead = new Vector3()
+
+  function pose(u: number): void {
+    // Hard out of the gate, braking all the way: the drone arrives fast.
+    const k = 1 - Math.pow(1 - u, 3)
+    const rise = smooth(0.55, 1, u)
+    eye.set(
+      startX + (stopX - startX) * k,
+      0.7 + (endEye.y - 0.7) * rise,
+      avenueZ + (endEye.z - avenueZ) * rise
+    )
+    ahead.set(eye.x + dir * 12, 0.5, avenueZ)
+    target.copy(ahead).lerp(endTarget, smooth(0.3, 0.95, u))
   }
 
-  const cam = st.camera
-  const target = new Vector3(0, 0.12, 0.15)
-  let offset = 0
-  let last = 0
-  function pose(t: number): void {
-    melt.value = smooth(t / MELT_MS)
-    time.value = t
-    // An opening orbit round the dial, then the house drift.
-    const sweep = -0.85 + 1.25 * smooth(t / ORBIT_MS)
-    const d = drift(Math.max(0, t - ORBIT_MS))
-    const az = sweep + d.orbit
-    const dist = 6.4 - 0.6 * smooth(t / ORBIT_MS)
-    cam.position.set(Math.sin(az) * dist, 2.5 + d.bob * dist, Math.cos(az) * dist)
-    cam.lookAt(target)
+  let width = ctx.width
+  let height = ctx.height
+  function resize(w: number, h: number): void {
+    width = w
+    height = h
+    frameAt(camera, width, height, freeCentre(ctx.textBox))
+  }
+  resize(width, height)
+
+  let skipped = false
+
+  function render(t: number): void {
+    shared.uFlicker.value = 0.92 + 0.08 * Math.sin(t * 0.011) * Math.sin(t * 0.0037)
+    ctx.renderer.render(scene, camera)
   }
 
   return {
     introMs: 0,
     frame(t) {
-      last = t
-      pose(t + offset)
-      ctx.renderer.render(st.scene, cam)
+      const time = skipped ? t + FLY_MS : t
+      const u = Math.min(1, time / FLY_MS)
+      pose(u)
+      if (u < 1) {
+        camera.position.copy(eye)
+        camera.lookAt(target)
+        // A drone banks into the swerve up off the street.
+        camera.rotateZ(Math.sin(Math.PI * smooth(0.45, 1, u)) * 0.12 * dir)
+      } else {
+        drift(camera, eye, target, (time - FLY_MS) / 1000)
+      }
+      render(time)
     },
     still() {
-      pose(ORBIT_MS + 3600)
-      ctx.renderer.render(st.scene, cam)
+      pose(1)
+      camera.position.copy(eye)
+      camera.lookAt(target)
+      shared.uFlicker.value = 1
+      ctx.renderer.render(scene, camera)
     },
+    resize,
     skipIntro() {
-      offset = Math.max(offset, ORBIT_MS - last)
-    },
-    resize(width, height) {
-      st.resize(width, height)
+      skipped = true
     },
     dispose() {
-      disposeAll(st.scene)
+      for (const g of [boxGeo, groundGeo, glowGeo]) g.dispose()
+      for (const mat of [blockMat, groundMat, glowMat]) mat.dispose()
+      mesh.dispose()
     }
   }
 }
 
-export default scene
+function smooth(a: number, b: number, x: number): number {
+  const k = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return k * k * (3 - 2 * k)
+}
+
+export default createScene
