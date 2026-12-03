@@ -1,68 +1,66 @@
 /**
- * `closing`: back to the constellation, and out. The story ends where it
- * began, on the same geometry as the Analytics panel (`buildConstellation`,
- * the disc), but only this year's sessions, and starting close on the last
- * session of the year - in gold - before pulling out in steps of ten until the
- * whole year is one galaxy turning in the dark.
+ * `closing`: the pull-back. The story ends inside the year - among this
+ * year's sessions, one star each, on the same geometry as the Analytics
+ * panel's Sphere (`buildConstellation`, radius is time, longitude is the
+ * project) - close on the last session, where the year ended. Then the camera
+ * tears backward out of it, stars rushing past and shrinking, until the whole
+ * year is one object turning in the dark: a sphere with one hot light at its
+ * heart, the first sessions of the year.
  *
- * Nod: the Eameses' *Powers of Ten*. Each step holds, labelled with its scale
- * in the corner, then the camera pulls out tenfold while the frame it left
- * shrinks to a square in the middle. The galaxy's radius is hours worked, so
- * a frame's height is a span of hours and the labels are true: `10²` is a
- * hundred hours of the year across.
+ * Direction B: Rui Huang's look. Stars near-monochrome (the project colours
+ * kept only as a tint), haze, and one hot light. It replaced a Powers of Ten
+ * pull-out in labelled steps, which needed explaining.
  *
- * The camera never moves: the galaxy is scaled instead. A thousandfold dolly
+ * The camera never moves: the sphere is scaled instead. A hundredfold dolly
  * would fall outside `LENS`'s clipping range at one end or the other, and a
  * scaled scene projects exactly as a moved camera does.
+ *
+ * Draw calls: dust 1, rim 1, core 1, links 1, stars 1.
  */
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
   Color,
   CustomBlending,
   Group,
   LineBasicMaterial,
-  LineLoop,
   LineSegments,
   Mesh,
-  MeshBasicMaterial,
   OneFactor,
   OneMinusSrcColorFactor,
-  OrthographicCamera,
   PlaneGeometry,
   Points,
   PointsMaterial,
+  SphereGeometry,
+  BackSide,
   Scene,
   ShaderMaterial,
-  SRGBColorSpace,
   Vector3,
   Vector4
 } from 'three'
 import {
-  CORE,
   RADIUS,
   armColours,
   buildConstellation,
   colourRanks,
   hash01,
-  hexToHsl,
-  hslToHex,
   starRows
 } from '@shared/constellation'
-import { powerLabel, tenSteps } from '@shared/wrappedScenes/closing'
 import { DRIFT, HAZE, HERO_GLOW } from '../look'
-import { easeInOut, frameAt, freeCentre, houseCamera } from '../houseCamera'
+import { frameAt, freeCentre, houseCamera } from '../houseCamera'
 import type { SceneFactory } from '../scene'
 
 const DISTANCE = 30
-const TILT = 0.95 // radians below the horizon: the disc seen from well above
-const HOLD_MS = 900
-const ZOOM_MS = 1300
-const FLATTEN = 0.18
+const TILT = 0.32 // radians above the equator
+const PULL_MS = 4600
+/** The frame's height, in unscaled world units, where the pull-back starts. */
+const START_SPAN = 5
+/** Faint motes round each star: they carry no data, and make the year dense enough to be inside. */
 const MIST = 4
-const SPIRAL = 1.5
-const DUST = 700
+/** How far the project colours are washed towards white: near-monochrome. */
+const WASH = 0.6
+const DUST = 900
 
 const VERT = `
 attribute vec3 color;
@@ -74,13 +72,14 @@ varying float vAlpha;
 void main() {
   vColor = color;
   vAlpha = 0.45 + 0.55 * bright;
-  gl_PointSize = size * uPixelRatio;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  // Perspective size, so stars the camera passes close to rush by large.
+  gl_PointSize = clamp(size * ${DISTANCE.toFixed(1)} / max(0.5, -mv.z), 1.5, 90.0) * uPixelRatio;
+  gl_Position = projectionMatrix * mv;
 }
 `
 const FRAG = `
 uniform vec4 uText;
-uniform vec4 uLabel;
 uniform float uFeather;
 varying vec3 vColor;
 varying float vAlpha;
@@ -98,73 +97,85 @@ void main() {
   float core = exp(-d * 30.0);
   float body = exp(-d * 9.0) * 0.55;
   float halo = exp(-d * 2.6) * 0.16 * (1.0 - d);
-  // Stars passing behind the slide's text or the scale label sink to a
-  // glimmer, so both hold their contrast while the galaxy sweeps past.
-  float a = (core + body + halo) * vAlpha * mix(0.12, 1.0, min(clear(uText), clear(uLabel)));
+  // Stars passing behind the slide's text sink to a glimmer, so it holds its
+  // contrast while the year rushes past.
+  float a = (core + body + halo) * vAlpha * mix(0.12, 1.0, clear(uText));
   vec3 c = mix(vColor * 1.1, vec3(1.0), clamp(core * 0.45, 0.0, 1.0));
   gl_FragColor = vec4(c * a, a);
 }
 `
 
-/** Gold belongs to the hero: an arm whose hue lands near it is turned off it. */
-function offGold(hex: string): string {
-  const { h, s, l } = hexToHsl(hex)
-  if (h < 28 || h > 60) return hex
-  return hslToHex(h < 44 ? 22 : 66, s, l)
+const GLOW_VERT = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  // A billboard: the quad faces the camera wherever it is.
+  vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vec2 scale = vec2(length(modelViewMatrix[0].xyz), length(modelViewMatrix[1].xyz));
+  gl_Position = projectionMatrix * (centre + vec4(position.xy * scale, 0.0, 0.0));
 }
-
-function fontFamily(): string {
-  return getComputedStyle(document.body).fontFamily || 'sans-serif'
+`
+const RIM_VERT = `
+varying vec3 vNormal;
+varying vec3 vView;
+void main() {
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vNormal = normalize(normalMatrix * normal);
+  vView = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
 }
+`
+// The year's edge, seen from outside: a thin limb of light, as an atmosphere
+// is lit at the horizon, so the cloud reads as one object.
+const RIM_FRAG = `
+uniform float uLevel;
+varying vec3 vNormal;
+varying vec3 vView;
+void main() {
+  float rim = 1.0 - abs(dot(vNormal, vView));
+  float a = pow(rim, 7.0) * 0.4 * uLevel;
+  gl_FragColor = vec4(vec3(0.72, 0.78, 0.92) * a, 1.0);
+}
+`
+const GLOW_FRAG = `
+uniform vec3 uHot;
+uniform float uLevel;
+varying vec2 vUv;
+void main() {
+  float r = length(vUv - 0.5) * 2.0;
+  float a = exp(-r * 9.0) * 1.4 + exp(-r * 3.2) * 0.35;
+  gl_FragColor = vec4(uHot * a * uLevel, 1.0);
+}
+`
 
 const createScene: SceneFactory = (ctx) => {
   const stars = starRows(ctx.rows, [])
-  const cloud = buildConstellation(stars, stars, 'cylinder')
+  const cloud = buildConstellation(stars, stars, 'sphere')
   const accent = ctx.palette.spectrum[0] ?? '#5eead4'
-  const colours = armColours(cloud.wedges, accent, colourRanks(stars)).map(offGold)
+  const colours = armColours(cloud.wedges, accent, colourRanks(stars))
   const n = cloud.stars.length
 
-  // The hero: the year's last session, where the pull-out starts.
-  const heroIndex = n - 1
-  /*
-   * A star per session, then MIST faint motes round each one. The motes
-   * carry no data - they are what turns a few hundred points into arms of
-   * light - and they are drawn small and dim enough never to be counted as
-   * sessions. The extra SPIRAL on top of the panel's own twist is looks too:
-   * one year has a fraction of the panel's radius to wind through.
-   */
   const total = n * (1 + MIST)
   const pos = new Float32Array(total * 3)
   const col = new Float32Array(total * 3)
   const size = new Float32Array(total)
   const bright = new Float32Array(total)
   const c = new Color()
-  const at = (x: number, z: number, radial: number): [number, number] => {
-    const a = Math.atan2(z, x) + SPIRAL * radial
-    const r = Math.hypot(x, z)
-    return [Math.cos(a) * r, Math.sin(a) * r]
-  }
+  const white = new Color('#e8ecf4')
   cloud.stars.forEach((s, i) => {
-    // Flattened to a disc: from this far out a galaxy is thin, and the panel's
-    // height scale would read as scatter rather than as session length.
-    const [x, z] = at(s.x, s.z, s.radial)
-    pos.set([x, s.y * FLATTEN, z], i * 3)
-    c.set(i === heroIndex ? HERO_GLOW : colours[s.wedge])
+    const y = s.y - cloud.centreY
+    pos.set([s.x, y, s.z], i * 3)
+    c.set(colours[s.wedge]).lerp(white, WASH)
     col.set([c.r, c.g, c.b], i * 3)
-    size[i] = i === heroIndex ? 34 : 9 + 13 * (s.output ?? 0.3)
-    bright[i] = i === heroIndex ? 1.4 : s.recency
-    if (i === heroIndex) return
+    size[i] = 7 + 10 * (s.output ?? 0.3)
+    bright[i] = s.recency
     for (let k = 0; k < MIST; k += 1) {
       const j = n + i * MIST + k
-      const da = (hash01(i, 20 + k) - 0.5) * 0.22
-      const dr = (hash01(i, 40 + k) - 0.5) * 0.5
-      const r = Math.hypot(s.x, s.z) + dr
-      const a = Math.atan2(s.z, s.x) + da
-      const [mx, mz] = at(Math.cos(a) * r, Math.sin(a) * r, s.radial)
-      pos.set([mx, (hash01(i, 60 + k) - 0.5) * 0.12, mz], j * 3)
+      const jitter = (salt: number): number => (hash01(i, salt + k) - 0.5) * 0.9
+      pos.set([s.x + jitter(20), y + jitter(40), s.z + jitter(60)], j * 3)
       col.set([c.r, c.g, c.b], j * 3)
-      size[j] = 4
-      bright[j] = -0.25
+      size[j] = 3
+      bright[j] = -0.3
     }
   })
   const starGeo = new BufferGeometry()
@@ -178,7 +189,6 @@ const createScene: SceneFactory = (ctx) => {
     uniforms: {
       uPixelRatio: { value: ctx.renderer.getPixelRatio() },
       uText: { value: new Vector4() },
-      uLabel: { value: new Vector4() },
       uFeather: { value: 60 }
     },
     transparent: true,
@@ -200,14 +210,43 @@ const createScene: SceneFactory = (ctx) => {
   const linkMat = new LineBasicMaterial({
     color: '#9aa3b5',
     transparent: true,
-    opacity: 0.07,
+    opacity: 0.08,
     depthWrite: false
   })
 
-  const galaxy = new Group()
-  galaxy.add(new LineSegments(linkGeo, linkMat))
-  galaxy.add(new Points(starGeo, starMat))
-  // Far dust on a shell behind everything, fixed: the sky the galaxy turns against.
+  // The one hot light: the year's first sessions, at the heart of the sphere.
+  const hot = new Color(HERO_GLOW)
+  const glowGeo = new PlaneGeometry(1, 1)
+  const glowMat = new ShaderMaterial({
+    vertexShader: GLOW_VERT,
+    fragmentShader: GLOW_FRAG,
+    uniforms: { uHot: { value: new Vector3(hot.r, hot.g, hot.b) }, uLevel: { value: 1 } },
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false
+  })
+  const core = new Mesh(glowGeo, glowMat)
+  core.scale.setScalar(RADIUS * 0.9)
+  core.frustumCulled = false
+
+  const rimGeo = new SphereGeometry(RADIUS * 1.04, 64, 32)
+  const rimMat = new ShaderMaterial({
+    vertexShader: RIM_VERT,
+    fragmentShader: RIM_FRAG,
+    uniforms: { uLevel: { value: 0 } },
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+    side: BackSide
+  })
+  const rim = new Mesh(rimGeo, rimMat)
+
+  const world = new Group()
+  world.add(rim)
+  world.add(core)
+  world.add(new LineSegments(linkGeo, linkMat))
+  world.add(new Points(starGeo, starMat))
+  // Far dust on a shell behind everything, fixed: the sky the year turns against.
   const dustPos = new Float32Array(DUST * 3)
   for (let i = 0; i < DUST; i += 1) {
     const u = hash01(i, 11) * 2 - 1
@@ -219,111 +258,39 @@ const createScene: SceneFactory = (ctx) => {
   dustGeo.setAttribute('position', new BufferAttribute(dustPos, 3))
   const dustMat = new PointsMaterial({
     color: '#8d95a8',
-    size: 1.4,
+    size: 1.3,
     sizeAttenuation: false,
     transparent: true,
-    opacity: 0.45,
+    opacity: 0.4,
     depthWrite: false
   })
   const scene = new Scene()
   scene.background = new Color(HAZE)
   scene.add(new Points(dustGeo, dustMat))
-  scene.add(galaxy)
+  scene.add(world)
 
   const camera = houseCamera()
   camera.position.set(0, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE)
   camera.lookAt(0, 0, 0)
   const centre = freeCentre(ctx.textBox)
 
-  // Hours per unscaled world unit along the radius.
-  const hoursPerUnit = cloud.totalHours / (RADIUS * (1 - CORE))
   const frameHeight = (): number => 2 * DISTANCE * Math.tan(((camera.fov / 2) * Math.PI) / 180)
-  /** The galaxy's scale at which the frame's height spans `hours`. */
-  const scaleFor = (hours: number): number => (frameHeight() * hoursPerUnit) / hours
   // The whole year fits round the point it is centred on, clear of the text.
   const room = {
-    x: 2 * Math.min(centre.x, 1 - centre.x) * 0.86,
-    y: 2 * Math.min(centre.y, 1 - centre.y) * 0.86
+    x: 2 * Math.min(centre.x, 1 - centre.x) * 0.84,
+    y: 2 * Math.min(centre.y, 1 - centre.y) * 0.84
   }
+  const startScale = (): number => frameHeight() / START_SPAN
   const wholeScale = (): number =>
-    Math.min((frameHeight() * room.y) / Math.sin(TILT), frameHeight() * camera.aspect * room.x) /
-    (RADIUS * 2)
-  const steps = tenSteps(cloud.totalHours)
-  const heroAt = new Vector3(pos[heroIndex * 3], pos[heroIndex * 3 + 1], pos[heroIndex * 3 + 2])
-  const middle = new Vector3(0, 0, 0)
-
-  // The overlay: the scale label in the free corner and the shrinking frame.
-  const overlay = new Scene()
-  const flat = new OrthographicCamera(0, 1, 1, 0, -1, 1)
-  const label = document.createElement('canvas')
-  label.width = 640
-  label.height = 200
-  const labelTex = new CanvasTexture(label)
-  labelTex.colorSpace = SRGBColorSpace
-  const labelMat = new MeshBasicMaterial({
-    map: labelTex,
-    transparent: true,
-    opacity: 0,
-    depthTest: false
-  })
-  const labelMesh = new Mesh(new PlaneGeometry(1, 1), labelMat)
-  overlay.add(labelMesh)
-  const squareGeo = new BufferGeometry()
-  squareGeo.setAttribute(
-    'position',
-    new BufferAttribute(
-      new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
-      3
-    )
-  )
-  const squareMat = new LineBasicMaterial({
-    color: '#ffffff',
-    transparent: true,
-    opacity: 0,
-    depthTest: false
-  })
-  const square = new LineLoop(squareGeo, squareMat)
-  overlay.add(square)
-
-  let width = ctx.width
-  let height = ctx.height
-  let shown = ''
-  function drawLabel(text: string, sub: string): void {
-    const key = `${text}|${sub}`
-    if (key === shown) return
-    shown = key
-    const g = label.getContext('2d')!
-    g.clearRect(0, 0, label.width, label.height)
-    g.fillStyle = '#f4f4f2'
-    g.textBaseline = 'alphabetic'
-    g.font = `300 104px ${fontFamily()}`
-    g.fillText(text, 8, 116)
-    g.font = `400 34px ${fontFamily()}`
-    g.globalAlpha = 0.7
-    g.fillText(sub, 12, 172)
-    g.globalAlpha = 1
-    labelTex.needsUpdate = true
-  }
+    Math.min(frameHeight() * room.y, frameHeight() * camera.aspect * room.x) / (RADIUS * 2)
+  // Where it starts: the year's last session, on the rim where the year ended.
+  const last = n > 0 ? n - 1 : 0
+  const startAt = new Vector3(pos[last * 3] ?? 0, pos[last * 3 + 1] ?? 0, pos[last * 3 + 2] ?? 0)
+  const middle = new Vector3()
 
   function resize(w: number, h: number): void {
-    width = w
-    height = h
     frameAt(camera, w, h, centre)
-    flat.right = w
-    flat.top = h
-    flat.updateProjectionMatrix()
-    // The label goes in the corner farthest from the text, bottom first.
-    const lw = Math.min(260, w * 0.22)
-    labelMesh.scale.set(lw, (lw * label.height) / label.width, 1)
     const box = ctx.textBox
-    const right = 1 - box.right > box.left
-    const margin = Math.max(24, w * 0.03)
-    // Top corner: the galaxy sits mid-height, so the corner above it is clear.
-    labelMesh.position.set(
-      right ? w - margin - lw / 2 : margin + lw / 2,
-      h - margin - labelMesh.scale.y / 2,
-      0
-    )
     const pr = ctx.renderer.getPixelRatio()
     starMat.uniforms.uFeather.value = 60 * pr
     ;(starMat.uniforms.uText.value as Vector4).set(
@@ -332,95 +299,54 @@ const createScene: SceneFactory = (ctx) => {
       box.right * w * pr,
       (1 - box.top) * h * pr
     )
-    const lx = labelMesh.position.x
-    const ly = labelMesh.position.y
-    ;(starMat.uniforms.uLabel.value as Vector4).set(
-      (lx - lw / 2) * pr,
-      (ly - labelMesh.scale.y / 2) * pr,
-      (lx + lw / 2) * pr,
-      (ly + labelMesh.scale.y / 2) * pr
-    )
   }
-  resize(width, height)
+  resize(ctx.width, ctx.height)
 
-  const project = new Vector3()
+  const pivot = new Vector3()
+  const up = new Vector3(0, 1, 0)
   /**
-   * The pull-out at time t: which step, the galaxy's scale, and the point it
-   * is centred on - the hero while it is small, sliding to the galaxy's
-   * middle by the time the whole year fits.
+   * The pull-back at time t: the sphere's scale, eased on a log scale so the
+   * rush is as fast at a thousand times as at ten, and the point it is held
+   * on - the last session, sliding to the heart as the year comes into view.
    */
-  function place(t: number, seconds: number): void {
-    const spans = [...steps.map((s) => scaleFor(s)), wholeScale()]
-    const legs = spans.length - 1
-    const total = legs * (HOLD_MS + ZOOM_MS)
-    const tt = Math.min(t, total)
-    const leg = Math.min(legs - 1, Math.floor(tt / (HOLD_MS + ZOOM_MS)))
-    const within = tt - Math.max(0, leg) * (HOLD_MS + ZOOM_MS)
-    const k = legs <= 0 ? 1 : t >= total ? 1 : easeInOut((within - HOLD_MS) / ZOOM_MS)
-    const from = legs <= 0 ? spans[0] : spans[leg]
-    const to = legs <= 0 ? spans[0] : spans[leg + 1]
-    // Zoom on a log scale, so every tenfold step takes the same time and feels the same.
+  function place(t: number): void {
+    const u = Math.min(1, Math.max(0, t / PULL_MS))
+    // Hard away, then braking: a cubic in and out, weighted to the start.
+    const k = u < 0.4 ? 0.5 * Math.pow(u / 0.4, 3) : 1 - 0.5 * Math.pow((1 - u) / 0.6, 3)
+    const from = startScale()
+    const to = wholeScale()
     const s = Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * k)
-    // The pivot slides to the middle only on the last step: any earlier, and
-    // at that magnification the hero is thrown off the frame.
-    const slide = legs <= 0 || t >= total ? 1 : leg === legs - 1 ? k : 0
-    const pivot = project.copy(heroAt).lerp(middle, slide)
-    galaxy.scale.setScalar(s)
-    galaxy.rotation.y = -seconds * DRIFT.orbit
-    pivot.applyAxisAngle(new Vector3(0, 1, 0), galaxy.rotation.y).multiplyScalar(s)
-    galaxy.position.copy(pivot).negate()
-
-    // The label: the step being held, or the whole year once out.
-    const atEnd = t >= total
-    const stepIndex = atEnd ? legs : k > 0.5 ? leg + 1 : leg
-    if (stepIndex >= steps.length) {
-      // The last step is a span, not a total: the headline already says the hours.
-      drawLabel('1 year', 'across, one galaxy')
-    } else {
-      drawLabel(powerLabel(steps[stepIndex]), `hours across`)
-    }
-    // Fade the label out mid-zoom and back in for the next step.
-    labelMat.opacity = atEnd ? 1 : 0.15 + 0.85 * Math.abs(1 - 2 * k)
-    // The frame just left, shrinking to a square in the centre and staying
-    // there through the next hold, as the film's does. Gone once out.
-    const prev = k > 0 ? from : leg > 0 ? spans[leg - 1] : 0
-    const side = prev > 0 && !atEnd ? (height * s) / prev : 0
-    squareMat.opacity = side > 8 && side < height * 0.98 ? 0.5 * Math.min(1, side / 40) : 0
-    const centreScreen = project.set(0, 0, 0).project(camera)
-    square.position.set(((centreScreen.x + 1) / 2) * width, ((centreScreen.y + 1) / 2) * height, 0)
-    square.scale.set(side, side, 1)
-  }
-
-  function draw(): void {
-    const auto = ctx.renderer.autoClear
-    ctx.renderer.render(scene, camera)
-    ctx.renderer.autoClear = false
-    ctx.renderer.clearDepth()
-    ctx.renderer.render(overlay, flat)
-    ctx.renderer.autoClear = auto
+    const slide = k * k * (3 - 2 * k)
+    pivot.copy(startAt).lerp(middle, slide)
+    world.scale.setScalar(s)
+    world.rotation.y = -(t / 1000) * DRIFT.orbit * 2
+    pivot.applyAxisAngle(up, world.rotation.y).multiplyScalar(s)
+    world.position.copy(pivot).negate()
+    // The heart lights as the year comes into view.
+    const out = Math.min(1, Math.max(0, (k - 0.5) / 0.5))
+    glowMat.uniforms.uLevel.value = 0.25 + 0.75 * out
+    // The edge only once outside it: from within, a shell is fog, not a horizon.
+    rimMat.uniforms.uLevel.value = out * out
   }
 
   let skipped = false
-  const endMs = Math.max(0, steps.length) * (HOLD_MS + ZOOM_MS)
   return {
     introMs: 0,
     frame(t) {
-      const time = skipped ? t + endMs : t
-      place(time, time / 1000)
-      draw()
+      place(skipped ? t + PULL_MS : t)
+      ctx.renderer.render(scene, camera)
     },
     still() {
-      place(Number.POSITIVE_INFINITY, 0)
-      draw()
+      place(PULL_MS)
+      ctx.renderer.render(scene, camera)
     },
     resize,
     skipIntro() {
       skipped = true
     },
     dispose() {
-      for (const g of [starGeo, linkGeo, dustGeo, labelMesh.geometry, squareGeo]) g.dispose()
-      for (const m of [starMat, linkMat, dustMat, labelMat, squareMat]) m.dispose()
-      labelTex.dispose()
+      for (const g of [starGeo, linkGeo, dustGeo, glowGeo, rimGeo]) g.dispose()
+      for (const m of [starMat, linkMat, dustMat, glowMat, rimMat]) m.dispose()
     }
   }
 }
