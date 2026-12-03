@@ -25,7 +25,8 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector3
+  Vector3,
+  Vector4
 } from 'three'
 import type { Texture } from 'three'
 import type { TransitionFactory } from '../scene'
@@ -48,6 +49,8 @@ uniform float uSeed;
 uniform vec3 uBandA;
 uniform vec3 uBandB;
 uniform vec3 uBandC;
+// The text box in uv (left, bottom, right, top): the corridor dims under it.
+uniform vec4 uText;
 varying vec2 vUv;
 
 float hash(float n) { return fract(sin(n * 12.9898 + uSeed) * 43758.5453); }
@@ -112,6 +115,10 @@ void main() {
 
   // The corridor only at speed: the scenes stay readable at either end.
   float corridor = pow(speed, 3.5);
+  // Dim the light under the text, which stays up through the move, so the
+  // headline and caption hold their contrast at full speed.
+  vec2 inT = smoothstep(uText.xy - 0.06, uText.xy, vUv) * (1.0 - smoothstep(uText.zw, uText.zw + 0.06, vUv));
+  light *= 1.0 - 0.8 * inT.x * inT.y;
   vec3 col = scene * (1.0 - 0.55 * corridor) + light * corridor;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -126,6 +133,15 @@ function bands(spectrum: readonly string[], n: number): Vector3[] {
   })
 }
 
+/** The house text box, until `TransitionFactory`'s context carries it. */
+const HOUSE_TEXT = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 }
+
+function textUv(ctx: object): Vector4 {
+  // shortcut: reads `textBox` if a host passes one, else the house box; drop once scene.ts types it.
+  const t = (ctx as { textBox?: typeof HOUSE_TEXT }).textBox ?? HOUSE_TEXT
+  return new Vector4(t.left, 1 - t.bottom, t.right, 1 - t.top)
+}
+
 const createTransition: TransitionFactory = (ctx) => {
   const uniforms = {
     uFrom: { value: null as Texture | null },
@@ -136,7 +152,8 @@ const createTransition: TransitionFactory = (ctx) => {
     uSeed: { value: 0 },
     uBandA: { value: new Vector3() },
     uBandB: { value: new Vector3() },
-    uBandC: { value: new Vector3() }
+    uBandC: { value: new Vector3() },
+    uText: { value: textUv(ctx) }
   }
   const material = new ShaderMaterial({
     vertexShader: VERT,
