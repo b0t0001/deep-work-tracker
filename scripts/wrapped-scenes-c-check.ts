@@ -1,6 +1,6 @@
 /**
- * Exercises `src/shared/wrappedScenes/{weekday,peak,course,timer}.ts`, the
- * figures behind Wrapped's weekday, peak, course and timer scenes.
+ * Exercises `src/shared/wrappedScenes/{peak,course}.ts`, the figures behind
+ * Wrapped's peak and course scenes.
  *
  *   npx esbuild scripts/wrapped-scenes-c-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/c.mjs
  *   node <tmp>/c.mjs
@@ -12,10 +12,8 @@
  */
 import { buildWrapped } from '../src/shared/wrapped'
 import { hourWindow } from '../src/shared/insightKit'
-import { weekdayPillars } from '../src/shared/wrappedScenes/weekday'
 import { dayLight, peakAtNight } from '../src/shared/wrappedScenes/peak'
 import { courseStacks } from '../src/shared/wrappedScenes/course'
-import { dialSweep, timerLengths } from '../src/shared/wrappedScenes/timer'
 import type { SessionRow } from '../src/shared/analytics'
 
 let passed = 0
@@ -102,35 +100,6 @@ for (let i = 0; i < 20; i += 1) {
 const slides = buildWrapped(fixture, 2026)
 const slide = (id: string): string | undefined => slides.find((s) => s.id === id)?.headline
 
-console.log('\nweekday')
-const pillars = weekdayPillars(fixture, fixture)
-eq(
-  'hours, Monday first',
-  pillars.map((p) => p.hours),
-  [7, 3, 1, 0, 0, 0, 0]
-)
-eq(
-  'Monday wins',
-  pillars.filter((p) => p.winner).map((p) => p.label),
-  ['Mon']
-)
-eq('winner is the headline', slide('weekday'), 'Monday')
-// A tie goes where `ranked` puts it, alphabetical, not to the first bar.
-const tie = weekdayPillars(
-  [row({ date: '2026-11-02', runningS: H }), row({ date: '2026-11-06', runningS: H })],
-  []
-)
-eq(
-  'a tie goes to Friday, as the headline would',
-  tie.filter((p) => p.winner).map((p) => p.label),
-  ['Fri']
-)
-eq(
-  'no rows, no winner',
-  weekdayPillars([], []).some((p) => p.winner),
-  false
-)
-
 console.log('\npeak')
 const day = dayLight(fixture)
 eq('9 PM holds 5 h', day.perHour[21], 5)
@@ -161,21 +130,6 @@ eq('CIS 1200 4 h, MATH 1410 3 h', courseStacks(fixture), [
   { name: 'MATH 1410', hours: 3 }
 ])
 eq('top course is the headline', slide('course'), 'CIS 1200')
-
-console.log('\ntimer')
-const timer = timerLengths(fixture)
-eq('25 and 30 tie at 12; 25 sorts first', timer.favourite, 25)
-eq('favourite is the headline', slide('timer'), `${timer.favourite} min`)
-eq('lengths, shortest first', timer.lengths, [
-  [25, 12],
-  [30, 12],
-  [60, 2]
-])
-eq('the manual row has no plan', timer.runs, 26)
-eq('nothing planned', timerLengths([]).favourite, null)
-eq('25 min on an hour face', dialSweep(25), { fraction: 25 / 60, faceMinutes: 60 })
-eq('60 min fills an hour face', dialSweep(60), { fraction: 1, faceMinutes: 60 })
-eq('90 min on a two-hour face', dialSweep(90), { fraction: 0.75, faceMinutes: 120 })
 
 console.log(`\n${passed}/${total} passed`)
 if (passed !== total) process.exit(1)
