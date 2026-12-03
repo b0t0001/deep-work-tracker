@@ -92,3 +92,31 @@ and the top-course slide is drawn in ink.
 - **Scenes B:** `projects`, `bigday`, `longest`, `streak`.
 - **Scenes C:** `weekday`, `peak`, `course`, `timer`, and `transitions/ink.ts`.
 - **Scenes D:** `equivalent`, `vslast`, `closing`, and `transitions/warp.ts`.
+
+## Nods to famous works (approved 12/03/2026)
+
+The user: *"because we're doing DEEP WORK, i think it would be awesome if every art style is a
+nod to some sort of famous piece of work"*. A nod is in style and composition, never a copy of
+the work. Where a nod is named here it **overrides the style column above**; the scene's data
+encoding is unchanged.
+
+| Slide id | Nod | How it shows |
+| --- | --- | --- |
+| `hours` | Van Gogh, *The Starry Night* | as the year's stars pop in, faint swirling brushstroke currents curl through the sphere |
+| `first` | Whistler, *Nocturne in Black and Gold: The Falling Rocket* | after the drone shot, the wide view settles into its smoky near-black and gold drift |
+| `month` | the Aztec Sun Stone | a massive carved stone disc in the dark, its ring cut into 12 month segments, each carved deeper and glowing hotter (molten gold in the grooves) by its hours; it grinds round and locks with the biggest month at the top, which flares. Replaces the twelve-month chart |
+| `week` | the Voyager Golden Record | a spinning gold disc of 52 grooves from the outer edge (January) inward, as a record plays, each glowing by its week's hours; the tonearm swings across and drops onto the biggest week, which lights up. Replaces the bars and sliding marker. The user: *"that's fucking awesome"* |
+| `projects` | *Metropolis* (Lang, 1927) | Art Deco towers, searchlights, a monochrome-gold palette |
+| `bigday` | Dalí, *The Persistence of Memory* | the dial droops and melts over an edge while the session arcs rise off it |
+| `weekday` | Constable, *Stonehenge* | a storm-lit watercolour sky behind the stones, a double rainbow over the winner |
+| `peak` | Monet, *Impression, Sunrise* | loose painterly strokes, an orange sun over the peak |
+| `course` | *Along the River During the Qingming Festival* | the course pages unroll as an ink handscroll |
+| `transitions/ink` | Hokusai, *The Great Wave* | a wave of ink crashes across the screen and recedes onto the next slide |
+| `equivalent` | Hopper, *Office at Night* | Hopper's flat greens and yellow window light as the tower's windows switch on |
+| `vslast` | Joy Division, *Unknown Pleasures* (the pulsar plot) | the ranges become the stacked white-line ridgeline, one line per week of hours |
+| `closing` | Eames, *Powers of Ten* | the pull-out goes in steps of ten, each labelled with its scale |
+| `transitions/warp` | *2001*'s Stargate | the streaks take on its slit-scan colour bands |
+
+The user approved these unchanged: the hourglass (LiDAR, itself a nod to Hourglass), the
+dominoes, the favourite-timer ring, the Matrix words and the heatmap flyby. *"new and old. i
+like that."*: the Sun Stone and the Voyager record are a pair of famous discs.
