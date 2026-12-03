@@ -21,7 +21,8 @@ import {
 } from 'three'
 import { unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
-import { hashSeed, rng, smooth, stage } from '../sceneKitA'
+import { HERO_GOLD } from '../look'
+import { aimStretched, hashSeed, openX, rng, smooth, stage } from '../sceneKitA'
 
 const CARDS = 30
 const RADIUS = 5.6
@@ -180,8 +181,8 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
   return (context) => {
     const s = stage(context, 0.88)
     // The cards are paper, their own surface, so they take the spectrum as it is.
-    const hues = context.palette.spectrum.map((c) => new Color(c))
-    if (hues.length === 0) hues.push(new Color(context.palette.headline))
+    const { hues } = s.tones
+    const gold = new Color(HERO_GOLD)
     const out = unitOutput(context.rows, unitKey)
     const titles = out.tasks.length > 0 ? out.tasks.map((t) => t.task) : [`${unitKey}s`]
     const random = rng(hashSeed(`${unitKey} deck ${context.year}`))
@@ -202,7 +203,8 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
         g.beginPath()
         g.rect(0, 0, look.px, look.py)
         g.clip()
-        look.drawFace(g, titles[i], css(hues[i % hues.length]), i)
+        // The top task's card carries the hero's gold.
+        look.drawFace(g, titles[i], css(i === 0 ? gold : hues[i % hues.length]), i)
         g.restore()
       }
     }
@@ -217,7 +219,7 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
     const back = new Float32Array(CARDS * 3)
     for (let i = 0; i < CARDS; i++) {
       face[i] = i % faces
-      const c = hues[Math.floor(random() * hues.length)]
+      const c = i % faces === 0 ? gold : hues[Math.floor(random() * hues.length)]
       back.set([c.r, c.g, c.b], i * 3)
     }
     geo.setAttribute('face', new InstancedBufferAttribute(face, 1))
@@ -232,10 +234,11 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
     )
     const box = context.textBox
     const side = (box.left + box.right) / 2 < 0.5 ? 1 : -1
+    const open = 0.5 + (openX(box) - 0.5) * 0.65
     const deck = new InstancedMesh(geo, mat, CARDS)
     deck.frustumCulled = false
     // A hand of cards lying back on a table, turned toward the open side.
-    deck.position.set(side * 5.6, 0.2, 0)
+    deck.position.set(0, 0.2, 0)
     deck.rotation.set(-0.55, -side * 0.32, 0)
     const shadowMat = s.track(
       new ShaderMaterial({
@@ -282,8 +285,9 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
       }
       deck.instanceMatrix.needsUpdate = true
       const sway = Math.sin(sec * 0.25)
-      s.camera.position.set(side * 2 + sway * 2.5, 3 + Math.sin(sec * 0.17) * 0.6, 18)
-      s.camera.lookAt(side * 2, 0, 0)
+      s.camera.position.set(-side * 1.2 + sway * 2.5, 3.5 + Math.sin(sec * 0.17) * 0.6, 34)
+      s.camera.lookAt(0, 0.5, 0)
+      aimStretched(s.camera, open)
       s.render()
     }
 

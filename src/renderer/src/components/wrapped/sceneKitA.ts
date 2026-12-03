@@ -79,6 +79,19 @@ export function openX(box: SceneContext['textBox']): number {
 
 /** Shift the frame so whatever the camera looks at lands at `x` across it, keeping the lens. */
 export function aim(camera: Camera, x: number): void {
+  // setViewOffset sets aspect to fullWidth / fullHeight, so the full view must
+  // carry the camera's own aspect or every frame is stretched to a square's.
+  const w = 1000 * camera.aspect
+  camera.setViewOffset(w, 1000, -(x - 0.5) * w, 0, w, 1000)
+}
+
+/**
+ * The first `aim`, which squashed the frame to a square's aspect and so
+ * stretched everything about 2.3x across a wide stage.
+ * shortcut: the output scenes were approved looking like this and are on hold;
+ * move them to `aim` (and re-frame them, they come out narrower) when they are next touched.
+ */
+export function aimStretched(camera: Camera, x: number): void {
   camera.setViewOffset(1000, 1000, -(x - 0.5) * 1000, 0, 1000, 1000)
 }
 

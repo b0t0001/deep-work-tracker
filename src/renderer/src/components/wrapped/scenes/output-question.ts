@@ -11,13 +11,24 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Color,
   NormalBlending,
   Points,
   ShaderMaterial
 } from 'three'
 import { markPlan, unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
-import { ATLAS_UV, glyphAtlas, hashSeed, nearestHue, rng, stage } from '../sceneKitA'
+import { HERO_GOLD } from '../look'
+import {
+  aimStretched,
+  ATLAS_UV,
+  glyphAtlas,
+  hashSeed,
+  nearestHue,
+  openX,
+  rng,
+  stage
+} from '../sceneKitA'
 
 const CAP = 420
 const FIELD = 15
@@ -25,6 +36,15 @@ const TOP = 16
 /** Seconds from appearing at the top to landing. */
 const FALL_S = 4.2
 const CYCLE_S = 7.5
+/** The still is drawn at 5.2 s: the gold mark has just landed and flipped then. */
+const STILL_S = 5.2
+const HERO_ANGLE = STILL_S * 0.06 + 0.4
+const HERO_AT = [
+  Math.sin(HERO_ANGLE) * 7 + Math.cos(HERO_ANGLE) * 3,
+  0,
+  Math.cos(HERO_ANGLE) * 7 - Math.sin(HERO_ANGLE) * 3
+]
+const HERO_PHASE = (((FALL_S + 0.55 - STILL_S) % CYCLE_S) + CYCLE_S) % CYCLE_S
 
 const MARK_VERT = `
 attribute vec4 mark;
@@ -35,7 +55,9 @@ varying vec3 vColor;
 varying float vAlpha;
 varying float vFlip;
 varying float vTick;
+varying float vHero;
 void main() {
+  vHero = mark.w;
   // mark: x = phase offset, y = spin rate, z = size, w = colour pick (unused here)
   float local = mod(uTime + mark.x, ${CYCLE_S.toFixed(1)});
   float fall = clamp(local / ${FALL_S.toFixed(1)}, 0.0, 1.0);
@@ -66,6 +88,8 @@ const MARK_FRAG = `
 ${ATLAS_UV}
 uniform sampler2D uAtlas;
 uniform vec3 uTickColor;
+uniform vec3 uHero;
+varying float vHero;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vFlip;
@@ -78,7 +102,7 @@ void main() {
   if (pc.x < 0.0 || pc.x > 1.0) discard;
   float a = texture2D(uAtlas, atlasUv(vTick, pc, 2.0)).a * vAlpha;
   if (a < 0.01) discard;
-  gl_FragColor = vec4(mix(vColor, uTickColor, vTick), a);
+  gl_FragColor = vec4(mix(mix(vColor, uTickColor, vTick), uHero, vHero), a);
   #include <colorspace_fragment>
 }
 `
@@ -154,8 +178,19 @@ function makeFactory(unitKey: string): SceneFactory {
       // Uniform over a disc, so the field has no corners.
       const r = Math.sqrt(random()) * FIELD
       const a = random() * Math.PI * 2
-      position.set([Math.cos(a) * r, 0, Math.sin(a) * r], i * 3)
-      mark.set([random() * CYCLE_S, 1.5 + random() * 3, 0.9 + random() * 0.7, 0], i * 4)
+      // Mark 0 is the hero: gold, larger, landing in front of where the
+      // camera stands at the still, and right of centre, clear of the text veil.
+      const hero = i === 0
+      position.set(hero ? HERO_AT : [Math.cos(a) * r, 0, Math.sin(a) * r], i * 3)
+      mark.set(
+        [
+          hero ? HERO_PHASE : random() * CYCLE_S,
+          2.2,
+          hero ? 2.3 : 0.9 + random() * 0.7,
+          hero ? 1 : 0
+        ],
+        i * 4
+      )
       const c = palette[Math.floor(random() * palette.length)]
       color.set([c.r, c.g, c.b], i * 3)
     }
@@ -172,7 +207,8 @@ function makeFactory(unitKey: string): SceneFactory {
           uTime: { value: 0 },
           uScale: { value: s.pointScale() },
           uAtlas: { value: atlas.texture },
-          uTickColor: { value: tickTone }
+          uTickColor: { value: tickTone },
+          uHero: { value: new Color(HERO_GOLD) }
         },
         transparent: true,
         depthWrite: false,
@@ -207,22 +243,21 @@ function makeFactory(unitKey: string): SceneFactory {
 
     // The field sits to the side of the text, and the camera circles it slowly.
     const box = context.textBox
-    const side3 = (box.left + box.right) / 2 < 0.5 ? 1 : -1
+    const open = 0.5 + (openX(box) - 0.5) * 0.8
     const draw = (t: number): void => {
       const sec = t / 1000
       mat.uniforms.uTime.value = sec
-      const a = sec * 0.06 + 0.4
+      const a = sec * 0.06 + 0.4 // HERO_ANGLE assumes this orbit
       s.camera.position.set(Math.sin(a) * 30, 13 + Math.sin(sec * 0.2) * 1.2, Math.cos(a) * 30)
       s.camera.lookAt(0, 4.5, 0)
-      // Shift the view so the field lands opposite the text.
-      s.camera.setViewOffset(1000, 1000, -side3 * 160, 0, 1000, 1000)
+      aimStretched(s.camera, open)
       s.render()
     }
 
     return {
       introMs: 0,
       frame: draw,
-      still: () => draw(5200),
+      still: () => draw(STILL_S * 1000),
       resize: (w, h) => {
         s.resize(w, h)
         mat.uniforms.uScale.value = s.pointScale()

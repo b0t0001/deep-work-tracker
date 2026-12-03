@@ -14,15 +14,28 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Color,
   NormalBlending,
   Points,
   ShaderMaterial
 } from 'three'
 import { unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
-import { ATLAS_UV, glyphAtlas, HASH, hashSeed, nearestHue, rng, stage } from '../sceneKitA'
+import { HERO_GOLD } from '../look'
+import {
+  aimStretched,
+  ATLAS_UV,
+  glyphAtlas,
+  HASH,
+  hashSeed,
+  nearestHue,
+  openX,
+  rng,
+  stage
+} from '../sceneKitA'
 
 const COLUMNS = 280
+const HERO_COLUMNS = 12
 const ROWS = 34
 const ROW_GAP = 0.62
 const SPAN = 52
@@ -71,7 +84,6 @@ const FRAG = `
 ${ATLAS_UV}
 uniform sampler2D uAtlas;
 uniform float uCols;
-uniform vec3 uHead;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vGlyph;
@@ -80,7 +92,8 @@ void main() {
   if (vAlpha < 0.01) discard;
   float a = texture2D(uAtlas, atlasUv(vGlyph, gl_PointCoord, uCols)).a * vAlpha;
   if (a < 0.01) discard;
-  gl_FragColor = vec4(mix(vColor, uHead, vHead), a);
+  // The head burns near white in its column's own colour.
+  gl_FragColor = vec4(mix(vColor, vec3(1.0), vHead * 0.7), a);
   #include <colorspace_fragment>
 }
 `
@@ -115,6 +128,7 @@ const factory: SceneFactory = (context) => {
     return names[0].task
   }
   const green = nearestHue(context.palette, 130, '#39ff7f')
+  const gold = new Color(HERO_GOLD)
   const greenTone = dark ? green : green.clone().lerp(ink, 0.55)
 
   const n = COLUMNS * ROWS
@@ -123,11 +137,18 @@ const factory: SceneFactory = (context) => {
   const color = new Float32Array(n * 3)
   const fall = new Float32Array(n * 3)
   for (let c = 0; c < COLUMNS; c++) {
-    const text = `${pick()}  `
+    // The year's biggest piece of writing has its own columns, in the hero's gold.
+    const hero = c < HERO_COLUMNS
+    const text = `${hero ? names[0].task : pick()}  `
     const start = Math.floor(random() * text.length)
     const z = random() * SPAN
-    const x = (random() * 2 - 1) * 21
-    const tint = random() < 0.72 ? greenTone : hues[Math.floor(random() * hues.length)]
+    // The gold columns run down the middle of the view, which `aim` puts beside the text.
+    const x = hero ? (random() * 2 - 1) * 3.5 : (random() * 2 - 1) * 21
+    const tint = hero
+      ? gold
+      : random() < 0.72
+        ? greenTone
+        : hues[Math.floor(random() * hues.length)]
     const speed = 5 + random() * 9
     const phase = random() * 60
     const trail = 7 + random() * 12
@@ -146,7 +167,6 @@ const factory: SceneFactory = (context) => {
   geo.setAttribute('color', new BufferAttribute(color, 3))
   geo.setAttribute('fall', new BufferAttribute(fall, 3))
 
-  const head = dark ? green.clone().lerp(ink, 0.75) : ink.clone()
   const mat = s.track(
     new ShaderMaterial({
       vertexShader: VERT,
@@ -156,7 +176,6 @@ const factory: SceneFactory = (context) => {
         uScale: { value: s.pointScale() },
         uAtlas: { value: atlas.texture },
         uCols: { value: atlas.cols },
-        uHead: { value: head },
         uFlickBase: { value: glyphs.length - FLICKER.length },
         uFlickN: { value: FLICKER.length }
       },
@@ -169,6 +188,7 @@ const factory: SceneFactory = (context) => {
   points.frustumCulled = false
   s.scene.add(points)
 
+  const open = 0.5 + (openX(context.textBox) - 0.5) * 0.7
   const draw = (t: number): void => {
     const sec = t / 1000
     mat.uniforms.uTime.value = sec
@@ -179,6 +199,7 @@ const factory: SceneFactory = (context) => {
       Math.sin(sec * 0.07) * 0.08,
       Math.sin(sec * 0.05) * 0.02
     )
+    aimStretched(s.camera, open)
     s.render()
   }
 
