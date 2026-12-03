@@ -133,9 +133,10 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
   const start = ordered[0]
   slides.push({
     id: 'first',
-    headline: dayLabel(start.date),
-    caption: `was where ${year} started`,
-    detail: `${start.project ?? 'Unlabelled'}${start.task === null ? '' : `, ${quoted(start.task)}`}, ${num1(start.runningS / 60)} min`
+    // The task, not the date: "01/01 was where 2026 started" is true of every year.
+    headline: start.task ?? start.project ?? 'Unlabelled',
+    caption: `was your first session of ${year}`,
+    detail: `${start.task === null ? '' : `${start.project ?? 'Unlabelled'}, `}${dayLabel(start.date)}, ${num1(start.runningS / 60)} min`
   })
 
   const projects = ranked(sumBy(rows, (r) => r.project))

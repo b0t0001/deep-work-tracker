@@ -104,8 +104,8 @@ section('--- the slides, totalled by hand ---')
 eq('only this year counts', by.get('hours')?.headline, '5.5 h')
 eq('and the sessions and days under it', by.get('hours')?.detail, '5 sessions across 5 days')
 
-eq('where the year started', by.get('first')?.headline, '03/02')
-eq('with what it was', by.get('first')?.detail, 'HW, "CIS 1200 pset", 60 min')
+eq('the year opens on what was worked on', by.get('first')?.headline, 'CIS 1200 pset')
+eq('with its project and date', by.get('first')?.detail, 'HW, 03/02, 60 min')
 
 eq('the top project', by.get('projects')?.headline, 'HW')
 eq('with its share of the year', by.get('projects')?.detail, '5.0 h of 5.5 h')

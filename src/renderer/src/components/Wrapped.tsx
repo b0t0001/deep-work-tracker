@@ -194,7 +194,10 @@ export function WrappedStory({
         <span className="wrapped__grain" />
 
         <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
-          <p className="wrapped__headline" style={{ color: tone.headline }}>
+          <p
+            className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
+            style={{ color: tone.headline }}
+          >
             {figure}
           </p>
           <p className="wrapped__caption">{slide.caption}</p>

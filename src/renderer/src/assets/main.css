@@ -3657,6 +3657,11 @@ select:focus-visible {
   animation-name: wrapped-in-back;
 }
 
+/* A task name as the headline: words, not a figure, so they wrap at a size that stays on screen. */
+.wrapped__headline.is-long {
+  font-size: clamp(40px, 6vw, 104px);
+  line-height: 0.95;
+}
 .wrapped__headline {
   margin: 0;
   font-size: clamp(56px, 10.5vw, 184px);
