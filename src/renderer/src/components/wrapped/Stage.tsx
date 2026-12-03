@@ -218,6 +218,17 @@ export default function Stage({
     visible: boolean
     /** Rejects a scene that finished loading after the slide moved on. */
     token: number
+    /**
+     * Draws the single reduced-motion frame.
+     *
+     * It lives here rather than in the effect that defines it because the thing
+     * that has to call it is the scene loader: a timer cannot, since the first
+     * slide's scene arrives with its chunk and that is slower than any delay
+     * worth waiting. Drawing on a timer left the slide black whenever the
+     * import took longer than the timer, which is every first open.
+     */
+    still: (() => void) | null
+    reduced: boolean
   } | null>(null)
 
   /* The renderer, made once and released on close. */
@@ -275,7 +286,9 @@ export default function Stage({
       introDone: true,
       frame: -1,
       visible: true,
-      token: 0
+      token: 0,
+      still: null,
+      reduced: false
     }
 
     const resize = (): void => {
@@ -295,6 +308,8 @@ export default function Stage({
       state.current?.resize(w, h)
       state.outgoing?.resize(w, h)
       state.transition?.resize(w, h)
+      // With no loop running there is nobody to redraw at the new size.
+      if (state.reduced) state.still?.()
     }
     const observer = new ResizeObserver(resize)
     observer.observe(host)
@@ -370,6 +385,9 @@ export default function Stage({
       state.introMs = reduced ? 0 : (state.current?.introMs ?? 0)
       state.introDone = state.introMs <= 0
       if (state.introDone) onTextShow()
+      // Reduced motion draws its one frame here, the moment there is something
+      // to draw, rather than hoping a timer lands after the chunk.
+      if (reduced && state.current !== null) state.still?.()
 
       if (state.outgoing !== null && !reduced) {
         const factory = await loadTransition(module?.transitionIn)
@@ -493,11 +511,18 @@ export default function Stage({
      * arrives later redraws through the same path on the next slide change,
      * and `still()` costing one frame is the whole point of the mode.
      */
+    const live = gl.current
+    if (live !== null) {
+      live.still = still
+      live.reduced = reduced
+    }
     if (reduced) {
-      const timer = window.setTimeout(() => {
-        if (gl.current?.current != null) still()
-      }, 120)
-      return () => window.clearTimeout(timer)
+      // A scene already loaded (stepping back onto a slide) has nothing to
+      // wait for; one that is still arriving draws from the loader above.
+      if (live?.current != null) still()
+      return () => {
+        if (gl.current !== null) gl.current.still = null
+      }
     }
 
     const onVisibility = (): void => {
@@ -507,8 +532,7 @@ export default function Stage({
       if (state.visible && state.frame < 0) state.frame = requestAnimationFrame(draw)
     }
     document.addEventListener('visibilitychange', onVisibility)
-    const state = gl.current
-    if (state !== null && state.frame < 0) state.frame = requestAnimationFrame(draw)
+    if (live !== null && live.frame < 0) live.frame = requestAnimationFrame(draw)
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       const live = gl.current
