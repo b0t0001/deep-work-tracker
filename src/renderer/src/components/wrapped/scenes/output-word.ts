@@ -86,7 +86,7 @@ void main() {
 `
 
 const factory: SceneFactory = (context) => {
-  const s = stage(context, 55)
+  const s = stage(context)
   const { dark, ink, hues } = s.tones
   const out = unitOutput(context.rows, 'word')
   const names = out.tasks.length > 0 ? out.tasks.slice(0, 48) : [{ task: 'words', quantity: 1 }]

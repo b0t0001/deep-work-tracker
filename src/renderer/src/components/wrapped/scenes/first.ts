@@ -1,10 +1,10 @@
 /**
  * The first session of the year: fireworks over dark water, every year.
  *
- * A nod to Whistler's *Nocturne in Black and Gold: The Falling Rocket*: once the
- * show is under way the wide view is smoky near-black, gold sparks drifting
- * down through haze, faint lanterns on the far shore and the bursts doubled in
- * the river below.
+ * A nod to Whistler's *Nocturne in Black and Gold: The Falling Rocket*: smoky
+ * near-black, the bursts doubled in the river, faint lanterns on the far shore,
+ * and one rocket in gold - the first, the session the slide is about. Gold is
+ * the house's hero colour (`look.ts`), so no other shell uses it.
  *
  * It opens with a drone shot (see the fireworks design, "The opening shot"):
  * the camera chases the first shell up from close behind, the shell bursts
@@ -27,7 +27,8 @@ import {
   Vector3
 } from 'three'
 import type { SceneFactory } from '../scene'
-import { HASH, hashSeed, nearestHue, rng, smooth, stage } from '../sceneKitA'
+import { HERO_GLOW, HERO_GOLD } from '../look'
+import { aim, drift as houseDrift, HASH, hashSeed, openX, rng, smooth, stage } from '../sceneKitA'
 
 const INTRO_MS = 2200
 /** The first shell's rise: the chase. */
@@ -41,6 +42,7 @@ const HERO_SPARKS = 380
 const TRAIL = 10
 const TRAIL_DT = 0.02
 const ROCKET_TRAIL = 30
+const UP = new Vector3(0, 1, 0)
 
 /** Spark kinds. */
 const PEONY = 0
@@ -88,7 +90,7 @@ void main() {
   float size = 0.0;
   vec3 col = color;
   if (meta.y > 0.5) {
-    // The rocket going up: a short gold trail behind a bright head.
+    // The rocket going up: a short warm trail behind a bright head.
     float s = tl - j * 0.009;
     if (s >= 0.0 && s <= shell.y && tl < shell.y + 0.08) {
       float k = s / shell.y;
@@ -97,7 +99,7 @@ void main() {
       p.x += sin(s * 23.0 + meta.z * 9.0) * 0.06 * (1.0 - k);
       alpha = (1.0 - j / ${ROCKET_TRAIL.toFixed(1)}) * (j < 0.5 ? 1.0 : 0.55);
       size = j < 0.5 ? 0.34 : 0.2 * (1.0 - j / ${ROCKET_TRAIL.toFixed(1)}) + 0.06;
-      col = mix(vec3(1.0, 0.86, 0.55), vec3(1.0), j < 0.5 ? 0.8 : 0.0);
+      col = mix(vec3(0.95, 0.9, 0.84), vec3(1.0), j < 0.5 ? 0.8 : 0.0);
     }
   } else {
     float tau = tl - shell.y - j * ${TRAIL_DT.toFixed(3)};
@@ -109,10 +111,9 @@ void main() {
       float fade = 1.0 - smoothstep(life * 0.5, life, tau);
       float trail = pow(1.0 - j / ${TRAIL.toFixed(1)}, 1.6);
       alpha = fade * trail;
-      // White-hot at the burst, settling into its colour, embers going gold.
+      // White-hot at the burst, settling into its colour.
       col = mix(vec3(1.0, 0.97, 0.9), color, smoothstep(0.0, 0.14, tau));
       if (shell.w > 1.5) {
-        col = mix(col, vec3(1.0, 0.62, 0.2), smoothstep(life * 0.3, life, tau));
         // Willow embers crackle as they die.
         float flick = step(0.45, hash11(meta.z * 31.0 + floor(tau * 18.0)));
         alpha *= mix(1.0, flick, smoothstep(life * 0.45, life * 0.75, tau));
@@ -155,7 +156,7 @@ void main() {
 }
 `
 
-/* Haze, falling gold and the far shore's lanterns: one buffer, one draw. */
+/* Haze, falling sparks and the far shore's lanterns: one buffer, one draw. */
 const DRIFT_VERT = `
 ${HASH}
 attribute vec4 drift;   // role (0 smoke, 1 ember, 2 lantern), seed, size, speed
@@ -163,7 +164,7 @@ uniform float uTime;
 uniform float uScale;
 uniform float uFlash;
 uniform vec3 uSmoke;
-uniform vec3 uGold;
+uniform vec3 uWarm;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vSoft;
@@ -173,20 +174,20 @@ void main() {
   if (drift.x < 0.5) {
     p.x += sin(uTime * 0.05 * drift.w + seed * 6.0) * 2.5 + uTime * 0.12;
     p.y += sin(uTime * 0.04 + seed * 4.0) * 0.8;
-    vColor = mix(uSmoke, uGold, 0.15 + 0.45 * uFlash);
+    vColor = mix(uSmoke, uWarm, 0.1 + 0.4 * uFlash);
     vAlpha = 0.022 + 0.05 * uFlash;
     vSoft = 1.0;
   } else if (drift.x < 1.5) {
-    // Gold drifting down through the dark, the Falling Rocket's own.
+    // Sparks drifting down through the dark.
     float fall = mod(uTime * drift.w + seed * 20.0, 20.0);
     p.y = 19.0 - fall;
     p.x += sin(uTime * 0.6 + seed * 11.0) * 0.5;
-    vColor = uGold;
-    vAlpha = (0.35 + 0.65 * hash11(seed * 7.0 + floor(uTime * 9.0))) * smoothstep(0.0, 2.0, p.y) * smoothstep(19.0, 16.0, p.y);
+    vColor = uWarm;
+    vAlpha = (0.25 + 0.65 * hash11(seed * 7.0 + floor(uTime * 9.0))) * smoothstep(0.0, 2.0, p.y) * smoothstep(19.0, 16.0, p.y);
     vSoft = 0.0;
   } else {
-    vColor = uGold;
-    vAlpha = 0.45 + 0.25 * sin(uTime * 2.0 + seed * 30.0);
+    vColor = uWarm;
+    vAlpha = 0.3 + 0.25 * sin(uTime * 2.0 + seed * 30.0);
     vSoft = 0.0;
   }
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -234,16 +235,18 @@ void main() {
 `
 
 const factory: SceneFactory = (context) => {
-  const s = stage(context, 52, 0.86)
-  const { bg } = s.tones
+  const s = stage(context, 0.86)
+  const { bg, hues } = s.tones
   const random = rng(hashSeed(`first ${context.year}`))
   const box = context.textBox
   /** The open side: the show happens away from the text. */
   const side = (box.left + box.right) / 2 < 0.5 ? 1 : -1
-  const gold = nearestHue(context.palette, 45, '#ffc24a')
-  const spectrum = context.palette.spectrum.map((c) => new Color(c))
-  if (spectrum.length === 0) spectrum.push(gold)
-  const pick = (): Color => spectrum[Math.floor(random() * spectrum.length)]
+  const gold = new Color(HERO_GOLD)
+  const glow = new Color(HERO_GLOW)
+  /** Silver for the willows and the drift: the night's other light, never gold. */
+  const silver = new Color('#d9e0e8')
+  const warm = new Color('#e9e1d3')
+  const pick = (): Color => hues[Math.floor(random() * hues.length)]
 
   const shells: Shell[] = [
     {
@@ -251,18 +254,24 @@ const factory: SceneFactory = (context) => {
       rise: CHASE_S,
       show: false,
       kind: PEONY,
-      from: new Vector3(side * 6.5, 0, 1),
-      apex: new Vector3(side * 7.5, 13, -1.5),
-      speed: 10.5,
+      from: new Vector3(side * 7, 0, -4),
+      apex: new Vector3(side * 8, 14, -6.5),
+      speed: 8.5,
       drag: 1.5,
-      gravity: 3.2,
-      life: 3.2,
-      colours: [pick(), pick(), gold]
+      gravity: 2.6,
+      // Long, so its gold is still falling through the show: the Falling Rocket.
+      life: 5.2,
+      colours: [gold, glow, gold]
     }
   ]
   for (let k = 0; k < SHOW_SHELLS; k++) {
     const kind = random() < 0.4 ? WILLOW : random() < 0.45 ? RING : PEONY
-    const apex = new Vector3(side * (1 + random() * 21), 9 + random() * 12, -16 + random() * 12)
+    // Round the wide shot's subject, leaning away from the text; high ones may cross above it.
+    const apex = new Vector3(
+      side * (7 + (random() - 0.55) * 13),
+      11 + random() * 12,
+      -15 + random() * 13
+    )
     shells.push({
       launch: k * (CYCLE_S / SHOW_SHELLS) * 0.75 + random() * 0.35,
       rise: 0.9 + random() * 0.5,
@@ -274,7 +283,7 @@ const factory: SceneFactory = (context) => {
       drag: kind === WILLOW ? 1.1 : 1.4,
       gravity: kind === WILLOW ? 2.6 : 3.4,
       life: kind === WILLOW ? 4.2 : 2.4 + random() * 0.6,
-      colours: kind === WILLOW ? [gold] : [pick(), pick()]
+      colours: kind === WILLOW ? [silver] : [pick(), pick()]
     })
   }
 
@@ -326,7 +335,7 @@ const factory: SceneFactory = (context) => {
       const seed = random()
       for (let j = 0; j < TRAIL; j++) write(sh, d, c, j, 0, seed)
     }
-    for (let j = 0; j < ROCKET_TRAIL; j++) write(sh, d.set(0, 0, 0), gold, j, 1, random())
+    for (let j = 0; j < ROCKET_TRAIL; j++) write(sh, d.set(0, 0, 0), warm, j, 1, random())
   })
   const geo = s.track(new BufferGeometry())
   geo.setAttribute('position', new BufferAttribute(buf.position, 3))
@@ -365,7 +374,7 @@ const factory: SceneFactory = (context) => {
         vertexShader: WATER_VERT,
         fragmentShader: WATER_FRAG,
         uniforms: {
-          uWater: { value: bg.clone().lerp(new Color('#1f3532'), 0.55) },
+          uWater: { value: bg.clone().lerp(new Color('#1f3532'), 0.5) },
           uBg: { value: bg.clone() },
           uTime: uniforms.uTime
         },
@@ -410,7 +419,7 @@ const factory: SceneFactory = (context) => {
         uScale: uniforms.uScale,
         uFlash: { value: 0 },
         uSmoke: { value: new Color('#3d4446') },
-        uGold: { value: gold }
+        uWarm: { value: warm }
       },
       transparent: true,
       depthWrite: false,
@@ -441,8 +450,10 @@ const factory: SceneFactory = (context) => {
 
   // The camera: the chase, the pull-back, the wide shot.
   const hero = shells[0]
-  const wide = new Vector3(side * 2, 3.2, 17)
-  const wideLook = new Vector3(side * 6.5, 11, -5)
+  const wide = new Vector3(side * 7, 3.5, 26)
+  const wideLook = new Vector3(side * 7, 14, -7)
+  // Not all the way to the middle of the free side, so the bursts' far edges stay in frame.
+  const open = 0.5 + (openX(box) - 0.5) * 0.8
   const rocketAt = (t: number, out: Vector3): Vector3 => {
     const k = Math.min(1, Math.max(0, t / hero.rise))
     return out.lerpVectors(hero.from, hero.apex, 1 - (1 - k) * (1 - k))
@@ -467,14 +478,17 @@ const factory: SceneFactory = (context) => {
       pos.y += Math.sin(u * Math.PI) * 2.5
       look.lerpVectors(tmp.copy(hero.apex), wideLook, u)
     } else {
-      const w = t - SHOW_START_S
-      pos.copy(wide)
-      pos.x += Math.sin(w * 0.1) * 1.2
-      pos.y += Math.sin(w * 0.07) * 0.35
+      // Settled: the house drift, a slow sway about the show.
+      const { angle, bob } = houseDrift(t - SHOW_START_S)
+      pos.copy(wide).sub(wideLook).applyAxisAngle(UP, angle).add(wideLook)
+      const frame = 2 * pos.distanceTo(wideLook) * Math.tan((s.camera.fov * Math.PI) / 360)
+      pos.y += bob * frame
       look.copy(wideLook)
     }
     s.camera.position.copy(pos)
     s.camera.lookAt(look)
+    // Centred while chasing the shell; the show settles into the side the text leaves free.
+    aim(s.camera, 0.5 + (open - 0.5) * smooth((t - CHASE_S) / (SHOW_START_S - CHASE_S)))
   }
 
   let lastT = 0
@@ -496,7 +510,7 @@ const factory: SceneFactory = (context) => {
     // No intro under reduced motion: the wide shot, mid-show.
     still: () => {
       shift = 0
-      draw(INTRO_MS + 2700)
+      draw(INTRO_MS + 2300)
     },
     resize: (w, h) => {
       s.resize(w, h)
