@@ -93,7 +93,7 @@ attribute vec3 from;
 attribute vec3 apex;
 attribute vec3 dir;     // unit direction times the star's share of the shell's speed
 attribute vec4 phys;    // speed, drag, gravity, life
-attribute vec4 meta;    // trail index, role (0 star, 1 rocket, 2 smoke), seed, burnout (0-1 of life)
+attribute vec4 meta;    // trail index, role (0 star, 1 rocket, 2 smoke, 3 light), seed, burnout (0-1 of life)
 attribute vec3 color;
 uniform float uTime;
 uniform float uShowStart;
@@ -134,7 +134,24 @@ void main() {
   float size = 0.0;
   vec3 col = color;
   vSoft = 0.0;
-  if (meta.y > 1.5) {
+  if (meta.y > 2.5) {
+    // The shell's light in the haze: a warm glow riding the rocket up, then the
+    // break's flare, which dies fast and leaves a faint afterglow.
+    vSoft = 1.0;
+    if (tl >= 0.0 && tl < shell.y) {
+      p = rocketAt(tl);
+      size = 3.2;
+      alpha = 0.16;
+      col = vec3(1.0, 0.8, 0.55);
+    } else if (tl >= shell.y) {
+      float tau = tl - shell.y;
+      p = apex - vec3(0.0, phys.z * 0.05 * tau * tau, 0.0);
+      float radius = phys.x / phys.y;
+      size = radius * (2.6 + 0.6 * (1.0 - exp(-tau * 3.0)));
+      alpha = (0.55 * exp(-tau * 2.6) + 0.05 * exp(-tau * 0.5)) * smoothstep(0.0, 0.04, tau);
+      col = mix(vec3(1.0, 0.95, 0.85), color, 0.6);
+    }
+  } else if (meta.y > 1.5) {
     // Smoke: a puff left where the shell broke, lit by its burst and by every one after.
     float tau = tl - shell.y;
     if (tau > 0.0) {
@@ -376,14 +393,21 @@ const factory: SceneFactory = (context) => {
       drag: kind === WILLOW ? 1.3 : 1.8,
       gravity: kind === WILLOW ? 3.2 : 5.5,
       life: kind === WILLOW ? 4.5 : kind === CRACKLE ? 2.2 : 2.6 + random() * 0.6,
-      colours: kind === WILLOW || kind === CRACKLE ? [silver] : kind === STROBE ? [warm] : [pick()],
-      pistil: peony ? pick() : null
+      // Near-monochrome, as the house look asks: most of the show is silver and
+      // warm white, a peony in one of three takes a colour, and gold is the hero's alone.
+      colours:
+        kind === WILLOW || kind === CRACKLE
+          ? [silver]
+          : kind === STROBE || (peony && random() < 0.67)
+            ? [warm]
+            : [pick()],
+      pistil: peony ? (random() < 0.5 ? silver : pick()) : null
     })
   }
 
   // The stars, the rockets and the smoke, every trail point a vertex.
   const stars = HERO_SPARKS + SPARKS * (shells.length - 1)
-  const n = stars * TRAIL + shells.length * (ROCKET_TRAIL + PUFFS)
+  const n = stars * TRAIL + shells.length * (ROCKET_TRAIL + PUFFS + 1)
   const buf = {
     shell: new Float32Array(n * 4),
     from: new Float32Array(n * 3),
@@ -442,6 +466,7 @@ const factory: SceneFactory = (context) => {
       d.set(random() - 0.5, random() - 0.5, random() - 0.5).normalize()
       write(sh, d, tint, 0, 2, random(), 1)
     }
+    write(sh, d.set(0, 0, 0), tint, 0, 3, random(), 1)
   })
   const geo = s.track(new BufferGeometry())
   geo.setAttribute('position', new BufferAttribute(buf.position, 3))
