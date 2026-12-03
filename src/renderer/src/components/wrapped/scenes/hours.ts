@@ -38,7 +38,7 @@ import {
   ShaderMaterial
 } from 'three'
 import { buildConstellation, RADIUS, starRows, type Star } from '@shared/constellation'
-import { DRIFT, HAZE, LENS } from '../look'
+import { DRIFT, HAZE, HERO_GLOW, LENS } from '../look'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 2800
@@ -56,7 +56,17 @@ const TURN = 0.12
 /** What a star is mostly made of, whatever its project. */
 const STARLIGHT = new Color('#dfe9ff')
 /** Brushstrokes of light. One draw call, so the count is about looks. */
-const CURRENTS = 300
+const CURRENTS = 420
+/**
+ * How bright a star from before this year is, against one from it.
+ *
+ * The globe is the **whole history**, not the year: three and a half years of
+ * work standing there from the first frame, dim, with this year's sessions
+ * arriving into the outer shell of it. A year on its own is a nice sphere and
+ * says nothing about the year - this way the slide's figure has the thing it
+ * is a fraction of sitting underneath it.
+ */
+const HISTORY = 0.22
 /** Dabs along one stroke. A line cannot be thickened in WebGL - see below. */
 const DABS = 18
 /** Each stroke is this many radians of its circle. */
@@ -70,34 +80,79 @@ function ease(t: number): number {
 const STAR_VERT = `
   attribute float aOrder;
   attribute float aSize;
+  attribute float aYear;
   attribute vec3 aTint;
   uniform float uReveal;
+  uniform float uHistory;
   uniform float uPixelRatio;
   varying vec3 vTint;
   varying float vFlare;
+  varying float vLevel;
   void main() {
     float age = uReveal - aOrder;
-    float on = step(0.0, age);
+    float landed = step(0.0, age);
+    /* The history is simply there, from the first frame; only this year's
+       sessions arrive. One branchless mix rather than two materials, because
+       both sets are the same draw call. */
+    float on = mix(1.0, landed, aYear);
     /* A star flares as it lands and settles within a fifth of a second of
        story time, so arrival reads as an event without leaving a bright spot. */
-    vFlare = on * exp(-age * 26.0);
+    vFlare = aYear * landed * exp(-age * 26.0);
+    vLevel = mix(uHistory, 1.0, aYear);
     vTint = aTint;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = on * aSize * uPixelRatio * (1.0 + vFlare * 2.4) * (300.0 / -mv.z);
+    /* **Capped.** Perspective alone makes a near star enormous, and at this
+       density with the host's bloom over it the globe photographed as a bank
+       of white marshmallows. A star is a pinpoint; the halo is the finish
+       pass's job, not the sprite's. The flare is allowed past the cap, because
+       an arrival that cannot grow is not an arrival. */
+    float px = min(aSize * (300.0 / -mv.z), 7.0);
+    gl_PointSize = on * px * uPixelRatio * (1.0 + vFlare * 2.4);
   }
 `
 
 const STAR_FRAG = `
   varying vec3 vTint;
   varying float vFlare;
+  varying float vLevel;
   void main() {
     float d = length(gl_PointCoord - 0.5) * 2.0;
     if (d > 1.0) discard;
     float body = smoothstep(1.0, 0.0, d);
     float core = pow(body, 3.0);
     vec3 tint = mix(vTint, vec3(1.0), vFlare * 0.75);
-    gl_FragColor = vec4(tint * (core + body * 0.3), core * 0.95 + body * 0.2);
+    gl_FragColor = vec4(tint * (core + body * 0.3) * vLevel, (core * 0.95 + body * 0.2) * vLevel);
+  }
+`
+
+/*
+ * The one hot light, at the core.
+ *
+ * Rui Huang's pictures are one source in haze and everything else near
+ * monochrome; the finish pass supplies the haze, and this is the source. It is
+ * a single point with a very wide, very soft sprite - not a light, since
+ * nothing here is lit - so it costs one vertex and reads as the globe being
+ * lit from inside rather than painted.
+ */
+const CORE_VERT = `
+  uniform float uSize;
+  uniform float uPixelRatio;
+  void main() {
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uSize * uPixelRatio * (300.0 / -mv.z);
+  }
+`
+
+const CORE_FRAG = `
+  uniform vec3 uColour;
+  uniform float uLevel;
+  void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    if (d > 1.0) discard;
+    float fall = pow(smoothstep(1.0, 0.0, d), 2.6);
+    gl_FragColor = vec4(uColour * fall * uLevel, fall * uLevel * 0.85);
   }
 `
 
@@ -158,11 +213,14 @@ export default function hours({
   renderer,
   width,
   height,
-  rows,
   allRows,
+  year,
   palette
 }: SceneContext): WrappedScene {
-  const model = buildConstellation(starRows(rows, []), starRows(allRows, []), 'sphere')
+  const history = starRows(allRows, [])
+  /* The whole history is the globe; `rows` only decides which stars arrive. */
+  const model = buildConstellation(history, history, 'sphere')
+  const stamp = `${year}-`
   const scene = new Scene()
   const camera = new PerspectiveCamera(LENS.fov, width / height, LENS.near, LENS.far)
 
@@ -181,7 +239,12 @@ export default function hours({
   const position = new Float32Array(count * 3)
   const order = new Float32Array(count)
   const size = new Float32Array(count)
+  const ofYear = new Float32Array(count)
   const tint = new Float32Array(count * 3)
+  /* Order is normalised across **this year's** stars, so they arrive evenly
+     over the intro however much history sits under them. */
+  const yearCount = Math.max(1, stars.filter((s) => s.row.date.startsWith(stamp)).length)
+  let seen = 0
   const spectrum = palette.spectrum.map((hex) => new Color(hex))
   const colour = new Color()
 
@@ -190,13 +253,18 @@ export default function hours({
     position[i * 3 + 1] = star.y
     position[i * 3 + 2] = star.z
     // Date order: `buildConstellation` returns its stars chronologically.
-    order[i] = i / count
+    const thisYear = star.row.date.startsWith(stamp)
+    ofYear[i] = thisYear ? 1 : 0
+    if (thisYear) seen += 1
+    order[i] = seen / yearCount
     // Output decides size, as in the panel; a session that recorded none is small.
-    size[i] = 1.5 + (star.output ?? 0.15) * 2.6
+    size[i] = (thisYear ? 1.8 : 1.3) + (star.output ?? 0.15) * 2.8
     /* The project's hue, but mostly starlight. With no legend on the slide the
        hue carries nothing readable, and a full-spectrum globe photographs as
        confetti; a hint of it keeps the arms distinguishable without that. */
-    colour.copy(spectrum[star.wedge % spectrum.length]).lerp(STARLIGHT, 0.62)
+    /* The hint is slight: this look is one hot light and everything else near
+       monochrome, and at a stronger mix the globe read as a disco ball. */
+    colour.copy(spectrum[star.wedge % spectrum.length]).lerp(STARLIGHT, 0.84)
     tint[i * 3] = colour.r
     tint[i * 3 + 1] = colour.g
     tint[i * 3 + 2] = colour.b
@@ -206,10 +274,12 @@ export default function hours({
   starGeometry.setAttribute('position', new BufferAttribute(position, 3))
   starGeometry.setAttribute('aOrder', new BufferAttribute(order, 1))
   starGeometry.setAttribute('aSize', new BufferAttribute(size, 1))
+  starGeometry.setAttribute('aYear', new BufferAttribute(ofYear, 1))
   starGeometry.setAttribute('aTint', new BufferAttribute(tint, 3))
 
   const shared = {
     uReveal: { value: 0 },
+    uHistory: { value: HISTORY },
     uPixelRatio: { value: renderer.getPixelRatio() },
     uTime: { value: 0 },
     /* Van Gogh's two: the night's blue, and the gold the strokes are loaded
@@ -279,6 +349,24 @@ export default function hours({
   const currents = new Points(currentGeometry, currentMaterial)
   scene.add(currents)
 
+  const coreGeometry = new BufferGeometry()
+  coreGeometry.setAttribute('position', new BufferAttribute(new Float32Array(3), 3))
+  const coreUniforms = {
+    uSize: { value: RADIUS * 34 },
+    uPixelRatio: { value: renderer.getPixelRatio() },
+    uColour: { value: new Color(HERO_GLOW) },
+    uLevel: { value: 0 }
+  }
+  const coreMaterial = new ShaderMaterial({
+    uniforms: coreUniforms,
+    vertexShader: CORE_VERT,
+    fragmentShader: CORE_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending
+  })
+  scene.add(new Points(coreGeometry, coreMaterial))
+
   scene.background = new Color(HAZE)
 
   let skipped = false
@@ -287,6 +375,9 @@ export default function hours({
     const p = ease(progress)
     shared.uReveal.value = p
     shared.uTime.value = t * 0.001
+    /* The core comes up with the flight: at the start the camera is inside it
+       and a full-strength glow would be a white screen. */
+    coreUniforms.uLevel.value = 0.18 + 0.82 * p
     /* In from close to the core and out to the fit, turning as it goes, so the
        globe assembles around the camera rather than in front of it. */
     const distance = fit * (0.28 + 0.72 * p)
@@ -323,6 +414,8 @@ export default function hours({
       starMaterial.dispose()
       currentGeometry.dispose()
       currentMaterial.dispose()
+      coreGeometry.dispose()
+      coreMaterial.dispose()
     }
   }
 }
