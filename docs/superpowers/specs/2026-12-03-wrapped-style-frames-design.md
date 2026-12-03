@@ -148,6 +148,12 @@ host first, so every scene inherits them.
 - No change to the dashboard or the rest of the app.
 - No AI.
 
+## Decided by the user
+
+- **Wrapped ignores the Settings accent** and uses only the fixed palette (12/03/2026, *"Yes, fixed
+  palette"*). The rest of the app still follows the accent. The CLAUDE.md line about Wrapped
+  taking three fills from the accent is superseded once this lands.
+
 ## Settled for the builder (the manager's calls, open to the user's correction)
 
 - **The palette covers the chrome too.** The progress bars, Back/Next, the `3 / 14` count and
