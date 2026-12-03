@@ -84,7 +84,7 @@ const YEAR: SessionRow[] = [
 const LAST: SessionRow[] = [row('2025-05-05', 'HW', 'x', 3600, 1800)]
 const ALL = [...YEAR, ...LAST]
 
-const chartNone: Array<{ label: string; value: number; peak?: boolean }> = []
+type ChartBars = Array<{ label: string; value: number; peak?: boolean }>
 
 const slides = buildWrapped(ALL, 2026)
 const by = new Map(slides.map((s) => [s.id, s]))
@@ -426,8 +426,7 @@ eq(
  * claims.
  */
 const clock = timed.get('peak')?.chart
-const clockBars =
-  clock !== undefined && clock.kind === 'bars' ? clock.bars : ([] as typeof chartNone)
+const clockBars = clock !== undefined && clock.kind === 'bars' ? clock.bars : ([] as ChartBars)
 eq('a bar an hour', clockBars.length, 24)
 eq('ten hours at 2 PM and one at 3', [clockBars[14]?.value, clockBars[15]?.value], [10, 1])
 eq(

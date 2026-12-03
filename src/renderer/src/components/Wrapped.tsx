@@ -32,10 +32,26 @@
  * nothing animates a gradient's position or a filter. `prefers-reduced-motion`
  * turns off every piece of it, the counting headline included.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { complementAccent } from '@shared/accents'
+import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
 import { SlideChartView } from './WrappedCharts'
+
+/*
+ * The opening slide's sky is the **real** Constellation, not a second scene.
+ *
+ * Same lazy chunk the Analytics panel loads, so Wrapped adds no bundle of its
+ * own, and the geometry, colours and projection cannot drift from the panel's
+ * - which they would the moment there were two scenes to keep in step.
+ *
+ * Every piece of chrome it carries is hidden in CSS and the whole wrapper is
+ * `pointer-events: none`, rather than a `backdrop` flag threaded through
+ * 2,300 lines: with no pointer events there is no hover, no wheel, no drag and
+ * no legend to click, so the behaviour follows from one declaration instead of
+ * ten conditionals in the file this project has lost three builds to.
+ */
+const Constellation = lazy(() => import('./Constellation'))
 
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
 export function WrappedCard({
@@ -114,10 +130,17 @@ function useCountUp(headline: string, duration = 850): string {
 export function WrappedStory({
   slides,
   accent,
+  sessionRows,
+  clock,
+  hiddenProjects,
   onClose
 }: {
   slides: Slide[]
   accent: string
+  /** The payload arrays the sky is built from - see `Constellation` above. */
+  sessionRows: SessionRow[]
+  clock: number[]
+  hiddenProjects: string | null
   onClose: () => void
 }): React.JSX.Element {
   const [at, setAt] = useState(0)
@@ -171,7 +194,7 @@ export function WrappedStory({
 
   return (
     <div
-      className="wrapped"
+      className={`wrapped${at === 0 ? ' has-sky' : ''}`}
       style={{ '--w-lead': lead, '--w-trail': trail } as React.CSSProperties}
       role="dialog"
       aria-label="Your year in review"
@@ -196,6 +219,27 @@ export function WrappedStory({
          * Declared in that order and before the content, which has to be
          * last for the drag-region rule.
          */}
+        {/*
+         * The sky, on the opening slide only. Mounting it per slide is also
+         * how the context is released: leaving slide one unmounts the panel,
+         * whose own cleanup calls `forceContextLoss`.
+         */}
+        {at === 0 && (
+          <span className="wrapped__sky">
+            <Suspense fallback={null}>
+              <Constellation
+                sessionRows={sessionRows}
+                clock={clock}
+                from={null}
+                to={null}
+                accent={accent}
+                control={null}
+                hiddenProjects={hiddenProjects}
+                backdrop
+              />
+            </Suspense>
+          </span>
+        )}
         <span className="wrapped__arc wrapped__arc--a" />
         <span className="wrapped__arc wrapped__arc--b" />
         <span className="wrapped__arc wrapped__arc--c" />
