@@ -126,9 +126,19 @@ export function nearestHue(p: ScenePalette, degrees: number, fallback: string): 
 }
 
 /*
- * The veil: the slide's own fill laid over the scene inside the text box, with
- * a soft edge, so the busiest frame still leaves the text on (very nearly) the
- * fill it was checked against for 4.5:1. Drawn last, in clip space.
+ * The veil: the slide's own fill laid over the scene behind the text, so the
+ * busiest frame still leaves the type on (very nearly) the fill it was checked
+ * against for 4.5:1. Drawn last, in clip space.
+ *
+ * **It is an ellipse, not a rounded box.** It was the signed distance to the
+ * text box, softened at the edges - and a box with soft corners still has
+ * straight sides, which the eye finds at once over a lit scene. The user, of
+ * the fireworks: *"make the mask around the text NOT a black rectangle, it's
+ * kinda cutting off a lot of the fireworks"*.
+ *
+ * Normalised by each half-extent separately, so the ellipse takes the text
+ * box's own proportions and needs no aspect correction - which is also what
+ * the DOM scrim behind it does, so the two agree in shape.
  */
 const VEIL_VERT = `
 varying vec2 vUv;
@@ -140,17 +150,16 @@ void main() {
 const VEIL_FRAG = `
 uniform vec3 uColor;
 uniform vec4 uBox;
-uniform float uAspect;
 uniform float uStrength;
 varying vec2 vUv;
 void main() {
   vec2 p = vec2(vUv.x, 1.0 - vUv.y);
   vec2 c = vec2(uBox.x + uBox.z, uBox.y + uBox.w) * 0.5;
-  vec2 h = vec2(uBox.z - uBox.x, uBox.w - uBox.y) * 0.5 + 0.02;
-  vec2 d = abs(p - c) - h;
-  d.x *= uAspect;
-  float dist = length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-  float a = uStrength * (1.0 - smoothstep(0.0, 0.16, dist));
+  vec2 h = max(vec2(uBox.z - uBox.x, uBox.w - uBox.y) * 0.5, vec2(0.12));
+  /* Full strength out to the box's own edge, then a long fade to nothing at
+     a little over twice it. */
+  float r = length((p - c) / (h * 1.15));
+  float a = uStrength * (1.0 - smoothstep(0.8, 1.9, r));
   gl_FragColor = vec4(uColor, a);
   #include <colorspace_fragment>
 }
@@ -195,7 +204,6 @@ export function stage(context: SceneContext, veilStrength = 0.9): Stage {
       uniforms: {
         uColor: { value: t.bg.clone() },
         uBox: { value: [box.left, box.top, box.right, box.bottom] },
-        uAspect: { value: context.width / Math.max(1, context.height) },
         uStrength: { value: veilStrength }
       },
       transparent: true,
@@ -222,7 +230,6 @@ export function stage(context: SceneContext, veilStrength = 0.9): Stage {
       height = h
       camera.aspect = w / Math.max(1, h)
       camera.updateProjectionMatrix()
-      veilMat.uniforms.uAspect.value = camera.aspect
     },
     dispose: () => {
       for (const thing of owned) thing.dispose()

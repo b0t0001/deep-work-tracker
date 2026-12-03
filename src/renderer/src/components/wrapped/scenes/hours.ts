@@ -38,6 +38,7 @@ import {
   ShaderMaterial
 } from 'three'
 import { buildConstellation, RADIUS, starRows, type Star } from '@shared/constellation'
+import { frame as frameFree } from '../kitC'
 import { DRIFT, HAZE, HERO_GLOW, LENS } from '../look'
 import type { SceneContext, WrappedScene } from '../scene'
 
@@ -215,7 +216,8 @@ export default function hours({
   height,
   allRows,
   year,
-  palette
+  palette,
+  textBox
 }: SceneContext): WrappedScene {
   const history = starRows(allRows, [])
   /* The whole history is the globe; `rows` only decides which stars arrive. */
@@ -228,11 +230,38 @@ export default function hours({
    * The sphere fits by its own radius, which is exact here - unlike a flat
    * field, a sphere's silhouette is a circle whatever the camera does. Nine
    * tenths of the half-angle leaves the rim clear of the edge.
+   *
+   * **Framed by `freeArea`, not by a world-space nudge.** It used to be aimed
+   * at a fixed fraction of its own radius, which is a constant: at 1600x900
+   * the globe grew past it and sat over the headline. The view offset moves
+   * the picture with the window, and `scale` is how much of the frame the free
+   * strip is - so the globe is drawn to fit that strip rather than the frame.
    */
-  const fit = (RADIUS * 1.08) / Math.sin(((LENS.fov * Math.PI) / 180 / 2) * 0.9)
-  /* The globe sits right of centre, because `textBox` gives the type the left
-     two thirds. Done by aiming the camera, so the drift still orbits the globe. */
-  const aimX = -RADIUS * 0.52
+  /*
+   * **The distance is solved, not scaled by a constant.** A sphere of radius R
+   * at distance d subtends `asin(R / d)`, and an angle lands at
+   * `tan(angle) / tan(halfFov)` in normalised device coordinates - so the
+   * largest the globe may be in each axis gives a tangent, and the smaller of
+   * the two gives the distance. Dividing a one-axis fit by `freeArea`'s scale
+   * instead drew it at 6.1 radii where 3.6 fits, which is a thumbnail in a
+   * strip with room to spare.
+   *
+   * `freeArea.scale` is floored at 0.6 so it cannot stand in for the strip's
+   * width: a 34% strip would be drawn as 60% of the frame and hang over the
+   * headline, which is the fault being fixed.
+   */
+  const halfY = (LENS.fov * Math.PI) / 360
+  /* Nine tenths of the strip: the stars fit it exactly at a full share, and
+     their halo then runs off the edge of the window. */
+  const across = Math.max(textBox.left, 1 - textBox.right) * 0.88
+  let fit = RADIUS * 4
+  const refit = (w: number, h: number): void => {
+    const halfX = Math.atan(Math.tan(halfY) * (w / h))
+    const widest = Math.min(across * Math.tan(halfX), 0.9 * Math.tan(halfY))
+    fit = (RADIUS * 1.04) / Math.sin(Math.atan(widest))
+    frameFree(camera, w, h, textBox)
+  }
+  refit(width, height)
 
   const stars: Star[] = model.stars
   const count = Math.max(1, stars.length)
@@ -383,11 +412,11 @@ export default function hours({
     const distance = fit * (0.28 + 0.72 * p)
     const angle = 0.9 * (1 - p) + t * 0.001 * TURN
     camera.position.set(
-      aimX + Math.sin(angle) * distance,
+      Math.sin(angle) * distance,
       RADIUS * 0.26 * p + Math.sin(angle * 2.3) * fit * DRIFT.bob,
       Math.cos(angle) * distance
     )
-    camera.lookAt(aimX, 0, 0)
+    camera.lookAt(0, 0, 0)
   }
 
   const render = (): void => renderer.render(scene, camera)
@@ -406,8 +435,7 @@ export default function hours({
       skipped = true
     },
     resize(w: number, h: number): void {
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
+      refit(w, h)
     },
     dispose(): void {
       starGeometry.dispose()

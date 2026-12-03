@@ -100,15 +100,19 @@ float fbm(vec2 p) {
   for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + 17.0; a *= 0.5; }
   return v;
 }
-// 1 inside the slide's text box (feathered), where motion and contrast calm down.
+// 1 where the slide's text sits, where motion and contrast calm down.
 uniform vec4 textBox;
 uniform vec2 resolution;
 float calm() {
   vec2 s = gl_FragCoord.xy / resolution;
   s.y = 1.0 - s.y;
-  vec2 d = max(textBox.xy - s, s - textBox.zw);
-  // Feathered wide, so it reads as the light falling away rather than a panel.
-  return 1.0 - smoothstep(-0.04, 0.16, max(d.x, d.y));
+  /* An ellipse on the text box's own proportions, not the box itself: a
+     rectangle feathered at the edges still has straight sides, and over a lit
+     scene that reads as a panel laid on top - the user's "black rectangle".
+     Same figures as sceneKitA's veil and the DOM scrim, so all three agree. */
+  vec2 c = (textBox.xy + textBox.zw) * 0.5;
+  vec2 h = max((textBox.zw - textBox.xy) * 0.5, vec2(0.12));
+  return 1.0 - smoothstep(0.8, 1.9, length((s - c) / (h * 1.15)));
 }
 `
 

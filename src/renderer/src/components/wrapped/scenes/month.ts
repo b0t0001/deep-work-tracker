@@ -36,6 +36,16 @@ import { DRIFT, HAZE, HERO_GOLD, LENS } from '../look'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 2600
+/**
+ * How long the slide's **text** waits, which is not how long the flight takes.
+ *
+ * The stone turns for `INTRO_MS`, and holding the headline for all of it left
+ * the slide wordless for two and a half seconds - long enough to read as a
+ * slide that failed to load rather than as a shot. The text arrives while the
+ * stone is still coming round, which is how a title sequence does it: the
+ * movement is the entrance, not a curtain in front of one.
+ */
+const TEXT_MS = 900
 /** The face's radius in world units; everything else is a fraction of it. */
 const R = 10
 /** How far the biggest month's segment stands proud of the face. */
@@ -208,7 +218,7 @@ export default function month({
   const render = (): void => renderer.render(scene, camera)
 
   return {
-    introMs: INTRO_MS,
+    introMs: TEXT_MS,
     frame(t: number): void {
       place(skipped ? 1 : Math.min(1, t / INTRO_MS), t)
       render()

@@ -93,6 +93,8 @@ export type TransitionFactory = (context: {
   width: number
   height: number
   palette: ScenePalette
+  /** The same box the scenes get, so a move can keep clear of the type too. */
+  textBox: SceneContext['textBox']
 }) => WrappedTransition
 
 /** A scene module: its factory, and optionally the transition that brings you to it. */
