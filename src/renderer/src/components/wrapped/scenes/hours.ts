@@ -57,7 +57,13 @@ const TURN = 0.12
 /** What a star is mostly made of, whatever its project. */
 const STARLIGHT = new Color('#dfe9ff')
 /** Brushstrokes of light. One draw call, so the count is about looks. */
-const CURRENTS = 420
+/*
+ * **Fewer and fainter than the stars.** At 420 at full strength the
+ * brushstrokes were most of the light in the frame, and the globe read as
+ * *"a faint brown smudge"* - gold paint over the sessions rather than weather
+ * around them. They are an underpainting: the stars are the subject.
+ */
+const CURRENTS = 260
 /**
  * How bright a star from before this year is, against one from it.
  *
@@ -67,7 +73,7 @@ const CURRENTS = 420
  * says nothing about the year - this way the slide's figure has the thing it
  * is a fraction of sitting underneath it.
  */
-const HISTORY = 0.22
+const HISTORY = 0.42
 /** Dabs along one stroke. A line cannot be thickened in WebGL - see below. */
 const DABS = 18
 /** Each stroke is this many radians of its circle. */
@@ -108,7 +114,7 @@ const STAR_VERT = `
        of white marshmallows. A star is a pinpoint; the halo is the finish
        pass's job, not the sprite's. The flare is allowed past the cap, because
        an arrival that cannot grow is not an arrival. */
-    float px = min(aSize * (300.0 / -mv.z), 4.5);
+    float px = clamp(aSize * (300.0 / -mv.z), 1.6, 9.0);
     gl_PointSize = on * px * uPixelRatio * (1.0 + vFlare * 1.4);
   }
 `
@@ -121,18 +127,21 @@ const STAR_FRAG = `
     float d = length(gl_PointCoord - 0.5) * 2.0;
     if (d > 1.0) discard;
     /*
-     * **A scan, not a star.** *"these dots are also way too bright and
-     * glowy"*. A soft sprite with a wide halo is the panel's Galaxy look, and
-     * at this density every overlap added up into a white blob. This is the
-     * panel's LiDAR look instead: a small solid dot with a sharp edge - the
-     * inner third of the sprite - and a tight, faint falloff of its own colour
-     * around it, so a point still reads as giving off light rather than as
-     * paint, without lighting its neighbours.
+     * **The closing scene's star, which is the one that reads.** This was a
+     * soft sprite with a wide halo first (*"way too bright and glowy"* - at
+     * this density every overlap added into a white blob), then a hard little
+     * disc, which went the other way: *"barely visible, a faint brown
+     * smudge"*. The profile that works on the same data two slides later is
+     * three Gaussians on the squared radius - a tight hot core, a body, and a
+     * weak halo - so the point is crisp without having an edge, and bright
+     * without bleeding into its neighbours. Same figures as the closing scene.
      */
-    float solid = 1.0 - smoothstep(0.3, 0.4, d);
-    float glow = pow(1.0 - d, 4.0) * 0.18;
-    float lit = (solid + glow) * vLevel;
-    vec3 tint = mix(vTint, vec3(1.0), vFlare * 0.5);
+    float r2 = d * d;
+    float core = exp(-r2 * 30.0);
+    float body = exp(-r2 * 9.0) * 0.55;
+    float halo = exp(-r2 * 2.6) * 0.16 * (1.0 - r2);
+    float lit = (core + body + halo) * vLevel * 2.4;
+    vec3 tint = mix(vTint * 1.1, vec3(1.0), clamp(core * 0.45 + vFlare * 0.5, 0.0, 1.0));
     gl_FragColor = vec4(tint * lit, lit);
   }
 `
@@ -211,7 +220,7 @@ const CURRENT_FRAG = `
     float d = length(gl_PointCoord - 0.5) * 2.0;
     if (d > 1.0) discard;
     float dab = smoothstep(1.0, 0.0, d);
-    float paint = dab * dab * vBright;
+    float paint = dab * dab * vBright * 0.5;
     /* The colour runs along the stroke, not with its brightness: gold where
        the brush landed, the night's blue where it ran dry. Keyed to
        brightness instead, every stroke was one colour and the pair read as a
@@ -303,7 +312,7 @@ export default function hours({
        confetti; a hint of it keeps the arms distinguishable without that. */
     /* The hint is slight: this look is one hot light and everything else near
        monochrome, and at a stronger mix the globe read as a disco ball. */
-    colour.copy(spectrum[star.wedge % spectrum.length]).lerp(STARLIGHT, 0.84)
+    colour.copy(spectrum[star.wedge % spectrum.length]).lerp(STARLIGHT, 0.6)
     tint[i * 3] = colour.r
     tint[i * 3 + 1] = colour.g
     tint[i * 3 + 2] = colour.b
