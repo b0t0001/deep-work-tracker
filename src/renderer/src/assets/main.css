@@ -3689,8 +3689,17 @@ select:focus-visible {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
+/*
+ * `width: 100%` is load-bearing, not tidiness: the slide is a flex item of
+ * `.wrapped__advance`, so without it the box is shrink-to-fit and every chart
+ * inside gets its *intrinsic* width rather than the slide's. That is what drew
+ * the calendar 440px wide in an 1100px slide and collapsed the project grid's
+ * `1fr` column onto its cells - text and figures looked right throughout,
+ * because their own width is what they want anyway.
+ */
 .wrapped__slide {
   position: relative;
+  width: 100%;
   max-width: 1100px;
   animation: wrapped-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -3845,6 +3854,133 @@ select:focus-visible {
 }
 
 /* Sideways, so forward and back are told apart. */
+/* ----------------------------------------------------------------------- *
+ * Wrapped's charts
+ *
+ * Sized in viewport units with a floor and a ceiling, so they grow and shrink
+ * with the slide rather than needing a breakpoint of their own.
+ *
+ * **A chart is as wide as the slide**, not capped narrower. Capped at 760px
+ * inside an 1100px slide the month bars read as a thumbnail under a 184px
+ * headline, with half the slide empty beneath them - and the calendar, capped
+ * at 680, was a smudge nobody could pick a day out of.
+ * ----------------------------------------------------------------------- */
+
+.wrapped__chart {
+  margin: 26px 0 0;
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.wch--bars {
+  display: block;
+}
+
+.wch__plot {
+  display: block;
+  width: 100%;
+  height: clamp(96px, 17vh, 200px);
+}
+
+/* Grown from the baseline, each a little after the one to its left, which is
+   the "rising in, left to right" the design asks for. */
+.wch__bar {
+  transform-origin: 50% 100%;
+  animation: wrapped-grow-y 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wch__ticks {
+  display: grid;
+  grid-template-columns: repeat(var(--wch-cols), 1fr);
+  margin-top: 7px;
+  font-size: clamp(10px, 0.9vw, 15px);
+  font-weight: 600;
+  color: rgba(242, 244, 247, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.wch__ticks span {
+  overflow: visible;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.wch__ticks .is-peak {
+  font-weight: 800;
+}
+
+.wch--calendar {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.wch__month {
+  fill: rgba(242, 244, 247, 0.4);
+  font-size: 2.1px;
+  font-weight: 700;
+}
+
+.wch--grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wch__row {
+  display: grid;
+  /* The name column is capped in pixels, not set as a share: at 26% of an
+     1100px slide it left 200px of gap between a project's name and the first
+     month of its own heatmap. */
+  grid-template-columns: minmax(84px, 170px) 1fr minmax(44px, auto);
+  align-items: center;
+  gap: 10px;
+  animation: wrapped-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wch__name,
+.wch__value {
+  overflow: hidden;
+  font-size: clamp(11px, 1vw, 15px);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wch__value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.wch__cells {
+  display: grid;
+  grid-template-columns: repeat(var(--wch-cols), 1fr);
+  gap: 2px;
+}
+
+.wch__cells i {
+  display: block;
+  height: clamp(16px, 2.2vh, 28px);
+  border-radius: 3px;
+}
+
+/* The axis row reuses the cell grid so a month name is over its own column. */
+.wch__row--axis .wch__cells i {
+  height: auto;
+  background: none !important;
+  color: rgba(242, 244, 247, 0.4);
+  font-size: clamp(9px, 0.7vw, 11px);
+  font-style: normal;
+  font-weight: 700;
+  text-align: center;
+}
+
+@keyframes wrapped-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
 @keyframes wrapped-in {
   from {
     opacity: 0;
@@ -3906,7 +4042,10 @@ select:focus-visible {
   .wrapped__caption,
   .wrapped__detail,
   .wrapped__rows li,
-  .wrapped__rowbar {
+  .wrapped__rowbar,
+  .wrapped__chart,
+  .wch__bar,
+  .wch__row {
     animation: none;
   }
 }

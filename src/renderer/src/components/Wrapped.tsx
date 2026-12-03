@@ -35,6 +35,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { complementAccent } from '@shared/accents'
 import type { Slide } from '@shared/wrapped'
+import { SlideChartView } from './WrappedCharts'
 
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
 export function WrappedCard({
@@ -223,6 +224,11 @@ export function WrappedStory({
                 </li>
               ))}
             </ul>
+          )}
+          {slide.chart && (
+            <div className="wrapped__chart">
+              <SlideChartView chart={slide.chart} lead={lead} />
+            </div>
           )}
           {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
         </div>
