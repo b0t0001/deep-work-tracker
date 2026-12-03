@@ -1161,6 +1161,28 @@ shapes.
   asserts it. `buildFacts`/`pickFact` in `facts.ts` are no longer rendered;
   `scripts/stats-check.ts` still covers them.
 
+**The year in review, in December only.** *"add a 'spotify wrapped' thing
+that gives a fun breakdown of my working stats for this year. make it expire
+by the end of every year. it should look super cool too"* (12/02/2026). A card
+at the top of Analytics opens a full-window story inside the dashboard -
+progress bars, click or arrows to move, Escape to close. No new window, IPC or
+query: every figure comes from `sessionRows`, through `insightKit` helpers, so
+it cannot disagree with the rest of the tab.
+
+- **`wrappedYear` in `shared/wrapped.ts` is the whole date rule**: December
+  only, the current calendar year, gone on January 1. Making it run all year is
+  a one-line change.
+- **A slide the year cannot support is left out**, and the insight rules
+  apply: there is no this-year-against-last slide in 2026, because -5.8% is
+  under `moved()`'s 20%. `scripts/wrapped-check.ts` (34).
+- **Colour is three fills from the accent, each with `onAccent` text**; on the
+  dark fill only the giant figure takes the accent, because the accent at
+  caption size fails 4.5:1 on Ruby while at display size it clears 3:1 on
+  every accent.
+- **Advancing past the last slide closes from a `useCallback`, not from inside
+  a state updater** - the same fault as the panel drop that committed the
+  wrong order, and evidently an easy one to rewrite.
+
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
 actual statistic should be white and it should pop out and it should be in a
