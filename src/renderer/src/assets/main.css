@@ -3745,7 +3745,8 @@ select:focus-visible {
  * Keyed on the live scene rather than on a list of slide ids, so it needs no
  * registry: a slide whose scene nobody has built yet keeps its chart.
  */
-.wrapped__stage.has-scene ~ .wrapped__slide .wrapped__chart {
+.wrapped__stage.has-scene ~ .wrapped__slide .wrapped__chart,
+.wrapped__stage.has-scene ~ .wrapped__slide .wrapped__rows {
   display: none;
 }
 
