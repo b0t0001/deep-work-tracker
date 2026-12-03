@@ -1837,7 +1837,18 @@ function AnalyticsTab(): React.JSX.Element {
         <WrappedCard year={year} onOpen={() => setStory(true)} />
       )}
       {story && slides.length > 0 && (
-        <WrappedStory slides={slides} accent={accent} onClose={() => setStory(false)} />
+        <WrappedStory
+          slides={slides}
+          accent={accent}
+          sessionRows={data.sessionRows}
+          clock={data.sessionClock}
+          hiddenProjects={
+            layout.constellationHidden === undefined
+              ? null
+              : JSON.stringify(layout.constellationHidden)
+          }
+          onClose={() => setStory(false)}
+        />
       )}
 
       {/*
@@ -1929,25 +1940,38 @@ function AnalyticsTab(): React.JSX.Element {
                     layout={layout}
                     onChange={update}
                   >
-                    <PanelContent
-                      id={id as PanelId}
-                      data={data}
-                      accent={accent}
-                      today={today}
-                      range={rangeFor(layout, id as PanelId)}
-                      customText={customTextFor(layout, id as PanelId)}
-                      onRange={setRange}
-                      onCustom={setCustom}
-                      {...(id === 'constellation'
-                        ? {
-                            hiddenProjects:
-                              layout.constellationHidden === undefined
-                                ? null
-                                : JSON.stringify(layout.constellationHidden),
-                            onHiddenProjects: setHiddenProjects
-                          }
-                        : {})}
-                    />
+                    {/*
+                     * While the story is open its opening slide carries a
+                     * cloud of its own, and this one is behind a full-window
+                     * overlay - on screen as far as the IntersectionObserver
+                     * is concerned, so it would go on drawing unseen. Dropping
+                     * it leaves one cloud drawing and releases this context
+                     * through the panel's own `forceContextLoss` cleanup; the
+                     * placeholder holds the height, so nothing below moves.
+                     */}
+                    {id === 'constellation' && story ? (
+                      <div className="an-panel" style={{ minHeight: 520 }} />
+                    ) : (
+                      <PanelContent
+                        id={id as PanelId}
+                        data={data}
+                        accent={accent}
+                        today={today}
+                        range={rangeFor(layout, id as PanelId)}
+                        customText={customTextFor(layout, id as PanelId)}
+                        onRange={setRange}
+                        onCustom={setCustom}
+                        {...(id === 'constellation'
+                          ? {
+                              hiddenProjects:
+                                layout.constellationHidden === undefined
+                                  ? null
+                                  : JSON.stringify(layout.constellationHidden),
+                              onHiddenProjects: setHiddenProjects
+                            }
+                          : {})}
+                      />
+                    )}
                   </Slot>
                 ))}
                 <DropBox style={arrange.dropStyle(sectionId)} />

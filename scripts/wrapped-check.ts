@@ -84,6 +84,8 @@ const YEAR: SessionRow[] = [
 const LAST: SessionRow[] = [row('2025-05-05', 'HW', 'x', 3600, 1800)]
 const ALL = [...YEAR, ...LAST]
 
+type ChartBars = Array<{ label: string; value: number; peak?: boolean }>
+
 const slides = buildWrapped(ALL, 2026)
 const by = new Map(slides.map((s) => [s.id, s]))
 
@@ -359,6 +361,134 @@ eq(
     2026
   ).some((s) => s.id === 'weekday'),
   false
+)
+
+// ------------------------------------------------------- the charts -----
+
+/*
+ * Every series totalled by hand from the same fixture.
+ *
+ * 2026-01-01 is a Thursday, so the year's weeks start from the Monday of
+ * 2025-12-29 and there are 53 of them. March 2nd is 63 days after that Monday,
+ * which is week 9; October 5th is 280 days after it, which is week 40.
+ */
+section('--- the charts ---')
+
+const bars = (id: string): Array<[string, number]> => {
+  const chart = by.get(id)?.chart
+  return chart !== undefined && chart.kind === 'bars'
+    ? chart.bars.map((b) => [b.label, Number(b.value.toFixed(4))])
+    : []
+}
+const peakOf = (id: string): string | null => {
+  const chart = by.get(id)?.chart
+  if (chart === undefined || chart.kind !== 'bars') return null
+  const peak = chart.bars.filter((b) => b.peak)
+  return peak.length === 1 ? peak[0].label : `${peak.length} peaks`
+}
+
+eq('twelve months, zeros and all', bars('month').length, 12)
+eq(
+  'with March and October carrying the year',
+  bars('month').filter(([, v]) => v > 0),
+  [
+    ['Mar', 3.5],
+    ['Oct', 2]
+  ]
+)
+eq('and March picked out', peakOf('month'), 'Mar')
+
+eq('a bar for every week the year touches', bars('week').length, 53)
+eq('the March week is the tenth', bars('week')[9], ['03/02', 3.5])
+eq('and the October one the forty-first', bars('week')[40], ['10/05', 2])
+eq('the biggest week is the one the slide names', peakOf('week'), '03/02')
+
+eq('seven weekdays, Monday first', weekday.get('weekday')?.chart?.kind, 'bars')
+eq(
+  'with Wednesday nine hours against Monday three',
+  (weekday.get('weekday')?.chart as { bars: Array<{ label: string; value: number }> }).bars.map(
+    (b) => [b.label, Number(b.value.toFixed(4))]
+  ),
+  [
+    ['Mon', 3],
+    ['Tue', 0],
+    ['Wed', 9],
+    ['Thu', 0],
+    ['Fri', 0],
+    ['Sat', 0],
+    ['Sun', 0]
+  ]
+)
+
+/*
+ * Twenty-four hours, and **both** hours of the peak window marked: the slide
+ * says 2-4 PM, so marking only the 2 PM bar would point at half of what it
+ * claims.
+ */
+const clock = timed.get('peak')?.chart
+const clockBars = clock !== undefined && clock.kind === 'bars' ? clock.bars : ([] as ChartBars)
+eq('a bar an hour', clockBars.length, 24)
+eq('ten hours at 2 PM and one at 3', [clockBars[14]?.value, clockBars[15]?.value], [10, 1])
+eq(
+  'both hours of the window marked, and only those',
+  clockBars.map((b, i) => (b.peak === true ? i : -1)).filter((i) => i >= 0),
+  [14, 15]
+)
+eq(
+  'labelled every sixth hour',
+  clockBars.map((b) => b.label).filter((l) => l !== ''),
+  ['12a', '6a', '12p', '6p']
+)
+
+// Counts of each length, shortest first - the figure says which won, the
+// chart says by how much.
+eq('the timer lengths, back in order of length', bars('timer'), [
+  ['30', 4],
+  ['60', 1]
+])
+eq('with the favourite picked out', peakOf('timer'), '30')
+
+eq('the courses by hours', bars('course'), [
+  ['CIS 1200', 3],
+  ['MATH 1410', 2]
+])
+
+const cal = by.get('bigday')?.chart
+eq(
+  'the biggest day is marked on the year',
+  cal?.kind === 'calendar' ? cal.mark : null,
+  '2026-03-03'
+)
+eq('over the five days that had work', cal?.kind === 'calendar' ? cal.days.length : null, 5)
+const streakCal = by.get('streak')?.chart
+eq(
+  'and the streak is a run on the same calendar',
+  streakCal?.kind === 'calendar' ? streakCal.run : null,
+  ['2026-03-02', '2026-03-04']
+)
+
+const grid = by.get('newprojects')?.chart
+eq('the new projects are a month-by-month heatmap', grid?.kind, 'grid')
+eq(
+  'one row per project, carrying its own name and total',
+  grid?.kind === 'grid' ? grid.rows.map((r) => [r.label, r.value]) : null,
+  [['Startup', '0.5 h']]
+)
+eq(
+  'and its half hour sitting in March',
+  grid?.kind === 'grid' ? grid.rows[0].cells.map((c) => Number(c.toFixed(4))) : null,
+  [0, 0, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+)
+
+/*
+ * The slides that must stay plain. A chart that only redraws the number
+ * beside it is the kind of thing the user cuts: the total, the first session,
+ * the equivalence and the closing card each say everything they have.
+ */
+eq(
+  'a chart only where it adds something',
+  ['hours', 'first', 'equivalent', 'closing'].filter((id) => by.get(id)?.chart !== undefined),
+  []
 )
 
 section('--- the stack ---')

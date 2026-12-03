@@ -823,7 +823,8 @@ function populate(
   state: SceneState,
   labelLayer: HTMLDivElement,
   model: Model,
-  colours: string[]
+  colours: string[],
+  backdrop: boolean
 ): () => void {
   disposeTree(state.content)
   if (state.glow !== null) {
@@ -954,7 +955,10 @@ function populate(
   ruler.add(new LineSegments(spGeo, guideMat))
   // On the sphere, length is latitude: north is long, south is short, and a
   // straight ruler would be measuring nothing.
-  ruler.visible = !sphere
+  /* The height ruler is a scale, and a scale with its labels hidden is a
+     stray line. Wrapped's sky hides the panel's chrome in CSS; this is the
+     one piece of it that lives in the scene. */
+  ruler.visible = !sphere && !backdrop
   state.ruler = sphere ? null : ruler
 
   state.content.add(guides, ruler, lines, points)
@@ -1054,6 +1058,12 @@ export interface ConstellationProps {
   /** Hidden projects as JSON text; null is the automatic view. See `projectChoices`. */
   hiddenProjects?: string | null
   onHiddenProjects?: (next: string[] | null) => void
+  /**
+   * Drawn as Wrapped's sky rather than as a panel: the chrome is hidden in CSS
+   * and the wrapper takes no pointer events, so the only thing this flag has
+   * to reach is the height ruler, which is geometry in the scene.
+   */
+  backdrop?: boolean
 }
 
 export default function Constellation({
@@ -1064,7 +1074,8 @@ export default function Constellation({
   accent,
   control,
   hiddenProjects = null,
-  onHiddenProjects
+  onHiddenProjects,
+  backdrop = false
 }: ConstellationProps): React.JSX.Element {
   const hidden = useMemo<string[] | null>(() => {
     if (hiddenProjects === null) return null
@@ -1990,8 +2001,8 @@ export default function Constellation({
     const state = sceneRef.current
     const labelLayer = labelsRef.current
     if (state === null || labelLayer === null) return
-    return populate(state, labelLayer, model, colours)
-  }, [model, colours])
+    return populate(state, labelLayer, model, colours, backdrop)
+  }, [model, colours, backdrop])
 
   /* The look: a material swap on the live cloud, nothing rebuilt. */
   useEffect(() => {
