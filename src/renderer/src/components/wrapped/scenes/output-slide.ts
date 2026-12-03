@@ -22,7 +22,7 @@ import {
 import { unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
 import { HERO_GOLD } from '../look'
-import { aim, hashSeed, openX, rng, smooth, stage } from '../sceneKitA'
+import { aimStretched, hashSeed, openX, rng, smooth, stage } from '../sceneKitA'
 
 const CARDS = 30
 const RADIUS = 5.6
@@ -287,7 +287,7 @@ export function deckScene(unitKey: string, look: Look): SceneFactory {
       const sway = Math.sin(sec * 0.25)
       s.camera.position.set(-side * 1.2 + sway * 2.5, 3.5 + Math.sin(sec * 0.17) * 0.6, 34)
       s.camera.lookAt(0, 0.5, 0)
-      aim(s.camera, open)
+      aimStretched(s.camera, open)
       s.render()
     }
 

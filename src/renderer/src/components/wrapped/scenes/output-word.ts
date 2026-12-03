@@ -23,7 +23,7 @@ import { unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
 import { HERO_GOLD } from '../look'
 import {
-  aim,
+  aimStretched,
   ATLAS_UV,
   glyphAtlas,
   HASH,
@@ -199,7 +199,7 @@ const factory: SceneFactory = (context) => {
       Math.sin(sec * 0.07) * 0.08,
       Math.sin(sec * 0.05) * 0.02
     )
-    aim(s.camera, open)
+    aimStretched(s.camera, open)
     s.render()
   }
 

@@ -19,7 +19,16 @@ import {
 import { markPlan, unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
 import { HERO_GOLD } from '../look'
-import { aim, ATLAS_UV, glyphAtlas, hashSeed, nearestHue, openX, rng, stage } from '../sceneKitA'
+import {
+  aimStretched,
+  ATLAS_UV,
+  glyphAtlas,
+  hashSeed,
+  nearestHue,
+  openX,
+  rng,
+  stage
+} from '../sceneKitA'
 
 const CAP = 420
 const FIELD = 15
@@ -241,7 +250,7 @@ function makeFactory(unitKey: string): SceneFactory {
       const a = sec * 0.06 + 0.4 // HERO_ANGLE assumes this orbit
       s.camera.position.set(Math.sin(a) * 30, 13 + Math.sin(sec * 0.2) * 1.2, Math.cos(a) * 30)
       s.camera.lookAt(0, 4.5, 0)
-      aim(s.camera, open)
+      aimStretched(s.camera, open)
       s.render()
     }
 

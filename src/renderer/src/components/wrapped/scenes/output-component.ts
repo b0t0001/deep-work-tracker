@@ -20,7 +20,7 @@ import {
 import { markPlan, unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
 import { HERO_GOLD } from '../look'
-import { aim, hashSeed, openX, rng, stage } from '../sceneKitA'
+import { aimStretched, hashSeed, openX, rng, stage } from '../sceneKitA'
 
 /** Seconds between one part arriving and the next. */
 const STAGGER = 0.32
@@ -299,7 +299,7 @@ const factory: SceneFactory = (context) => {
     const a = -side * 0.3 + Math.sin(sec * 0.16) * 0.38
     s.camera.position.set(Math.sin(a) * 23, 6, Math.cos(a) * 23)
     s.camera.lookAt(0, -0.4, 0)
-    aim(s.camera, open)
+    aimStretched(s.camera, open)
     s.render()
   }
 
