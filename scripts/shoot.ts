@@ -809,13 +809,18 @@ function wrappedShot(accent: string, hex: string, width: number, at: number): Sh
 /** Reports which slides the real history supports, and their headlines. */
 const WRAPPED_IDS: Shot = {
   id: 'probe-wrapped-ids',
-  width: 1150,
+  width: 1900,
   height: 760,
   route: '/dashboard',
   drive: `
     click('.tabs .tab:nth-child(3)'); await wait(1200);
     if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
     click('.wrapped-card'); await wait(500);
+    const closes = [...document.querySelectorAll('*')]
+      .filter((el) => el.children.length === 0 && (el.textContent || '').trim() === 'Close')
+      .map((el) => { const r = el.getBoundingClientRect(); return el.className + '@' + Math.round(r.left) + ',' + Math.round(r.top) });
+    const ghost = document.elementFromPoint(372, 40);
+    const atGhost = ghost ? ghost.tagName.toLowerCase() + '.' + (ghost.className || '') : 'nothing';
     const seen = [];
     for (let i = 0; i < 20; i += 1) {
       const head = document.querySelector('.wrapped__headline');
@@ -826,7 +831,7 @@ const WRAPPED_IDS: Shot = {
       next.click();
       await wait(320);
     }
-    document.title = seen.length + ' slides :: ' + seen.join(' // ');
+    document.title = seen.length + ' slides :: closes=' + closes.length + ' ' + closes.join(' ') + ' at372,40=' + atGhost + ' :: ' + seen.join(' // ');
   `,
   note: 'Every slide the real year supports, as text.'
 }
