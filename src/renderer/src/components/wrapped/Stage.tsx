@@ -37,7 +37,7 @@ import {
 import type { Texture } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
-import { FINISH, HAZE, HERO_GLOW } from './look'
+import { FINISH, HAZE } from './look'
 import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
 
@@ -77,29 +77,11 @@ export interface StageProps {
 }
 
 /**
- * The finish, as one fullscreen pass: bloom, chromatic aberration, motion blur,
- * haze, vignette and grain, in that order.
+ * The finish, as one fullscreen pass.
  *
- * All six are here rather than in the scenes, which is the house rule the look
- * rests on - a dozen art styles read as one piece because the last thing that
- * happens to every frame is the same thing. A scene that bloomed its own stars
- * would be brighter than the next one for no reason anybody could name.
- *
- * **It is still one pass.** A real bloom chain is two more targets and four
- * more passes; two octaves of taps in one shader (nine tight, eight wide) gets
- * the same light-in-air at a fifth of the cost, and over grain the difference
- * is not visible. Everything reads the same texture, so there is no copy.
- *
- * **Motion blur is the previous two frames, not a velocity buffer.** The host
- * draws into a ring of three targets, so the two it is not drawing into hold
- * the last two frames and are free to sample. Taken as a maximum so a trail
- * only adds light.
- *
- * shortcut: two frames of history is about 33 ms of smear at 60 fps - enough
- * for the fast camera moves this look is built on, not enough for a long
- * streak. A longer trail wants feedback on the finished image, which costs a
- * second fullscreen pass to blit it to the screen.
- *
+ * The glow is nine taps rather than a separate blur chain: a real bloom is two
+ * more targets and four more passes for a soft halo round the brightest tenth
+ * of the picture, and at this radius the difference is not visible over grain.
  * `uGrainT` is frozen under reduced motion rather than the grain being dropped,
  * because grain is the texture every scene shares - a still frame without it
  * looks like a different piece.
@@ -108,73 +90,35 @@ const FINISH_FRAG = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
-uniform sampler2D uPrev;
-uniform sampler2D uPrev2;
 uniform vec2 uTexel;
 uniform float uGrain;
 uniform float uGrainT;
 uniform float uVignette;
 uniform float uThreshold;
 uniform float uGlow;
-uniform float uWide;
-uniform float uWideR;
-uniform float uAberration;
-uniform float uHaze;
-uniform float uTrail;
-uniform vec3 uHazeColour;
 
 float noise(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
 void main() {
-  vec2 d = vUv - 0.5;
-  float r2 = dot(d, d);
+  vec3 base = texture2D(uTex, vUv).rgb;
 
-  /* Chromatic aberration: radial and quadratic, so the middle of the frame -
-     where the type and the hero live - stays clean and only the edges fringe. */
-  /* r2 is at most 0.5 at a corner, so the constant is what sets the split
-     there: at this one a corner fringes by about three texels. Twelve read as
-     rainbow speckle on every lit window rather than as a lens. */
-  vec2 shift = d * r2 * uAberration * uTexel * 2.5;
-  vec3 base = vec3(
-    texture2D(uTex, vUv + shift).r,
-    texture2D(uTex, vUv).g,
-    texture2D(uTex, vUv - shift).b
-  );
-
-  // Motion blur: light left behind, never an average.
-  if (uTrail > 0.0) {
-    base = max(base, texture2D(uPrev, vUv).rgb * uTrail);
-    base = max(base, texture2D(uPrev2, vUv).rgb * uTrail * 0.45);
-  }
-
-  // Bloom, two octaves off the same texture: a tight halo and a wide bed.
-  vec3 near = vec3(0.0);
+  // Soft glow: what is already bright, spread.
+  vec3 halo = vec3(0.0);
   for (int x = -1; x <= 1; x += 1) {
     for (int y = -1; y <= 1; y += 1) {
       vec3 s = texture2D(uTex, vUv + vec2(float(x), float(y)) * uTexel * 3.0).rgb;
-      near += max(s - uThreshold, 0.0);
+      halo += max(s - uThreshold, 0.0);
     }
   }
-  vec3 wide = vec3(0.0);
-  for (int i = 0; i < 8; i += 1) {
-    float a = float(i) * 0.7853982;
-    vec3 s = texture2D(uTex, vUv + vec2(cos(a), sin(a)) * uTexel * uWideR).rgb;
-    wide += max(s - uThreshold, 0.0);
-  }
-  vec3 colour = base + near * (uGlow / 9.0) + wide * ((uGlow * uWide) / 8.0);
-
-  /* Atmosphere: the blacks lift toward the gold thread, thickest in the middle
-     of the frame and where the picture is already lit, so the hot light reads
-     as lighting the air around it. Clamped, or the corners would lose light. */
-  float lit = clamp(dot(colour, vec3(0.3, 0.6, 0.1)), 0.0, 1.0);
-  colour += uHazeColour * uHaze * max(0.0, 1.0 - r2 * 1.6) * (0.3 + lit);
+  vec3 colour = base + halo * (uGlow / 9.0);
 
   // Vignette, measured from the centre on a square-corrected radius.
-  colour *= 1.0 - uVignette * smoothstep(0.25, 0.78, r2 * 2.0);
+  vec2 d = vUv - 0.5;
+  colour *= 1.0 - uVignette * smoothstep(0.25, 0.78, dot(d, d) * 2.0);
 
-  // Grain last, so it is not bloomed or darkened.
+  // Grain last, so it is not glowed or darkened.
   colour += (noise(vUv * 900.0 + uGrainT) - 0.5) * uGrain;
 
   gl_FragColor = vec4(colour, 1.0);
@@ -255,17 +199,7 @@ export default function Stage({
     renderer: WebGLRenderer
     targetA: WebGLRenderTarget
     targetB: WebGLRenderTarget
-    /**
-     * The composited frame, as a ring of three.
-     *
-     * One would do for drawing; the finish pass needs the two frames before
-     * this one for its motion blur, and a ring is the way to have them without
-     * a copy - the two the host is not drawing into this frame still hold what
-     * they were drawn with. Three rather than two so the older of the pair is a
-     * real second frame back rather than this frame half-overwritten.
-     */
-    mains: WebGLRenderTarget[]
-    mainAt: number
+    targetMain: WebGLRenderTarget
     finish: Pass
     fill: Pass
     width: number
@@ -343,15 +277,7 @@ export default function Stage({
       uGrainT: { value: 0 },
       uVignette: { value: FINISH.vignette },
       uThreshold: { value: FINISH.glow.threshold },
-      uGlow: { value: FINISH.glow.strength },
-      uWide: { value: FINISH.bloom.wide },
-      uWideR: { value: FINISH.bloom.radius },
-      uAberration: { value: FINISH.aberration },
-      uHaze: { value: FINISH.haze },
-      uHazeColour: { value: new Color(HERO_GLOW) },
-      uPrev: { value: null },
-      uPrev2: { value: null },
-      uTrail: { value: 0 }
+      uGlow: { value: FINISH.glow.strength }
     })
     const fill = makePass(FILL_FRAG, { uColour: { value: new Color(HAZE) } })
 
@@ -359,8 +285,7 @@ export default function Stage({
       renderer,
       targetA: target(),
       targetB: target(),
-      mains: [target(), target(), target()],
-      mainAt: 0,
+      targetMain: target(),
       finish,
       fill,
       width,
@@ -392,7 +317,7 @@ export default function Stage({
       state.height = h
       state.renderer.setSize(w, h, false)
       const ratio = state.renderer.getPixelRatio()
-      for (const t of [state.targetA, state.targetB, ...state.mains]) {
+      for (const t of [state.targetA, state.targetB, state.targetMain]) {
         t.setSize(Math.round(w * ratio), Math.round(h * ratio))
       }
       state.finish.material.uniforms.uTexel.value = [1 / w, 1 / h]
@@ -416,7 +341,7 @@ export default function Stage({
       state.transition?.dispose()
       state.targetA.dispose()
       state.targetB.dispose()
-      for (const t of state.mains) t.dispose()
+      state.targetMain.dispose()
       disposePass(state.finish)
       disposePass(state.fill)
       // Chromium keeps at most sixteen contexts, so this one is handed back
@@ -577,10 +502,6 @@ export default function Stage({
        * which looks exactly like two slides drawn on top of each other.
        */
       renderer.autoClear = true
-      state.mainAt = (state.mainAt + 1) % state.mains.length
-      const main = state.mains[state.mainAt]
-      const prev = state.mains[(state.mainAt + 2) % state.mains.length]
-      const prev2 = state.mains[(state.mainAt + 1) % state.mains.length]
       let source: Texture
 
       if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
@@ -597,14 +518,14 @@ export default function Stage({
         renderer.setRenderTarget(toTarget)
         renderer.clear()
         toScene?.frame(now - state.startedAt)
-        renderer.setRenderTarget(main)
+        renderer.setRenderTarget(state.targetMain)
         renderer.clear()
         state.transition.frame(
           state.reverse ? 1 - progress : progress,
           fromTarget.texture,
           toTarget.texture
         )
-        source = main.texture
+        source = state.targetMain.texture
         if (progress >= 1) {
           state.transition.dispose()
           state.transition = null
@@ -617,11 +538,11 @@ export default function Stage({
           }
         }
       } else {
-        renderer.setRenderTarget(main)
+        renderer.setRenderTarget(state.targetMain)
         renderer.clear()
         if (state.current !== null) state.current.frame(now - state.startedAt)
         else renderer.render(state.fill.scene, state.fill.camera)
-        source = main.texture
+        source = state.targetMain.texture
       }
 
       if (!state.introDone && now - state.startedAt >= state.introMs) {
@@ -630,9 +551,6 @@ export default function Stage({
       }
 
       finish.material.uniforms.uTex.value = source
-      finish.material.uniforms.uPrev.value = prev.texture
-      finish.material.uniforms.uPrev2.value = prev2.texture
-      finish.material.uniforms.uTrail.value = FINISH.trail
       finish.material.uniforms.uGrainT.value = (now % 1000) / 1000
       renderer.setRenderTarget(null)
       renderer.render(finish.scene, finish.camera)
@@ -643,17 +561,11 @@ export default function Stage({
       const state = gl.current
       if (state === null) return
       const { renderer, finish } = state
-      const main = state.mains[state.mainAt]
-      renderer.setRenderTarget(main)
+      renderer.setRenderTarget(state.targetMain)
       renderer.clear()
       if (state.current !== null) state.current.still()
       else renderer.render(state.fill.scene, state.fill.camera)
-      finish.material.uniforms.uTex.value = main.texture
-      /* No trail on a still: there is no previous frame, and the history
-         targets hold whichever slide was drawn last. */
-      finish.material.uniforms.uPrev.value = main.texture
-      finish.material.uniforms.uPrev2.value = main.texture
-      finish.material.uniforms.uTrail.value = 0
+      finish.material.uniforms.uTex.value = state.targetMain.texture
       finish.material.uniforms.uGrainT.value = 0
       renderer.setRenderTarget(null)
       renderer.render(finish.scene, finish.camera)
