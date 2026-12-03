@@ -12,13 +12,15 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  Color,
   NormalBlending,
   Points,
   ShaderMaterial
 } from 'three'
 import { markPlan, unitOutput } from '@shared/wrappedScenes/output'
 import type { SceneFactory } from '../scene'
-import { hashSeed, rng, stage } from '../sceneKitA'
+import { HERO_GOLD } from '../look'
+import { aim, hashSeed, openX, rng, stage } from '../sceneKitA'
 
 /** Seconds between one part arriving and the next. */
 const STAGGER = 0.32
@@ -233,6 +235,7 @@ const factory: SceneFactory = (context) => {
   const all = gearbox(random, 130)
   const shown = Math.max(6, Math.min(all.length, markPlan(out.quantity, all.length).marks))
   const parts = all.slice(0, shown)
+  const gold = new Color(HERO_GOLD)
 
   const n = parts.reduce((sum, p) => sum + p.points.length, 0)
   const position = new Float32Array(n * 3)
@@ -242,7 +245,13 @@ const factory: SceneFactory = (context) => {
   let i = 0
   parts.forEach((p, order) => {
     // The plate takes the first colour; the parts on it never share it.
-    const c = order === 0 || hues.length < 2 ? hues[0] : hues[1 + ((order - 1) % (hues.length - 1))]
+    // The part that completes the machine is the hero, in gold.
+    const c =
+      order === parts.length - 1
+        ? gold
+        : order === 0 || hues.length < 2
+          ? hues[0]
+          : hues[1 + ((order - 1) % (hues.length - 1))]
     // Each part flies in from its own direction: out, up and toward the camera.
     const dir = [(random() - 0.5) * 14, 5 + random() * 6, (random() - 0.2) * 10]
     for (const pt of p.points) {
@@ -278,7 +287,8 @@ const factory: SceneFactory = (context) => {
   points.frustumCulled = false
   const box = context.textBox
   const side = (box.left + box.right) / 2 < 0.5 ? 1 : -1
-  points.position.x = side * 5.6
+  const open = 0.5 + (openX(box) - 0.5) * 0.65
+  points.position.x = 0
   s.scene.add(points)
 
   const settled = shown * STAGGER + FLY_S + 1.5
@@ -287,8 +297,9 @@ const factory: SceneFactory = (context) => {
     mat.uniforms.uTime.value = sec
     // A slow swing in front of the gears, never round to where they are edge-on.
     const a = -side * 0.3 + Math.sin(sec * 0.16) * 0.38
-    s.camera.position.set(side * 5.6 + Math.sin(a) * 12.5, 4, Math.cos(a) * 12.5)
-    s.camera.lookAt(side * 2.4, -0.9, 0)
+    s.camera.position.set(Math.sin(a) * 23, 6, Math.cos(a) * 23)
+    s.camera.lookAt(0, -0.4, 0)
+    aim(s.camera, open)
     s.render()
   }
 
