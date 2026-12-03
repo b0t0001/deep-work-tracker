@@ -3470,3 +3470,236 @@ select:focus-visible {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   border-color: var(--danger);
 }
+
+/* ---------- the year in review ---------- */
+
+/*
+ * At the end of the file on purpose: the confirmation strips above had to
+ * move here for the same reason, and a later rule of equal specificity wins.
+ *
+ * Colour is set inline, per slide, from the accent and its complement - see
+ * Wrapped.tsx. Nothing here names a colour except the shapes, which use
+ * `currentColor` and so can never disagree with the text above them.
+ */
+
+.wrapped-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin: 0 0 18px;
+  padding: 18px 22px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--on-accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wrapped-card__kicker {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.wrapped-card__title {
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.wrapped-card__go {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.wrapped {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.wrapped__bars {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 14px 18px 0;
+}
+
+.wrapped__bar {
+  flex: 1 1 0;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+.wrapped__bar.is-done {
+  opacity: 1;
+}
+
+/* The whole stage is the Next button, so a click anywhere advances. The close
+   control is declared after it and so stays clickable. */
+.wrapped__advance {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 0 clamp(28px, 6vw, 120px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wrapped__blob {
+  position: absolute;
+  background: currentColor;
+  opacity: 0.1;
+  pointer-events: none;
+  animation: wrapped-blob 700ms ease-out both;
+}
+
+.wrapped__blob--a {
+  top: -8vmin;
+  right: -6vmin;
+  width: 44vmin;
+  height: 44vmin;
+  border-radius: 50%;
+}
+
+.wrapped__blob--b {
+  bottom: -14vmin;
+  left: 28vw;
+  width: 38vmin;
+  height: 38vmin;
+  border-radius: 18%;
+}
+
+.wrapped__slide {
+  position: relative;
+  max-width: 1100px;
+  animation: wrapped-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped__headline {
+  margin: 0;
+  font-size: clamp(56px, 10.5vw, 184px);
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  line-height: 0.88;
+}
+
+.wrapped__caption {
+  margin: 10px 0 0;
+  font-size: clamp(19px, 2.3vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.wrapped__detail {
+  margin: 18px 0 0;
+  font-size: clamp(13px, 1.1vw, 18px);
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.wrapped__rows {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  max-width: 620px;
+}
+
+.wrapped__rows li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 12px;
+  margin-bottom: 5px;
+  font-size: clamp(14px, 1.3vw, 21px);
+  font-weight: 600;
+}
+
+.wrapped__rowbar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 7px;
+  background: currentColor;
+  opacity: 0.18;
+}
+
+.wrapped__rowlabel,
+.wrapped__rowvalue {
+  position: relative;
+}
+
+.wrapped__rowvalue {
+  font-variant-numeric: tabular-nums;
+}
+
+.wrapped__close,
+.wrapped__count {
+  position: absolute;
+  top: 26px;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+}
+
+.wrapped__close {
+  right: 18px;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.wrapped__close:hover {
+  opacity: 1;
+}
+
+.wrapped__count {
+  left: 18px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes wrapped-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+}
+
+@keyframes wrapped-blob {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+/* The motion is the only thing that goes; the layout and the colour stay. */
+@media (prefers-reduced-motion: reduce) {
+  .wrapped__slide,
+  .wrapped__blob {
+    animation: none;
+  }
+}

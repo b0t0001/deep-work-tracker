@@ -775,8 +775,75 @@ const CST_PERF_SHOTS: Shot[] = [
   }
 ]
 
+/**
+ * The year in review: every slide, at both widths, in two accents.
+ *
+ * The accent is set the way the settings picker sets it - written to
+ * localStorage and announced with a StorageEvent - because `useAccentSync` is
+ * already mounted by the time a drive runs, and it listens for that event.
+ * Writing the key alone would photograph the default accent.
+ *
+ * The drive **throws** when the card is not there rather than clicking
+ * nothing: `click` returns false silently, so without this a run outside
+ * December would file a picture of the Analytics tab under a slide's name,
+ * which is the class of fault this harness exists to avoid.
+ */
+function wrappedShot(accent: string, hex: string, width: number, at: number): Shot {
+  return {
+    id: `wrapped-${accent}-${width}-${String(at).padStart(2, '0')}`,
+    width,
+    height: 760,
+    route: '/dashboard',
+    drive: `
+      localStorage.setItem('dwt.accent', '${hex}');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'dwt.accent', newValue: '${hex}' }));
+      click('.tabs .tab:nth-child(3)'); await wait(1200);
+      if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+      click('.wrapped-card'); await wait(500);
+      for (let i = 0; i < ${at}; i += 1) { click('.wrapped__advance'); await wait(460) }
+    `,
+    note: `Wrapped slide ${at + 1} on ${accent} at ${width}px.`
+  }
+}
+
+/** Reports which slides the real history supports, and their headlines. */
+const WRAPPED_IDS: Shot = {
+  id: 'probe-wrapped-ids',
+  width: 1150,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(500);
+    const seen = [];
+    for (let i = 0; i < 20; i += 1) {
+      const head = document.querySelector('.wrapped__headline');
+      if (!head) break;
+      seen.push(head.textContent.trim() + ' | ' + document.querySelector('.wrapped__caption').textContent.trim());
+      const next = document.querySelector('.wrapped__advance');
+      if (!next) break;
+      next.click();
+      await wait(320);
+    }
+    document.title = seen.length + ' slides :: ' + seen.join(' // ');
+  `,
+  note: 'Every slide the real year supports, as text.'
+}
+
+const WRAPPED_SHOTS: Shot[] = [
+  ['ruby', '#d92b4b'],
+  ['jade', '#2eb85c']
+].flatMap(([accent, hex]) =>
+  [1150, 1900].flatMap((width) =>
+    Array.from({ length: 10 }, (_, at) => wrappedShot(accent, hex, width, at))
+  )
+)
+
 const SHOTS: Shot[] = [
   ...INSIGHT_SHOTS,
+  WRAPPED_IDS,
+  ...WRAPPED_SHOTS,
   ...CONSTELLATION_SHOTS,
   ...CST_PERF_SHOTS,
   {

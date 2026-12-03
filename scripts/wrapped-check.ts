@@ -1,0 +1,210 @@
+/**
+ * Exercises `src/shared/wrapped.ts` on a year small enough to total by hand.
+ *
+ *   npx esbuild scripts/wrapped-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/w.mjs
+ *   node <tmp>/w.mjs
+ *
+ * Every expected figure below was worked out on paper from the fixture, not
+ * read back out of the implementation - a table copied from the code only
+ * proves it still does what it did. Always exits 0; a failure is a line.
+ */
+import { buildWrapped, wrappedYear } from '../src/shared/wrapped'
+import type { SessionRow } from '../src/shared/analytics'
+
+let passed = 0
+let total = 0
+
+function record(name: string, failure: string | null): void {
+  total += 1
+  if (failure === null) {
+    passed += 1
+    console.log(`  ok   ${name}`)
+  } else {
+    console.log(`  FAIL ${name} -- ${failure}`)
+  }
+}
+
+function eq(name: string, actual: unknown, expected: unknown): void {
+  record(
+    name,
+    JSON.stringify(actual) === JSON.stringify(expected)
+      ? null
+      : `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+  )
+}
+
+function section(title: string): void {
+  console.log('')
+  console.log(title)
+}
+
+function row(
+  date: string,
+  project: string | null,
+  task: string | null,
+  runningS: number,
+  plannedS: number,
+  unit: string | null = null,
+  quantity: number | null = null,
+  source = 'app'
+): SessionRow {
+  return {
+    date,
+    project,
+    task,
+    plannedS,
+    runningS,
+    laps: 1,
+    source,
+    hour: 9,
+    unit,
+    quantity
+  } as SessionRow
+}
+
+/*
+ * 2026, by hand:
+ *   hours   1 + 2 + 0.5 + 1.5 + 0.5 = 5.5 over 5 sessions on 5 days
+ *   HW      1 + 2 + 1.5 + 0.5 = 5.0    Startup 0.5
+ *   Mar     3.5   Oct 2.0    average month 5.5 / 2 = 2.75
+ *   best day 03/03 at 2 h, one session
+ *   streak  03-02..03-04 = 3 days (Oct's is 2)
+ *   units   question 10 + 20 + 5 = 35, slide 4
+ *   courses CIS 1200 3.0, MATH 1410 2.0
+ *   timers  30 min on four runs, 60 on one; median run 60 min
+ *   2025    1.0 h, so 5.5 against 1.0 is +450%
+ */
+const YEAR: SessionRow[] = [
+  row('2026-03-02', 'HW', 'CIS 1200 pset', 3600, 1800, 'question', 10),
+  row('2026-03-03', 'HW', 'CIS 1200 pset', 7200, 1800, 'question', 20),
+  row('2026-03-04', 'Startup', 'deck', 1800, 1800, 'slide', 4),
+  row('2026-10-10', 'HW', 'MATH 1410 hw', 5400, 3600, 'question', 5),
+  row('2026-10-11', 'HW', 'MATH 1410 hw', 1800, 1800)
+]
+const LAST: SessionRow[] = [row('2025-05-05', 'HW', 'x', 3600, 1800)]
+const ALL = [...YEAR, ...LAST]
+
+const slides = buildWrapped(ALL, 2026)
+const by = new Map(slides.map((s) => [s.id, s]))
+
+// ------------------------------------------------------------ the window --
+
+section('--- December only ---')
+
+eq('the first of December is in', wrappedYear('2026-12-01'), 2026)
+eq('and the last day too', wrappedYear('2026-12-31'), 2026)
+eq('the end of November is not', wrappedYear('2026-11-30'), null)
+eq('nor is new year', wrappedYear('2027-01-01'), null)
+eq('it always means the year it is December of', wrappedYear('2031-12-09'), 2031)
+
+// ------------------------------------------------------------ the slides --
+
+section('--- the slides, totalled by hand ---')
+
+eq('only this year counts', by.get('hours')?.headline, '5.5 h')
+eq('and the sessions and days under it', by.get('hours')?.detail, '5 sessions across 5 days')
+
+eq('the top project', by.get('projects')?.headline, 'HW')
+eq('with its share of the year', by.get('projects')?.detail, '5.0 h of 5.5 h')
+eq('and the list behind it, largest first', by.get('projects')?.rows, [
+  { label: 'HW', value: '5.0 h', share: 1 },
+  { label: 'Startup', value: '0.5 h', share: 0.1 }
+])
+
+eq('the biggest month', by.get('month')?.headline, 'March')
+eq(
+  'against an average one',
+  by.get('month')?.detail,
+  '3.5 h, against 2.8 h in an average month this year'
+)
+
+eq('the biggest day', by.get('bigday')?.headline, '2.0 h')
+eq('and when it was', by.get('bigday')?.caption, 'in one day, on 03/03')
+eq(
+  'with how many sessions made it',
+  by.get('bigday')?.detail,
+  '1 session, your longest day of the year'
+)
+
+eq('the longest streak is the March one', by.get('streak')?.headline, '3')
+eq('with its dates', by.get('streak')?.detail, '03/02 to 03/04, your longest streak of 2026')
+
+eq('the headline output is the biggest unit', by.get('output')?.headline, '35')
+eq('and it carries a verb', by.get('output')?.caption, 'questions answered')
+eq('over the sessions that had one', by.get('output')?.detail, 'across 3 sessions')
+
+eq('the top course', by.get('course')?.headline, 'CIS 1200')
+eq('with the runner-up named', by.get('course')?.detail, '3.0 h, ahead of MATH 1410 at 2.0 h')
+
+eq('the favourite timer', by.get('timer')?.headline, '30 min')
+eq(
+  'how often it was set, and a typical run',
+  by.get('timer')?.detail,
+  '4 of 5 runs, and a typical run went 60 min'
+)
+
+eq('this year against last', by.get('vslast')?.headline, '+450%')
+eq('with both figures', by.get('vslast')?.detail, '5.5 h this year against 1.0 h last')
+
+eq('and a closing slide', by.get('closing')?.caption, 'That was 2026.')
+
+// ------------------------------------------- what it refuses to say -------
+
+section('--- the insight rules ---')
+
+eq(
+  'a year with almost nothing in it gets no story at all',
+  buildWrapped([row('2026-04-01', 'HW', 'x', 3600, 1800)], 2026),
+  []
+)
+
+eq(
+  'a first year has nothing to compare against, so no comparison slide',
+  buildWrapped(YEAR, 2026).some((s) => s.id === 'vslast'),
+  false
+)
+
+eq(
+  'nor when the change is under 20%',
+  buildWrapped(
+    [...YEAR, ...YEAR.map((r) => ({ ...r, date: r.date.replace('2026', '2025') }))],
+    2026
+  ).some((s) => s.id === 'vslast'),
+  false
+)
+
+eq(
+  'a year with no quantities has no output slide',
+  buildWrapped(
+    YEAR.map((r) => ({ ...r, unit: null, quantity: null })),
+    2026
+  ).some((s) => s.id === 'output'),
+  false
+)
+
+eq(
+  'and a year with no course codes has no course slide',
+  buildWrapped(
+    YEAR.map((r) => ({ ...r, task: 'reading' })),
+    2026
+  ).some((s) => s.id === 'course'),
+  false
+)
+
+eq(
+  'a manual-only year has no favourite timer - there was no timer',
+  buildWrapped(
+    YEAR.map((r) => ({ ...r, source: 'manual' })),
+    2026
+  ).some((s) => s.id === 'timer'),
+  false
+)
+
+// One slide per id, because the story is rendered as a stack keyed on it.
+eq('every slide id is distinct', slides.length, new Set(slides.map((s) => s.id)).size)
+
+console.log('')
+console.log(`${slides.length} slides: ${slides.map((s) => s.id).join(', ')}`)
+console.log('')
+console.log(`${passed}/${total} passed`)
+process.exit(0)

@@ -49,6 +49,8 @@ import { PreviewBanner } from './components/PreviewBanner'
 import { RangePicker } from './components/RangePicker'
 import { CompareBox } from './components/CompareBox'
 import { INSIGHT_KEY, InsightCard } from './components/InsightCard'
+import { WrappedCard, WrappedStory } from './components/Wrapped'
+import { buildWrapped, wrappedYear } from '@shared/wrapped'
 
 /*
  * The Constellation panel is its own chunk. Every window loads this bundle,
@@ -1529,6 +1531,7 @@ function AnalyticsTab(): React.JSX.Element {
   const accent = useAccentSync()
   const { layout, persists, update, reset } = useLayout()
   const [editing, setEditing] = useState(false)
+  const [story, setStory] = useState(false)
   /*
    * One commit point for both kinds of drag.
    *
@@ -1675,6 +1678,16 @@ function AnalyticsTab(): React.JSX.Element {
   const today = localToday()
 
   /*
+   * The year in review, in December only - `wrappedYear` holds that rule.
+   *
+   * Built from the rows the insights card already gets rather than a query of
+   * its own, and left out entirely when the year has too little in it to say
+   * anything, so a card that opens on nothing cannot exist.
+   */
+  const year = wrappedYear(today)
+  const slides = year === null ? [] : buildWrapped(data.sessionRows, year)
+
+  /*
    * What is left of the figure row's own arithmetic.
    *
    * The average and the period comparison used to be computed here, each
@@ -1819,6 +1832,13 @@ function AnalyticsTab(): React.JSX.Element {
           onReset={reset}
         />
       </header>
+
+      {year !== null && slides.length > 0 && (
+        <WrappedCard year={year} onOpen={() => setStory(true)} />
+      )}
+      {story && slides.length > 0 && (
+        <WrappedStory slides={slides} accent={accent} onClose={() => setStory(false)} />
+      )}
 
       {/*
        * The stat row, with a range on each tile that has one.
