@@ -108,8 +108,8 @@ const STAR_VERT = `
        of white marshmallows. A star is a pinpoint; the halo is the finish
        pass's job, not the sprite's. The flare is allowed past the cap, because
        an arrival that cannot grow is not an arrival. */
-    float px = min(aSize * (300.0 / -mv.z), 7.0);
-    gl_PointSize = on * px * uPixelRatio * (1.0 + vFlare * 2.4);
+    float px = min(aSize * (300.0 / -mv.z), 4.5);
+    gl_PointSize = on * px * uPixelRatio * (1.0 + vFlare * 1.4);
   }
 `
 
@@ -120,10 +120,20 @@ const STAR_FRAG = `
   void main() {
     float d = length(gl_PointCoord - 0.5) * 2.0;
     if (d > 1.0) discard;
-    float body = smoothstep(1.0, 0.0, d);
-    float core = pow(body, 3.0);
-    vec3 tint = mix(vTint, vec3(1.0), vFlare * 0.75);
-    gl_FragColor = vec4(tint * (core + body * 0.3) * vLevel, (core * 0.95 + body * 0.2) * vLevel);
+    /*
+     * **A scan, not a star.** *"these dots are also way too bright and
+     * glowy"*. A soft sprite with a wide halo is the panel's Galaxy look, and
+     * at this density every overlap added up into a white blob. This is the
+     * panel's LiDAR look instead: a small solid dot with a sharp edge - the
+     * inner third of the sprite - and a tight, faint falloff of its own colour
+     * around it, so a point still reads as giving off light rather than as
+     * paint, without lighting its neighbours.
+     */
+    float solid = 1.0 - smoothstep(0.3, 0.4, d);
+    float glow = pow(1.0 - d, 4.0) * 0.18;
+    float lit = (solid + glow) * vLevel;
+    vec3 tint = mix(vTint, vec3(1.0), vFlare * 0.5);
+    gl_FragColor = vec4(tint * lit, lit);
   }
 `
 
@@ -381,7 +391,7 @@ export default function hours({
   const coreGeometry = new BufferGeometry()
   coreGeometry.setAttribute('position', new BufferAttribute(new Float32Array(3), 3))
   const coreUniforms = {
-    uSize: { value: RADIUS * 34 },
+    uSize: { value: RADIUS * 20 },
     uPixelRatio: { value: renderer.getPixelRatio() },
     uColour: { value: new Color(HERO_GLOW) },
     uLevel: { value: 0 }
@@ -406,7 +416,7 @@ export default function hours({
     shared.uTime.value = t * 0.001
     /* The core comes up with the flight: at the start the camera is inside it
        and a full-strength glow would be a white screen. */
-    coreUniforms.uLevel.value = 0.18 + 0.82 * p
+    coreUniforms.uLevel.value = 0.08 + 0.42 * p
     /* In from close to the core and out to the fit, turning as it goes, so the
        globe assembles around the camera rather than in front of it. */
     const distance = fit * (0.28 + 0.72 * p)

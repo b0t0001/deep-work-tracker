@@ -53,16 +53,21 @@ export interface StageHandle {
 
 export interface StageProps {
   slide: Slide
-  /**
-   * True when the move was Back, which plays the transition in reverse.
+  /*
+   * There is no `back` and no `previous`. **Back plays the move forward, the
+   * same as Next**, at the user's request: *"clicking 'back' should also
+   * replay the same transition, because what if i want to see it more than
+   * once??"* It used to run the transition in reverse, on the argument that
+   * stepping back should not look like stepping forward - which is true of
+   * the text, where the slide still slides in from the other side, and wrong
+   * of the move itself, which is a thing worth watching twice.
    *
-   * There is no `previous` prop: the scene stepped away from is still alive in
-   * the stage, so the transition's `from` is that scene's own next frame
-   * rather than a rebuild of it from the slide it belonged to. Arriving with no
-   * live scene behind you - the first slide of a run - is then simply the case
-   * with nothing to transition from.
+   * The scene stepped away from is still alive in the stage, so the
+   * transition's `from` is that scene's own next frame rather than a rebuild
+   * from the slide it belonged to. Arriving with no live scene behind you -
+   * the first slide of a run - is simply the case with nothing to transition
+   * from.
    */
-  back: boolean
   rows: readonly SessionRow[]
   allRows: readonly SessionRow[]
   year: number
@@ -176,7 +181,6 @@ function disposePass(pass: Pass): void {
 
 export default function Stage({
   slide,
-  back,
   rows,
   allRows,
   year,
@@ -225,7 +229,6 @@ export default function Stage({
     startedAt: number
     /** When the transition began, or null outside one. */
     movingAt: number | null
-    reverse: boolean
     introMs: number
     introDone: boolean
     /**
@@ -307,7 +310,6 @@ export default function Stage({
       transition: null,
       startedAt: performance.now(),
       movingAt: null,
-      reverse: false,
       introMs: 0,
       introDone: true,
       skipAsked: false,
@@ -468,7 +470,6 @@ export default function Stage({
             textBox
           })
           state.movingAt = performance.now()
-          state.reverse = back
           state.wake?.()
         }
       }
@@ -529,11 +530,7 @@ export default function Stage({
 
       if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
         const progress = Math.min(1, (now - state.movingAt) / state.transition.durationMs)
-        /* Reversed for Back: the same move, read the other way, so stepping
-           back does not look like another step forward. */
-        const [fromScene, toScene] = state.reverse
-          ? [state.current, state.outgoing]
-          : [state.outgoing, state.current]
+        const [fromScene, toScene] = [state.outgoing, state.current]
         const [fromTarget, toTarget] = [state.targetA, state.targetB]
         renderer.setRenderTarget(fromTarget)
         renderer.clear()
@@ -543,11 +540,7 @@ export default function Stage({
         toScene?.frame(now - state.startedAt)
         renderer.setRenderTarget(state.targetMain)
         renderer.clear()
-        state.transition.frame(
-          state.reverse ? 1 - progress : progress,
-          fromTarget.texture,
-          toTarget.texture
-        )
+        state.transition.frame(progress, fromTarget.texture, toTarget.texture)
         source = state.targetMain.texture
         if (progress >= 1) {
           state.transition.dispose()

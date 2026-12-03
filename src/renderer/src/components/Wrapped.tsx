@@ -283,7 +283,6 @@ export function WrappedStory({
           <Stage
             ref={view}
             slide={slide}
-            back={back}
             rows={yearRows}
             allRows={sessionRows}
             year={year}

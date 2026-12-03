@@ -4037,7 +4037,15 @@ select:focus-visible {
   margin-top: 7px;
   font-size: clamp(10px, 0.9vw, 15px);
   font-weight: 600;
-  color: rgba(242, 244, 247, 0.45);
+  /*
+   * **0.45 measured 3.9:1 on the near-black ground** - under the 4.5:1 this
+   * file holds every piece of small text to, and no scene behind it can
+   * rescue a colour that is too dim on its own. 0.75 reads 8.3:1, which keeps
+   * the headroom for a lit scene under it. The arithmetic: a white at alpha a
+   * over #14161a blends to 242a + 20(1-a) per channel, and 4.5:1 needs that
+   * to reach 130, so anything under about 0.5 fails outright.
+   */
+  color: rgba(242, 244, 247, 0.75);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4058,7 +4066,7 @@ select:focus-visible {
 }
 
 .wch__month {
-  fill: rgba(242, 244, 247, 0.4);
+  fill: rgba(242, 244, 247, 0.75);
   font-size: 2.1px;
   font-weight: 700;
 }
