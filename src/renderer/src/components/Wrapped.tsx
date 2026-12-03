@@ -10,21 +10,72 @@
  * second window would need a route, a size, an accent of its own and a way
  * back, and none of that is what was asked for.
  *
- * **Colour is three tones taken from the accent**, and the text colour of each
- * is computed rather than chosen: `onAccent` picks whichever of the app's
- * white and near-black reads on that fill, which is the rule in CLAUDE.md -
- * accent text on an accent tint is the red-on-red the user rejected. The
- * decorative shapes use `currentColor`, so they can never need a contrast
- * decision of their own.
+ * **Every slide is near-black carrying a vivid colour field**, which is the
+ * grammar of the thing the user pointed at (ohnepixel's Wrapped walk-through,
+ * frame-stepped at 1:02, 2:15, 3:45 and 5:00). Spotify does not tint its type
+ * against a coloured page: it goes loud with colour at the edges, carves a
+ * dark plate out of the middle, and puts bright accent type on that. Three
+ * things follow, and the third is why this replaced a rotation of three solid
+ * fills:
+ *
+ * - **The field can be as loud as it likes**, because no text sits on it.
+ * - **The headline takes the slide's own hue**, alternating accent and its
+ *   complement, which at display size clears the 3:1 large text needs on all
+ *   seven accents (`accents-check`); the caption and detail stay the app's
+ *   white at 16:1, since the accent at caption size does not.
+ * - **The red-on-red case cannot arise.** A solid-accent slide had to compute
+ *   its text colour with `onAccent` and keep every decorative shape faint
+ *   enough to read through. On one dark plate that whole class is gone.
  *
  * **The motion is all transform and opacity**, so it composites rather than
  * repainting: the drifting shapes are translated, the row bars are scaled, and
  * nothing animates a gradient's position or a filter. `prefers-reduced-motion`
  * turns off every piece of it, the counting headline included.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { complementAccent, onAccent } from '@shared/accents'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { SessionRow } from '@shared/analytics'
+import { GROUND, slideColours, SPECTRUM } from '@shared/wrappedPalette'
 import type { Slide } from '@shared/wrapped'
+import { SlideChartView } from './WrappedCharts'
+import type { StageHandle } from './wrapped/Stage'
+
+/*
+ * The 3D stage: one WebGL renderer for the whole story, with the scene behind
+ * each slide loaded by file name (`components/wrapped/scene.ts`). Lazy, and in
+ * the same chunk as the constellation, so three.js stays out of every window
+ * but this tab.
+ *
+ * **A slide with no scene module draws nothing** and keeps the flat fill
+ * below, which is what makes the stage safe to add before the scenes exist.
+ */
+const Stage = lazy(() => import('./wrapped/Stage'))
+
+/**
+ * Where the slide's text sits, as fractions of the window, so a scene can keep
+ * its busiest part out from under it. Measured off the CSS: the type block is
+ * left-aligned inside the advance button's padding and vertically centred, and
+ * the widest headline runs to a little past half the width.
+ *
+ * It is a constant rather than a measurement of the live elements: a scene asks
+ * for it once, at build time, and a box that moved as the headline's length
+ * changed would have scenes rearranging between slides.
+ */
+const TEXT_BOX = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 } as const
+
+/*
+ * The opening slide's sky is the **real** Constellation, not a second scene.
+ *
+ * Same lazy chunk the Analytics panel loads, so Wrapped adds no bundle of its
+ * own, and the geometry, colours and projection cannot drift from the panel's
+ * - which they would the moment there were two scenes to keep in step.
+ *
+ * Every piece of chrome it carries is hidden in CSS and the whole wrapper is
+ * `pointer-events: none`, rather than a `backdrop` flag threaded through
+ * 2,300 lines: with no pointer events there is no hover, no wheel, no drag and
+ * no legend to click, so the behaviour follows from one declaration instead of
+ * ten conditionals in the file this project has lost three builds to.
+ */
+const Constellation = lazy(() => import('./Constellation'))
 
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
 export function WrappedCard({
@@ -103,10 +154,20 @@ function useCountUp(headline: string, duration = 850): string {
 export function WrappedStory({
   slides,
   accent,
+  year,
+  sessionRows,
+  clock,
+  hiddenProjects,
   onClose
 }: {
   slides: Slide[]
   accent: string
+  /** The year the story is about, for the scenes that say so. */
+  year: number
+  /** The payload arrays the sky is built from - see `Constellation` above. */
+  sessionRows: SessionRow[]
+  clock: number[]
+  hiddenProjects: string | null
   onClose: () => void
 }): React.JSX.Element {
   const [at, setAt] = useState(0)
@@ -131,17 +192,46 @@ export function WrappedStory({
    * in a function React may call during the render phase - the fault recorded
    * against the panel drag in CLAUDE.md, where it cost a silently wrong write.
    */
+  /*
+   * The scene's intro, and the text waiting for it.
+   *
+   * A scene may open with a shot of its own - the fireworks' drone flight is
+   * the case this exists for - and the headline has to wait for it, or the
+   * figure is on screen before the picture it belongs to. The stage owns the
+   * clock, because it is the thing drawing the frames, and says when the text
+   * may appear; a slide with no scene, or reduced motion, says so at once.
+   *
+   * `showText` is written only from the stage's callback, which is why that
+   * callback has to be stable: it is a dependency of the frame loop, and a new
+   * identity each render would tear the loop down and start it again.
+   */
+  const [showText, setShowText] = useState(true)
+  const onTextShow = useCallback(() => setShowText(true), [])
+  const view = useRef<StageHandle>(null)
+
   const advance = useCallback(() => {
+    /* During an intro, Next skips it rather than stepping past the slide:
+       nobody means "I have read that" about a headline not yet on screen. */
+    if (view.current?.introRunning() === true) {
+      view.current.skipIntro()
+      return
+    }
     if (at + 1 >= slides.length) onClose()
     else {
       setBack(false)
+      setShowText(false)
       setAt(at + 1)
     }
   }, [at, slides.length, onClose])
 
   const retreat = useCallback(() => {
+    if (view.current?.introRunning() === true) {
+      view.current.skipIntro()
+      return
+    }
     if (at === 0) return
     setBack(true)
+    setShowText(false)
     setAt(at - 1)
   }, [at])
 
@@ -158,30 +248,24 @@ export function WrappedStory({
     return () => window.removeEventListener('keydown', onKey)
   }, [advance, retreat, onClose])
 
-  const complement = complementAccent(accent)
-  /*
-   * Three fills in rotation, each with the text colour that reads on it.
-   *
-   * The dark tone carries the accent on the **headline only**. Accent text at
-   * caption and detail size on near-black is the case that fails: Ruby on
-   * `--surface` is about 4:1, under the 4.5 small text needs, while the same
-   * red at 184px is large text and clears its 3:1 easily. So the small type
-   * there is the app's own white and the giant figure keeps the colour.
-   */
-  const tones: Array<{ background: string; color: string; headline?: string }> = [
-    { background: accent, color: onAccent(accent) },
-    { background: complement, color: onAccent(complement) },
-    { background: '#14161a', color: '#f2f4f7', headline: accent }
-  ]
   const slide = slides[Math.min(at, slides.length - 1)]
-  const tone = tones[at % tones.length]
+  /* The slide's own colour out of the spectrum, and the next one behind it -
+     see `shared/wrappedPalette.ts` for why the ground stays dark. */
+  const { lead, trail, text } = slideColours(at)
+  const reduced = reducedMotion()
+  /* The year's own sessions, for a scene that draws them. The whole history
+     goes through as `allRows` for anything that needs what came before. */
+  const yearRows = useMemo(
+    () => sessionRows.filter((row) => row.date.startsWith(`${year}-`)),
+    [sessionRows, year]
+  )
   const figure = useCountUp(slide.headline)
   const last = at + 1 >= slides.length
 
   return (
     <div
-      className="wrapped"
-      style={{ background: tone.background, color: tone.color }}
+      className={`wrapped${at === 0 ? ' has-sky' : ''}`}
+      style={{ '--w-lead': lead, '--w-trail': trail, color: text } as React.CSSProperties}
       role="dialog"
       aria-label="Your year in review"
     >
@@ -200,38 +284,102 @@ export function WrappedStory({
         onClick={advance}
         aria-label="Next"
       >
-        {/* Three drifting shapes per slide, keyed so they are re-made and
-            re-animated on each one. Radial gradients rather than solid
-            circles, so the edge is soft without a blur filter to repaint. */}
-        <span key={`${slide.id}-a`} className="wrapped__blob wrapped__blob--a" />
-        <span key={`${slide.id}-b`} className="wrapped__blob wrapped__blob--b" />
-        <span key={`${slide.id}-c`} className="wrapped__blob wrapped__blob--c" />
+        {/*
+         * The colour field: arcs radiating outward from beyond the top edge,
+         * which is the motion measured in the reference - rings emitted from
+         * a source and expanding, not shapes drifting about. Three of them on
+         * one cycle at a third-phase each, so one is always arriving as
+         * another leaves.
+         *
+         * Then the plate the type sits on, then the grain over everything.
+         * Declared in that order and before the content, which has to be
+         * last for the drag-region rule.
+         */}
+        {/*
+         * The sky, on the opening slide only. Mounting it per slide is also
+         * how the context is released: leaving slide one unmounts the panel,
+         * whose own cleanup calls `forceContextLoss`.
+         */}
+        {at === 0 && (
+          <span className="wrapped__sky">
+            <Suspense fallback={null}>
+              <Constellation
+                sessionRows={sessionRows}
+                clock={clock}
+                from={null}
+                to={null}
+                accent={accent}
+                control={null}
+                hiddenProjects={hiddenProjects}
+                backdrop
+              />
+            </Suspense>
+          </span>
+        )}
+        {/*
+         * The 3D stage, first so every other layer sits over it. It fills the
+         * slide and takes no pointer events, so the click-to-advance surface
+         * above is unaffected.
+         */}
+        <Suspense fallback={null}>
+          <Stage
+            ref={view}
+            slide={slide}
+            back={back}
+            rows={yearRows}
+            allRows={sessionRows}
+            year={year}
+            unitKey={slide.unitKey}
+            palette={{ background: GROUND, headline: lead, text, spectrum: SPECTRUM }}
+            textBox={TEXT_BOX}
+            reduced={reduced}
+            onTextShow={onTextShow}
+          />
+        </Suspense>
+        <span className="wrapped__arc wrapped__arc--a" />
+        <span className="wrapped__arc wrapped__arc--b" />
+        <span className="wrapped__arc wrapped__arc--c" />
+        <span className="wrapped__wash" />
+        <span className="wrapped__plate" />
         <span className="wrapped__grain" />
 
-        <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
-          <p
-            className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
-            style={{ color: tone.headline }}
-          >
-            {figure}
-          </p>
-          <p className="wrapped__caption">{slide.caption}</p>
-          {slide.rows && (
-            <ul className="wrapped__rows">
-              {slide.rows.map((row, i) => (
-                <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
-                  <span
-                    className="wrapped__rowbar"
-                    style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
-                  />
-                  <span className="wrapped__rowlabel">{row.label}</span>
-                  <span className="wrapped__rowvalue">{row.value}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
-        </div>
+        {/*
+         * The text, held back while a scene's intro runs. It is *not rendered*
+         * rather than hidden, so its entrance animations play when it arrives
+         * - hiding it would spend the whole rise behind an opacity of zero and
+         * the figure would appear already settled.
+         */}
+        {showText && (
+          <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
+            <p
+              className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
+              style={{ color: lead }}
+            >
+              {figure}
+            </p>
+            <p className="wrapped__caption">{slide.caption}</p>
+            {slide.rows && (
+              <ul className="wrapped__rows">
+                {slide.rows.map((row, i) => (
+                  <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
+                    <span
+                      className="wrapped__rowbar"
+                      style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
+                    />
+                    <span className="wrapped__rowlabel">{row.label}</span>
+                    <span className="wrapped__rowvalue">{row.value}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {slide.chart && (
+              <div className="wrapped__chart">
+                <SlideChartView chart={slide.chart} lead={lead} />
+              </div>
+            )}
+            {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
+          </div>
+        )}
       </button>
 
       <div className="wrapped__foot">

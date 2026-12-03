@@ -11,11 +11,14 @@
  * The rules in `insightKit` apply here too: exact figures, no comparison
  * under 20%, never a zero, and a rate only ever within one unit.
  */
+import { unitKey } from './constellation'
 import { courseFrom } from './courses'
 import { pluralUnit, verbFor } from './facts'
 import { INSIGHT_MIN } from './insights'
 import {
   FLEXIBLE_ONLY,
+  dateOf,
+  dayNumber,
   WEEKDAYS,
   hourWindow,
   hoursOf,
@@ -66,6 +69,40 @@ export interface SlideRow {
   share: number
 }
 
+/** One bar of a bar chart. `peak` is the one the slide is about. */
+export interface ChartBar {
+  label: string
+  value: number
+  peak?: boolean
+}
+
+/** One row of a heatmap: a name, a figure, and a cell per column. */
+export interface ChartRow {
+  label: string
+  value: string
+  cells: number[]
+}
+
+/*
+ * One shape per chart, rather than a field per slide.
+ *
+ * Six bespoke series on `Slide` would be six things the renderer has to know
+ * about by name; three kinds it can draw means a slide only has to say which
+ * picture it wants. Adding the next chart is then a series, not a component.
+ */
+export type SlideChart =
+  | { kind: 'bars'; bars: ChartBar[] }
+  /** A year of days, 7 x 53. `mark` is one day; `run` is an inclusive stretch. */
+  | {
+      kind: 'calendar'
+      from: string
+      to: string
+      days: Array<[string, number]>
+      mark?: string
+      run?: [string, string]
+    }
+  | { kind: 'grid'; rows: ChartRow[]; columns: string[] }
+
 export interface Slide {
   id: string
   /** The one huge thing on the slide. */
@@ -76,6 +113,21 @@ export interface Slide {
   detail?: string
   /** A top-five list, for the slides that are one. */
   rows?: SlideRow[]
+  /**
+   * The picture behind the figure.
+   *
+   * Only where it says something the headline does not: the biggest month
+   * against the other eleven, the biggest week against the year, a day inside
+   * its calendar. A slide whose chart would be one bar, or would restate the
+   * number beside it, has none - the user cuts anything they already know.
+   */
+  chart?: SlideChart
+  /**
+   * The output slide's unit, collapsed by `unitKey`, which picks the scene
+   * behind it: `scenes/output-word.ts` before `scenes/output.ts`. Only the
+   * output slide carries one.
+   */
+  unitKey?: string
 }
 
 /** The bare noun. `plural` includes the count, which is wrong where the
@@ -94,6 +146,92 @@ function word(n: number, w: string): string {
  */
 function h(hours: number): string {
   return hours >= 100 ? Math.round(hours).toLocaleString() : hours.toFixed(1)
+}
+
+const MONTH_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+]
+
+/*
+ * Mark the largest bar, which is the one every one of these slides is about.
+ *
+ * First wins on a tie, and a zero is never marked: an empty year would
+ * otherwise point at January for no reason.
+ */
+function markPeak(bars: ChartBar[]): ChartBar[] {
+  let best = 0
+  let at = -1
+  bars.forEach((b, i) => {
+    if (b.value > best) {
+      best = b.value
+      at = i
+    }
+  })
+  return bars.map((b, i) => (i === at ? { ...b, peak: true } : b))
+}
+
+/** Twelve months, zeros included - a month with no work is a real zero. */
+function monthBars(rows: readonly SessionRow[], year: number): ChartBar[] {
+  const by = sumBy(rows, (r) => r.date.slice(0, 7))
+  return markPeak(
+    MONTH_SHORT.map((label, i) => ({
+      label,
+      value: by.get(`${year}-${String(i + 1).padStart(2, '0')}`) ?? 0
+    }))
+  )
+}
+
+/**
+ * Every week the year touches, from the Monday of 1 January to the Monday of
+ * 31 December - about 53 bars, zeros included, so a quiet stretch reads as a
+ * gap rather than being closed up.
+ */
+function weekBars(rows: readonly SessionRow[], year: number): ChartBar[] {
+  const by = sumBy(rows, (r) => weekOf(r.date))
+  const bars: ChartBar[] = []
+  const last = dayNumber(weekOf(`${year}-12-31`))
+  for (let d = dayNumber(weekOf(`${year}-01-01`)); d <= last; d += 7) {
+    const key = dateOf(d)
+    bars.push({ label: dayLabel(key), value: by.get(key) ?? 0 })
+  }
+  return markPeak(bars)
+}
+
+/** Seven days, Monday first - the week `weekOf` starts on. */
+function weekdayBars(rows: readonly SessionRow[]): ChartBar[] {
+  const by = sumBy(rows, (r) => WEEKDAYS[weekdayOf(r.date)])
+  return markPeak(
+    [1, 2, 3, 4, 5, 6, 0].map((i) => ({
+      label: WEEKDAYS[i].slice(0, 3),
+      value: by.get(WEEKDAYS[i]) ?? 0
+    }))
+  )
+}
+
+/**
+ * Twenty-four hours, with **both** hours of the peak window marked - the slide
+ * names a two-hour window, so marking one bar would point at half of it.
+ * Every sixth hour is labelled; twenty-four labels do not fit.
+ */
+function hourBars(timed: readonly SessionRow[], peakStart: number): ChartBar[] {
+  const per = new Array<number>(24).fill(0)
+  for (const r of timed) per[r.hour as number] += r.runningS / 3600
+  return per.map((value, hour) => ({
+    label: hour % 6 === 0 ? `${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? 'a' : 'p'}` : '',
+    value,
+    peak: hour === peakStart || hour === (peakStart + 1) % 24
+  }))
 }
 
 /** `12/25` the way the rest of the app writes a date. */
@@ -170,6 +308,19 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
   const fresh = new Set([...firstSeen].filter(([, d]) => d.startsWith(`${year}-`)).map(([p]) => p))
   if (fresh.size > 0) {
     const biggest = projects.find(([p]) => fresh.has(p))
+    /*
+     * One row per new project, a column per month, shaded by hours - *"i kinda
+     * wanna see what the projects are and their time breakdown, as well as a
+     * heatmap of when i worked on them"*.
+     *
+     * The name and the total live **on the heatmap row** rather than in a
+     * second list above it. Two stacked lists of the same ten projects is
+     * twice the height and the same information, and a name beside its own
+     * band of colour is how a heatmap is read anywhere else.
+     *
+     * Eight at most: past that the rows are thinner than the type beside them.
+     */
+    const mine = projects.filter(([p]) => fresh.has(p)).slice(0, 8)
     slides.push({
       id: 'newprojects',
       headline: `${fresh.size}`,
@@ -177,7 +328,25 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       detail:
         biggest === undefined
           ? [...fresh].join(', ')
-          : `the biggest was ${biggest[0]} at ${h(biggest[1])} h`
+          : `the biggest was ${biggest[0]} at ${h(biggest[1])} h`,
+      chart: {
+        kind: 'grid',
+        columns: MONTH_SHORT,
+        rows: mine.map(([name, hrs]) => {
+          const theirs = rows.filter((r) => r.project === name)
+          return {
+            label: name,
+            value: `${h(hrs)} h`,
+            cells: MONTH_SHORT.map((_, i) =>
+              hoursOf(
+                theirs.filter(
+                  (r) => r.date.slice(0, 7) === `${year}-${String(i + 1).padStart(2, '0')}`
+                )
+              )
+            )
+          }
+        })
+      }
     })
   }
 
@@ -190,7 +359,8 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'month',
       headline: monthName(months[0][0]).split(' ')[0],
       caption: 'was your biggest month',
-      detail: `${h(months[0][1])} h, against ${h(hours / months.length)} h in an average month this year`
+      detail: `${h(months[0][1])} h, against ${h(hours / months.length)} h in an average month this year`,
+      chart: { kind: 'bars', bars: monthBars(rows, year) }
     })
   }
 
@@ -205,7 +375,8 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'week',
       headline: `${h(best)} h`,
       caption: 'was your biggest week',
-      detail: `the week of ${dayLabel(monday)}, against ${h(hours / weeks.length)} h in an average week you worked`
+      detail: `the week of ${dayLabel(monday)}, against ${h(hours / weeks.length)} h in an average week you worked`,
+      chart: { kind: 'bars', bars: weekBars(rows, year) }
     })
   }
 
@@ -217,7 +388,14 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'bigday',
       headline: `${h(best)} h`,
       caption: `in one day, on ${dayLabel(date)}`,
-      detail: `${plural(count, 'session')}, your longest day of the year`
+      detail: `${plural(count, 'session')}, your longest day of the year`,
+      chart: {
+        kind: 'calendar',
+        from: `${year}-01-01`,
+        to: `${year}-12-31`,
+        days: [...days],
+        mark: date
+      }
     })
   }
 
@@ -248,7 +426,16 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'streak',
       headline: `${run.length}`,
       caption: `${word(run.length, 'day')} in a row`,
-      detail: `${dayLabel(run.from)} to ${dayLabel(run.to)}, your longest streak of ${year}`
+      detail: `${dayLabel(run.from)} to ${dayLabel(run.to)}, your longest streak of ${year}`,
+      // The same calendar as the biggest day, which is the point: the run is
+      // read against the year, and the two slides share one picture.
+      chart: {
+        kind: 'calendar',
+        from: `${year}-01-01`,
+        to: `${year}-12-31`,
+        days: [...days],
+        run: [run.from, run.to]
+      }
     })
   }
 
@@ -268,7 +455,8 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
         id: 'weekday',
         headline: name,
         caption: 'was the day you got the most done',
-        detail: `${h(best)} h against ${h(mean)} h on an average day of the week, ${FLEXIBLE_ONLY}`
+        detail: `${h(best)} h against ${h(mean)} h on an average day of the week, ${FLEXIBLE_ONLY}`,
+        chart: { kind: 'bars', bars: weekdayBars(flexible) }
       })
     }
   }
@@ -299,7 +487,8 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
         id: 'peak',
         headline: hourWindow(peakStart),
         caption: 'was when you worked most',
-        detail: `${Math.round((peak / timedHours) * 100)}% of the ${h(timedHours)} h this app timed, over ${plural(timed.length, 'session')}`
+        detail: `${Math.round((peak / timedHours) * 100)}% of the ${h(timedHours)} h this app timed, over ${plural(timed.length, 'session')}`,
+        chart: { kind: 'bars', bars: hourBars(timed, peakStart) }
       })
     }
   }
@@ -315,10 +504,6 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
     )
   )
   if (units.length > 0) {
-    const [unit, qty] = units[0]
-    const tasks = folded.filter((r) => r.unit === unit).map((r) => r.task ?? '')
-    const verb = verbFor(unit, tasks)
-    const sessions = folded.filter((r) => r.unit === unit).length.toLocaleString()
     /*
      * The five kinds of output behind the headline one - and **the bars are
      * hours, not quantities**. A bar scaled across units would put 97,679
@@ -339,8 +524,25 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       )
     ).slice(0, 5)
     const most = byHours[0]?.[1] ?? 0
+    /*
+     * **The headline unit is the one with the most hours, not the biggest
+     * count.** By count, words win every year - a word is a small unit and an
+     * essay has thousands of them - so a scene built for questions, slides or
+     * components would never be the one on screen. Hours are what the unit cost
+     * to produce, which is also the measure the five rows below are already
+     * drawn in, so the slide now agrees with its own chart. The figure is still
+     * that unit's quantity: the sentence is "97,679 words written".
+     */
+    const unit = byHours[0]?.[0] ?? units[0][0]
+    const qty = qtyOf.get(unit) ?? 0
+    const tasks = folded.filter((r) => r.unit === unit).map((r) => r.task ?? '')
+    const verb = verbFor(unit, tasks)
+    const sessions = folded.filter((r) => r.unit === unit).length.toLocaleString()
     slides.push({
       id: 'output',
+      /* The unit, collapsed the way the constellation collapses it, so a
+         scene file is `output-word` whether the year said word or Words. */
+      unitKey: unitKey(unit),
       headline: Number(qty.toFixed(2)).toLocaleString(),
       caption: `${word(qty, unit)}${verb === '' ? '' : ` ${verb}`}`,
       detail:
@@ -367,7 +569,16 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'course',
       headline: courses[0][0],
       caption: 'was the course you put the most into',
-      detail: `${h(courses[0][1])} h${courses.length > 1 ? `, ahead of ${courses[1][0]} at ${h(courses[1][1])} h` : ''}`
+      detail: `${h(courses[0][1])} h${courses.length > 1 ? `, ahead of ${courses[1][0]} at ${h(courses[1][1])} h` : ''}`,
+      chart:
+        courses.length > 1
+          ? {
+              kind: 'bars',
+              bars: markPeak(
+                courses.slice(0, 6).map(([name, hrs]) => ({ label: name, value: hrs }))
+              )
+            }
+          : undefined
     })
   }
 
@@ -385,7 +596,23 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
       id: 'timer',
       headline: `${favourite} min`,
       caption: 'was the timer you reached for most',
-      detail: `${lengths[0][1].toLocaleString()} of ${planned.length.toLocaleString()} runs, and a typical run went ${num1(medianOf(planned.map((r) => r.runningS / 60)))} min`
+      detail: `${lengths[0][1].toLocaleString()} of ${planned.length.toLocaleString()} runs, and a typical run went ${num1(medianOf(planned.map((r) => r.runningS / 60)))} min`,
+      /*
+       * How often each length was set, shortest first - the figure says which
+       * length won, the chart says whether it won by a mile or a nose. Counts,
+       * not hours: the slide is about reaching for a timer, not about time.
+       * The eight most-used, back in order of length so the axis means
+       * something.
+       */
+      chart: {
+        kind: 'bars',
+        bars: markPeak(
+          lengths
+            .slice(0, 8)
+            .sort((a, b) => Number(a[0]) - Number(b[0]))
+            .map(([min, count]) => ({ label: min, value: count }))
+        )
+      }
     })
   }
 

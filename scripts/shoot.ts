@@ -877,6 +877,45 @@ const WRAPPED_BACK: Shot = {
   note: 'Back and forward, driven. The counter and headline must move together and the first slide must be a floor.'
 }
 
+/*
+ * The sky, and the one thing about it that is invisible in a screenshot: that
+ * the Analytics panel's own cloud has gone while the story is up.
+ *
+ * Wrapped is an overlay inside the tab, so the panel stays in the viewport and
+ * its IntersectionObserver still reports it as on screen - it would go on
+ * drawing a cloud nobody can see, behind one they can. Counting canvases is
+ * how that is told apart from a panel that merely looks hidden.
+ */
+const WRAPPED_SKY: Shot = {
+  id: 'probe-wrapped-sky',
+  width: 1400,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    const body = document.querySelector('.dashboard__body');
+    body.scrollTop = body.scrollHeight; await wait(2500);
+    const canvases = () => document.querySelectorAll('canvas').length;
+    const panel = canvases();
+    body.scrollTop = 0; await wait(400);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(2200);
+    const sky = document.querySelector('.wrapped__sky');
+    const open = canvases();
+    const dim = sky === null ? 'no sky' : getComputedStyle(sky).opacity;
+    const chrome = ['.wrapped__sky .an-panel__head', '.wrapped__sky .cst__legend', '.wrapped__sky .cst__title', '.wrapped__sky .an-panel__note']
+      .map((sel) => { const el = document.querySelector(sel); return el === null ? 'absent' : getComputedStyle(el).display })
+      .join('/');
+    const hits = getComputedStyle(sky).pointerEvents;
+    [...document.querySelectorAll('.wrapped__step')].at(-1).click(); await wait(500);
+    const second = canvases();
+    document.querySelector('.wrapped__close').click(); await wait(600);
+    document.title = 'canvases panel=' + panel + ' story=' + open + ' slide2=' + second
+      + ' closed=' + canvases() + ' :: sky opacity=' + dim + ' pointer=' + hits + ' chrome=' + chrome;
+  `,
+  note: 'The sky and the stage. The panel’s cloud goes while the story is open and comes back after; the stage keeps one canvas for the whole story (one renderer, by design), so story=2 is the sky plus the stage and slide2=1 is the stage alone.'
+}
+
 const WRAPPED_SHOTS: Shot[] = [
   ['ruby', '#d92b4b'],
   ['jade', '#2eb85c']
@@ -890,6 +929,7 @@ const SHOTS: Shot[] = [
   ...INSIGHT_SHOTS,
   WRAPPED_IDS,
   WRAPPED_BACK,
+  WRAPPED_SKY,
   ...WRAPPED_SHOTS,
   ...CONSTELLATION_SHOTS,
   ...CST_PERF_SHOTS,

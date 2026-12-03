@@ -1,0 +1,547 @@
+/**
+ * Wrapped's stage: one WebGL renderer, the scene behind the current slide, the
+ * transition between two of them, and the finish laid over both.
+ *
+ * Every scene is its own module, loaded by file name through `scene.ts`, so a
+ * dozen of them can be built at once without anything shared to edit. This file
+ * is the only thing that owns a renderer, and the reasons are the ones the
+ * constellation panel already paid for:
+ *
+ * - **One context for the whole story.** Chromium keeps at most sixteen and
+ *   drops the oldest, so a context per slide would start losing the ones
+ *   behind you; and a context is tens of milliseconds to create, which is a
+ *   stutter on every Next.
+ * - **One canvas, sized once.** A scene is handed a size and a render target,
+ *   never the DOM.
+ * - **Drawn on demand and never while hidden.** With the window minimised or
+ *   another tab in front there is nothing to draw for.
+ *
+ * **The pipeline is always scene -> target -> finish -> screen**, because the
+ * finish is a property of the story rather than of a scene: grain, vignette and
+ * a soft glow, from `FINISH`. Mid-transition it is scene -> A, scene -> B,
+ * transition -> target, finish -> screen. Nothing draws straight to the screen,
+ * so a scene cannot accidentally skip the finish or apply its own.
+ */
+import { useEffect, useImperativeHandle, useRef } from 'react'
+import {
+  Color,
+  Mesh,
+  NoToneMapping,
+  OrthographicCamera,
+  PlaneGeometry,
+  Scene,
+  ShaderMaterial,
+  WebGLRenderer,
+  WebGLRenderTarget
+} from 'three'
+import type { Texture } from 'three'
+import type { SessionRow } from '@shared/analytics'
+import type { Slide } from '@shared/wrapped'
+import { FINISH, HAZE } from './look'
+import { loadScene, loadTransition } from './scene'
+import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
+
+/** Chromium's own cap on this machine would be 2; soft art shows no stair-steps. */
+const MAX_PIXEL_RATIO = 1.5
+
+export interface StageHandle {
+  /** Jump to the end of the current scene's intro. */
+  skipIntro(): void
+  /** True while an intro is running, so a click can skip rather than advance. */
+  introRunning(): boolean
+}
+
+export interface StageProps {
+  slide: Slide
+  /**
+   * True when the move was Back, which plays the transition in reverse.
+   *
+   * There is no `previous` prop: the scene stepped away from is still alive in
+   * the stage, so the transition's `from` is that scene's own next frame
+   * rather than a rebuild of it from the slide it belonged to. Arriving with no
+   * live scene behind you - the first slide of a run - is then simply the case
+   * with nothing to transition from.
+   */
+  back: boolean
+  rows: readonly SessionRow[]
+  allRows: readonly SessionRow[]
+  year: number
+  palette: ScenePalette
+  textBox: { left: number; top: number; right: number; bottom: number }
+  /** The output slide's unit, which picks `output-<unitKey>` before `output`. */
+  unitKey?: string
+  reduced: boolean
+  /** Called when the slide's text may appear: after the intro, or at once. */
+  onTextShow: () => void
+  ref?: React.Ref<StageHandle>
+}
+
+/**
+ * The finish, as one fullscreen pass.
+ *
+ * The glow is nine taps rather than a separate blur chain: a real bloom is two
+ * more targets and four more passes for a soft halo round the brightest tenth
+ * of the picture, and at this radius the difference is not visible over grain.
+ * `uGrainT` is frozen under reduced motion rather than the grain being dropped,
+ * because grain is the texture every scene shares - a still frame without it
+ * looks like a different piece.
+ */
+const FINISH_FRAG = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uTexel;
+uniform float uGrain;
+uniform float uGrainT;
+uniform float uVignette;
+uniform float uThreshold;
+uniform float uGlow;
+
+float noise(vec2 p) {
+  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void main() {
+  vec3 base = texture2D(uTex, vUv).rgb;
+
+  // Soft glow: what is already bright, spread.
+  vec3 halo = vec3(0.0);
+  for (int x = -1; x <= 1; x += 1) {
+    for (int y = -1; y <= 1; y += 1) {
+      vec3 s = texture2D(uTex, vUv + vec2(float(x), float(y)) * uTexel * 3.0).rgb;
+      halo += max(s - uThreshold, 0.0);
+    }
+  }
+  vec3 colour = base + halo * (uGlow / 9.0);
+
+  // Vignette, measured from the centre on a square-corrected radius.
+  vec2 d = vUv - 0.5;
+  colour *= 1.0 - uVignette * smoothstep(0.25, 0.78, dot(d, d) * 2.0);
+
+  // Grain last, so it is not glowed or darkened.
+  colour += (noise(vUv * 900.0 + uGrainT) - 0.5) * uGrain;
+
+  gl_FragColor = vec4(colour, 1.0);
+}
+`
+
+const QUAD_VERT = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+/**
+ * The scene-less fill.
+ *
+ * A slide with no scene draws **nothing**: the canvas is hidden and the CSS
+ * fill behind it is the picture, which is what every Wrapped slide was before
+ * scenes existed. This pass exists for the other case - a transition where one
+ * side has no scene yet - which still needs a colour in that side's target.
+ */
+const FILL_FRAG = `
+precision highp float;
+uniform vec3 uColour;
+void main() { gl_FragColor = vec4(uColour, 1.0); }
+`
+
+interface Pass {
+  scene: Scene
+  camera: OrthographicCamera
+  material: ShaderMaterial
+  mesh: Mesh
+}
+
+function makePass(fragmentShader: string, uniforms: Record<string, { value: unknown }>): Pass {
+  const material = new ShaderMaterial({
+    vertexShader: QUAD_VERT,
+    fragmentShader,
+    uniforms,
+    depthTest: false,
+    depthWrite: false
+  })
+  const mesh = new Mesh(new PlaneGeometry(2, 2), material)
+  mesh.frustumCulled = false
+  const scene = new Scene()
+  scene.add(mesh)
+  return { scene, camera: new OrthographicCamera(-1, 1, 1, -1, 0, 1), material, mesh }
+}
+
+function disposePass(pass: Pass): void {
+  pass.mesh.geometry.dispose()
+  pass.material.dispose()
+}
+
+export default function Stage({
+  slide,
+  back,
+  rows,
+  allRows,
+  year,
+  palette,
+  textBox,
+  unitKey,
+  reduced,
+  onTextShow,
+  ref
+}: StageProps): React.JSX.Element {
+  const hostRef = useRef<HTMLDivElement>(null)
+  /*
+   * Everything three.js owns, in one ref.
+   *
+   * State rather than React state on purpose: none of it should ever cause a
+   * render, and a scene swap mid-frame would be a torn picture. The slide
+   * effect writes it and the frame loop reads it.
+   */
+  const gl = useRef<{
+    renderer: WebGLRenderer
+    targetA: WebGLRenderTarget
+    targetB: WebGLRenderTarget
+    targetMain: WebGLRenderTarget
+    finish: Pass
+    fill: Pass
+    width: number
+    height: number
+    current: WrappedScene | null
+    outgoing: WrappedScene | null
+    transition: WrappedTransition | null
+    /** When the current slide appeared, for the scene's own `t`. */
+    startedAt: number
+    /** When the transition began, or null outside one. */
+    movingAt: number | null
+    reverse: boolean
+    introMs: number
+    introDone: boolean
+    frame: number
+    visible: boolean
+    /** Rejects a scene that finished loading after the slide moved on. */
+    token: number
+  } | null>(null)
+
+  /* The renderer, made once and released on close. */
+  useEffect(() => {
+    const host = hostRef.current
+    if (host === null) return
+    let renderer: WebGLRenderer
+    try {
+      renderer = new WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'low-power' })
+    } catch {
+      // No WebGL: the slide keeps the flat fill the DOM already shows.
+      return
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO))
+    renderer.toneMapping = NoToneMapping
+    renderer.setClearColor(new Color(HAZE), 1)
+    const width = host.clientWidth || 1
+    const height = host.clientHeight || 1
+    renderer.setSize(width, height, false)
+    renderer.domElement.className = 'wrapped__canvas'
+    host.appendChild(renderer.domElement)
+
+    const target = (): WebGLRenderTarget =>
+      new WebGLRenderTarget(
+        Math.round(width * renderer.getPixelRatio()),
+        Math.round(height * renderer.getPixelRatio())
+      )
+    const finish = makePass(FINISH_FRAG, {
+      uTex: { value: null },
+      uTexel: { value: [1 / width, 1 / height] },
+      uGrain: { value: FINISH.grain },
+      uGrainT: { value: 0 },
+      uVignette: { value: FINISH.vignette },
+      uThreshold: { value: FINISH.glow.threshold },
+      uGlow: { value: FINISH.glow.strength }
+    })
+    const fill = makePass(FILL_FRAG, { uColour: { value: new Color(HAZE) } })
+
+    gl.current = {
+      renderer,
+      targetA: target(),
+      targetB: target(),
+      targetMain: target(),
+      finish,
+      fill,
+      width,
+      height,
+      current: null,
+      outgoing: null,
+      transition: null,
+      startedAt: performance.now(),
+      movingAt: null,
+      reverse: false,
+      introMs: 0,
+      introDone: true,
+      frame: -1,
+      visible: true,
+      token: 0
+    }
+
+    const resize = (): void => {
+      const state = gl.current
+      if (state === null || hostRef.current === null) return
+      const w = hostRef.current.clientWidth || 1
+      const h = hostRef.current.clientHeight || 1
+      if (w === state.width && h === state.height) return
+      state.width = w
+      state.height = h
+      state.renderer.setSize(w, h, false)
+      const ratio = state.renderer.getPixelRatio()
+      for (const t of [state.targetA, state.targetB, state.targetMain]) {
+        t.setSize(Math.round(w * ratio), Math.round(h * ratio))
+      }
+      state.finish.material.uniforms.uTexel.value = [1 / w, 1 / h]
+      state.current?.resize(w, h)
+      state.outgoing?.resize(w, h)
+      state.transition?.resize(w, h)
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(host)
+
+    return () => {
+      observer.disconnect()
+      const state = gl.current
+      gl.current = null
+      if (state === null) return
+      if (state.frame >= 0) cancelAnimationFrame(state.frame)
+      state.current?.dispose()
+      state.outgoing?.dispose()
+      state.transition?.dispose()
+      state.targetA.dispose()
+      state.targetB.dispose()
+      state.targetMain.dispose()
+      disposePass(state.finish)
+      disposePass(state.fill)
+      // Chromium keeps at most sixteen contexts, so this one is handed back
+      // rather than waited on - the same reason the panel does it.
+      state.renderer.forceContextLoss()
+      state.renderer.dispose()
+      state.renderer.domElement.remove()
+    }
+  }, [])
+
+  /* The scene for this slide, and the transition that brings you to it. */
+  useEffect(() => {
+    const state = gl.current
+    if (state === null) {
+      // No renderer: the text must still appear.
+      onTextShow()
+      return
+    }
+    const token = state.token + 1
+    state.token = token
+    let cancelled = false
+
+    void (async () => {
+      const module = await loadScene(slide, unitKey)
+      if (cancelled || gl.current !== state || state.token !== token) {
+        return
+      }
+      /*
+       * The scene stepped away from becomes the transition's `from`. It is
+       * kept alive for the move and disposed when the move ends, which is why
+       * a scene's `dispose` must be cheap enough to run on a Next.
+       */
+      state.outgoing?.dispose()
+      state.outgoing = state.current
+      state.current = null
+      state.transition?.dispose()
+      state.transition = null
+
+      if (module !== null) {
+        state.current = module.default({
+          renderer: state.renderer,
+          width: state.width,
+          height: state.height,
+          slide,
+          rows,
+          allRows,
+          year,
+          palette,
+          textBox
+        })
+      }
+      /* `has-scene` is what shows the canvas. Without it the stage is hidden
+         and the slide's CSS fill is the picture, so a slide nobody has built a
+         scene for yet looks exactly as it did before scenes existed. */
+      hostRef.current?.classList.toggle('has-scene', state.current !== null)
+      state.startedAt = performance.now()
+      state.introMs = reduced ? 0 : (state.current?.introMs ?? 0)
+      state.introDone = state.introMs <= 0
+      if (state.introDone) onTextShow()
+
+      if (state.outgoing !== null && !reduced) {
+        const factory = await loadTransition(module?.transitionIn)
+        if (cancelled || gl.current !== state || state.token !== token) return
+        if (factory !== null) {
+          state.transition = factory({
+            renderer: state.renderer,
+            width: state.width,
+            height: state.height,
+            palette
+          })
+          state.movingAt = performance.now()
+          state.reverse = back
+        }
+      }
+      if (state.transition === null) {
+        state.outgoing?.dispose()
+        state.outgoing = null
+        state.movingAt = null
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+    // The slide is the only input that should reload a scene; the rest are
+    // stable for the life of the story (the payload, the year, the palette).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slide, unitKey, reduced])
+
+  /*
+   * The frame loop.
+   *
+   * It runs while there is motion and stops dead under reduced motion, where
+   * the picture is one `still()` per slide. Visibility is the window's, not an
+   * IntersectionObserver's: the stage fills the window whenever it exists.
+   */
+  useEffect(() => {
+    const draw = (now: number): void => {
+      const state = gl.current
+      if (state === null) return
+      state.frame = -1
+      if (!state.visible) return
+      // Nothing to draw: the slide's CSS fill is the picture. The loop stops
+      // rather than clearing a hidden canvas sixty times a second.
+      if (state.current === null && state.transition === null) return
+
+      const { renderer, finish } = state
+      let source: Texture
+
+      if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
+        const progress = Math.min(1, (now - state.movingAt) / state.transition.durationMs)
+        /* Reversed for Back: the same move, read the other way, so stepping
+           back does not look like another step forward. */
+        const [fromScene, toScene] = state.reverse
+          ? [state.current, state.outgoing]
+          : [state.outgoing, state.current]
+        const [fromTarget, toTarget] = [state.targetA, state.targetB]
+        renderer.setRenderTarget(fromTarget)
+        renderer.clear()
+        fromScene?.frame(now - state.startedAt)
+        renderer.setRenderTarget(toTarget)
+        renderer.clear()
+        toScene?.frame(now - state.startedAt)
+        renderer.setRenderTarget(state.targetMain)
+        renderer.clear()
+        state.transition.frame(
+          state.reverse ? 1 - progress : progress,
+          fromTarget.texture,
+          toTarget.texture
+        )
+        source = state.targetMain.texture
+        if (progress >= 1) {
+          state.transition.dispose()
+          state.transition = null
+          state.outgoing?.dispose()
+          state.outgoing = null
+          state.movingAt = null
+          if (state.current === null) {
+            hostRef.current?.classList.remove('has-scene')
+            return
+          }
+        }
+      } else {
+        renderer.setRenderTarget(state.targetMain)
+        renderer.clear()
+        if (state.current !== null) state.current.frame(now - state.startedAt)
+        else renderer.render(state.fill.scene, state.fill.camera)
+        source = state.targetMain.texture
+      }
+
+      if (!state.introDone && now - state.startedAt >= state.introMs) {
+        state.introDone = true
+        onTextShow()
+      }
+
+      finish.material.uniforms.uTex.value = source
+      finish.material.uniforms.uGrainT.value = (now % 1000) / 1000
+      renderer.setRenderTarget(null)
+      renderer.render(finish.scene, finish.camera)
+      state.frame = requestAnimationFrame(draw)
+    }
+
+    const still = (): void => {
+      const state = gl.current
+      if (state === null) return
+      const { renderer, finish } = state
+      renderer.setRenderTarget(state.targetMain)
+      renderer.clear()
+      if (state.current !== null) state.current.still()
+      else renderer.render(state.fill.scene, state.fill.camera)
+      finish.material.uniforms.uTex.value = state.targetMain.texture
+      finish.material.uniforms.uGrainT.value = 0
+      renderer.setRenderTarget(null)
+      renderer.render(finish.scene, finish.camera)
+    }
+
+    /*
+     * Under reduced motion the loop never starts. One still frame is drawn per
+     * slide, a beat after the scene has had a chance to load - a scene that
+     * arrives later redraws through the same path on the next slide change,
+     * and `still()` costing one frame is the whole point of the mode.
+     */
+    if (reduced) {
+      const timer = window.setTimeout(() => {
+        if (gl.current?.current != null) still()
+      }, 120)
+      return () => window.clearTimeout(timer)
+    }
+
+    const onVisibility = (): void => {
+      const state = gl.current
+      if (state === null) return
+      state.visible = !document.hidden
+      if (state.visible && state.frame < 0) state.frame = requestAnimationFrame(draw)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    const state = gl.current
+    if (state !== null && state.frame < 0) state.frame = requestAnimationFrame(draw)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      const live = gl.current
+      if (live !== null && live.frame >= 0) {
+        cancelAnimationFrame(live.frame)
+        live.frame = -1
+      }
+    }
+  }, [reduced, slide, onTextShow])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      skipIntro: () => {
+        const state = gl.current
+        if (state === null || state.introDone) return
+        state.current?.skipIntro()
+        state.introDone = true
+        state.introMs = 0
+        onTextShow()
+      },
+      introRunning: () => {
+        const state = gl.current
+        return state !== null && !state.introDone
+      }
+    }),
+    [onTextShow]
+  )
+
+  // Declared with no children: the canvas is appended by the effect above, so
+  // anything written here would be a sibling React does not know about.
+  return <div className="wrapped__stage" ref={hostRef} aria-hidden="true" />
+}
+
+/** Re-exported so `Wrapped.tsx` can type its ref without importing three. */
+export type { WrappedScene } from './scene'

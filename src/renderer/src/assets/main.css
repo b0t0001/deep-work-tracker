@@ -3531,6 +3531,8 @@ select:focus-visible {
   position: fixed;
   inset: 0;
   z-index: 50;
+  background: #14161a;
+  color: #f2f4f7;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3579,61 +3581,97 @@ select:focus-visible {
 }
 
 /*
- * Soft shapes that drift behind the type.
+ * The colour field.
  *
- * A radial gradient to transparent rather than a solid circle, because the
- * soft edge then costs nothing: a `filter: blur()` on a moving element
- * repaints every frame, while a gradient is rasterised once and only
- * translated after that. Two animations run, and they are kept to different
- * properties on purpose - opacity for the entrance, transform for the drift -
- * since two animations on one property would fight and the later would win.
+ * Measured off the reference rather than invented: between 2:15.0 and 2:16.5
+ * the bands are concentric arcs that **expand outward** from a source above
+ * the top edge, each spreading and thinning as it goes, with a new one behind
+ * it - an emission, not a drift. A radial-gradient ring on a wide ellipse is
+ * that arc, and scaling the ellipse is that expansion, so the whole thing is
+ * one transform per element and composites.
+ *
+ * It is allowed to be vivid - 0.55 against the 0.13 the old shapes were held
+ * to - because `.wrapped__plate` below puts the type on solid near-black. That
+ * is the trick the reference turns and the reason this replaced faint tints:
+ * contrast is guaranteed by the plate, so the colour never has to be quiet.
  */
-.wrapped__blob {
+.wrapped__arc {
   position: absolute;
+  left: 50%;
+  top: -30vmin;
+  width: 150vmax;
+  height: 96vmin;
+  margin-left: -75vmax;
   border-radius: 50%;
-  background: radial-gradient(circle, currentColor 0%, transparent 68%);
-  opacity: 0.13;
   pointer-events: none;
-  will-change: transform;
-  animation-name: wrapped-blob, wrapped-drift;
-  animation-timing-function: ease-out, ease-in-out;
-  animation-fill-mode: both, none;
-  animation-iteration-count: 1, infinite;
-  animation-direction: normal, alternate;
-  animation-duration: 760ms, 26s;
+  will-change: transform, opacity;
+  /*
+   * A resting composition, which the animation overrides while it runs. It is
+   * what `prefers-reduced-motion` leaves behind, and without it three arcs
+   * with no animation sit at scale 1 and full opacity - exactly on top of each
+   * other, which is one hard ring rather than a field. It is also what every
+   * screenshot of this panel shows, since the harness shoots with motion off.
+   */
+  opacity: 0.78;
+  transform: scale(0.78);
+  animation: wrapped-emit 9s linear infinite;
 }
 
-/* Different durations and a negative offset each, so the three never move in
-   lockstep - which would read as the whole background sliding. */
-.wrapped__blob--a {
-  top: -16vmin;
-  right: -12vmin;
-  width: 62vmin;
-  height: 62vmin;
-  animation-duration: 760ms, 23s;
+.wrapped__arc--a {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
 }
 
-.wrapped__blob--b {
-  bottom: -22vmin;
-  left: 24vw;
-  width: 54vmin;
-  height: 54vmin;
-  animation-duration: 760ms, 31s;
-  animation-delay:
-    0ms,
-    -9s;
+.wrapped__arc--b {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-trail) 54%, transparent 70%);
+  opacity: 0.6;
+  transform: scale(1.14);
+  animation-delay: -3s;
 }
 
-.wrapped__blob--c {
-  top: 18vh;
-  left: -16vmin;
-  width: 40vmin;
-  height: 40vmin;
-  opacity: 0.1;
-  animation-duration: 760ms, 27s;
-  animation-delay:
-    0ms,
-    -16s;
+.wrapped__arc--c {
+  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
+  opacity: 0.4;
+  transform: scale(1.5);
+  animation-delay: -6s;
+}
+
+/*
+ * A still wash in the far corners, so the bottom of the slide is not bare
+ * between one arc and the next. Two ellipses, no animation: the arcs carry the
+ * motion and a second moving layer only muddies them.
+ */
+.wrapped__wash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.75;
+  background:
+    radial-gradient(60vmax 40vmin at 18% 104%, var(--w-trail), transparent 70%),
+    radial-gradient(44vmax 30vmin at 96% 92%, var(--w-lead), transparent 72%);
+}
+
+/*
+ * The plate the type sits on.
+ *
+ * Solid `--surface`, so every figure on it is the app's own white or an accent
+ * on near-black - exactly the two contrasts `accents-check` already holds, and
+ * nothing to re-measure when the field changes. It fades out top and bottom
+ * rather than ending on a line, which is what keeps it reading as a band of
+ * calm in the colour instead of a box laid over it.
+ */
+.wrapped__plate {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(20, 22, 26, 0) 0%,
+    rgba(20, 22, 26, 0.86) 12%,
+    #14161a 24%,
+    #14161a 76%,
+    rgba(20, 22, 26, 0.86) 88%,
+    rgba(20, 22, 26, 0) 100%
+  );
 }
 
 /*
@@ -3651,8 +3689,127 @@ select:focus-visible {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
+/*
+ * `width: 100%` is load-bearing, not tidiness: the slide is a flex item of
+ * `.wrapped__advance`, so without it the box is shrink-to-fit and every chart
+ * inside gets its *intrinsic* width rather than the slide's. That is what drew
+ * the calendar 440px wide in an 1100px slide and collapsed the project grid's
+ * `1fr` column onto its cells - text and figures looked right throughout,
+ * because their own width is what they want anyway.
+ */
+/*
+ * The 3D stage: one canvas behind the slide, filling it.
+ *
+ * **Hidden until a scene says it has something to draw.** `has-scene` is set by
+ * the stage once a slide's module has loaded; without it the canvas is not
+ * shown and the slide's CSS field is the picture, which is what a slide nobody
+ * has built a scene for still looks like. `visibility`, not `display`, because
+ * a display-none stage reports a zero size to its ResizeObserver and the
+ * renderer would size itself to nothing.
+ *
+ * **A live scene stands the colour field down**, through the sibling selector
+ * rather than a second class on `.wrapped`: the stage is declared before the
+ * arcs, so `~` reaches them, and the component needs no state for something
+ * only the loader knows. A scene's ground is `HAZE` and its own colour is in
+ * it; arcs over that are two colour fields fighting.
+ */
+.wrapped__stage {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wrapped__stage.has-scene {
+  visibility: visible;
+}
+
+.wrapped__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.wrapped__stage.has-scene ~ .wrapped__arc,
+.wrapped__stage.has-scene ~ .wrapped__wash,
+.wrapped__stage.has-scene ~ .wrapped__plate {
+  display: none;
+}
+
+/*
+ * The opening slide's sky: the real Constellation panel, stripped to its
+ * canvas.
+ *
+ * - **`inset: -24%`, not `transform: scale()`.** Both push the rim, the height
+ *   ruler and the arm labels off the edges so the cloud bleeds like a sky
+ *   rather than sitting in a box; only the inset renders the canvas at that
+ *   size. A scaled canvas is an upscaled bitmap, which costs the LiDAR look
+ *   its sharp dots.
+ * - **`pointer-events: none` is what removes the chrome's behaviour**, not a
+ *   flag inside the panel: no hover, no wheel, no drag, no legend to click.
+ *   The idle turn therefore starts three seconds in and never stops, which is
+ *   the "always rotating" the design asks for, using the panel's own timer.
+ * - **Dimmed to 0.6**, so the white caption and detail keep their contrast
+ *   over a star rather than being measured against one.
+ */
+.wrapped__sky {
+  position: absolute;
+  inset: -24%;
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+/* Everything the panel is besides its canvas. The stage keeps its own
+   near-black, which is the slide's colour, so it needs no override. */
+.wrapped__sky .an-panel__head,
+.wrapped__sky .an-panel__note,
+.wrapped__sky .cst__vignette,
+.wrapped__sky .cst__labels,
+.wrapped__sky .cst__legend,
+.wrapped__sky .cst__title,
+.wrapped__sky .cst__hint,
+.wrapped__sky .cst__tip,
+.wrapped__sky .cst__empty,
+.wrapped__sky .cst__exit {
+  display: none;
+}
+
+.wrapped__sky .ac,
+.wrapped__sky .cst__stage {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/*
+ * The sky is the colour field on its own slide, so the arcs and the wash stand
+ * down. Left on, they drew two blurred bands of accent over the stars and put
+ * the red headline on a red arc - the accent-on-accent case this file forbids
+ * - and the cloud, which is the thing worth looking at, read as texture behind
+ * them.
+ */
+.wrapped.has-sky .wrapped__arc,
+.wrapped.has-sky .wrapped__wash {
+  display: none;
+}
+
+/*
+ * With a sky behind it the plate stops being a plate and becomes a veil: it is
+ * the page's own near-black, so at a quarter it dims the stars under the type
+ * without hiding them. Opaque, it would hide the sky exactly where the slide
+ * is worth looking at.
+ */
+.wrapped.has-sky .wrapped__plate {
+  opacity: 0.3;
+}
+
 .wrapped__slide {
   position: relative;
+  width: 100%;
   max-width: 1100px;
   animation: wrapped-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -3807,6 +3964,199 @@ select:focus-visible {
 }
 
 /* Sideways, so forward and back are told apart. */
+/* ----------------------------------------------------------------------- *
+ * Wrapped's charts
+ *
+ * Sized in viewport units with a floor and a ceiling, so they grow and shrink
+ * with the slide rather than needing a breakpoint of their own.
+ *
+ * **A chart is as wide as the slide**, not capped narrower. Capped at 760px
+ * inside an 1100px slide the month bars read as a thumbnail under a 184px
+ * headline, with half the slide empty beneath them - and the calendar, capped
+ * at 680, was a smudge nobody could pick a day out of.
+ * ----------------------------------------------------------------------- */
+
+.wrapped__chart {
+  margin: 26px 0 0;
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.wch--bars {
+  display: block;
+}
+
+.wch__plot {
+  display: block;
+  width: 100%;
+  height: clamp(96px, 17vh, 200px);
+}
+
+/*
+ * Grown from the baseline, each a little after the one to its left, which is
+ * the "rising in, left to right" the design asks for; then every bar but the
+ * peak dims as the marker passes, and the peak brightens.
+ *
+ * **The resting opacity is written into the rule, not only into the
+ * keyframes.** With `animation: none` an element falls back to its own
+ * declared values, so under `prefers-reduced-motion` these are the final
+ * picture - dimmed field, bright peak - rather than a flat chart.
+ *
+ * The two animations touch different properties (transform, then opacity), so
+ * neither overwrites the other; two animations on one property would leave the
+ * later one in sole charge.
+ */
+.wch__bar {
+  transform-origin: 50% 100%;
+  opacity: 0.6;
+  animation:
+    wrapped-grow-y 520ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    wch-dim 420ms ease both;
+}
+
+.wch__bar.is-peak {
+  opacity: 1;
+  animation:
+    wrapped-grow-y 520ms cubic-bezier(0.22, 1, 0.36, 1) both,
+    wch-land 420ms ease both;
+}
+
+@keyframes wch-dim {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.6;
+  }
+}
+
+@keyframes wch-land {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Parked on the peak and invisible, which is the state it has to rest in:
+   the marker is the journey, and there is nothing to show once it has
+   arrived. */
+.wch__sweep {
+  opacity: 0;
+  transform: translateX(calc(var(--wch-travel) * 1px));
+  animation: wch-sweep 980ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes wch-sweep {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(calc(var(--wch-travel) * 1px));
+    opacity: 0;
+  }
+}
+
+.wch__ticks {
+  display: grid;
+  grid-template-columns: repeat(var(--wch-cols), 1fr);
+  margin-top: 7px;
+  font-size: clamp(10px, 0.9vw, 15px);
+  font-weight: 600;
+  color: rgba(242, 244, 247, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+
+.wch__ticks span {
+  overflow: visible;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.wch__ticks .is-peak {
+  font-weight: 800;
+}
+
+.wch--calendar {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.wch__month {
+  fill: rgba(242, 244, 247, 0.4);
+  font-size: 2.1px;
+  font-weight: 700;
+}
+
+.wch--grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wch__row {
+  display: grid;
+  /* The name column is capped in pixels, not set as a share: at 26% of an
+     1100px slide it left 200px of gap between a project's name and the first
+     month of its own heatmap. */
+  grid-template-columns: minmax(84px, 170px) 1fr minmax(44px, auto);
+  align-items: center;
+  gap: 10px;
+  animation: wrapped-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wch__name,
+.wch__value {
+  overflow: hidden;
+  font-size: clamp(11px, 1vw, 15px);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wch__value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.wch__cells {
+  display: grid;
+  grid-template-columns: repeat(var(--wch-cols), 1fr);
+  gap: 2px;
+}
+
+.wch__cells i {
+  display: block;
+  height: clamp(16px, 2.2vh, 28px);
+  border-radius: 3px;
+}
+
+/* The axis row reuses the cell grid so a month name is over its own column. */
+.wch__row--axis .wch__cells i {
+  height: auto;
+  background: none !important;
+  color: rgba(242, 244, 247, 0.4);
+  font-size: clamp(9px, 0.7vw, 11px);
+  font-style: normal;
+  font-weight: 700;
+  text-align: center;
+}
+
+@keyframes wrapped-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
 @keyframes wrapped-in {
   from {
     opacity: 0;
@@ -3834,19 +4184,25 @@ select:focus-visible {
   }
 }
 
-/* Opacity only - the drift owns the transform. */
-@keyframes wrapped-blob {
-  from {
+/*
+ * One arc's life: born small and dim behind the top edge, spreading outward
+ * and fading as it widens. Linear rather than eased, because three of these
+ * are phase-offset on one cycle and any easing makes them bunch.
+ */
+@keyframes wrapped-emit {
+  0% {
+    transform: scale(0.35);
     opacity: 0;
   }
-}
-
-@keyframes wrapped-drift {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
+  18% {
+    opacity: 0.8;
   }
-  to {
-    transform: translate3d(-6vmin, 5vmin, 0) scale(1.14);
+  75% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
   }
 }
 
@@ -3857,12 +4213,17 @@ select:focus-visible {
  */
 @media (prefers-reduced-motion: reduce) {
   .wrapped__slide,
-  .wrapped__blob,
+  .wrapped__arc,
   .wrapped__headline,
   .wrapped__caption,
   .wrapped__detail,
   .wrapped__rows li,
-  .wrapped__rowbar {
+  .wrapped__rowbar,
+  .wrapped__chart,
+  .wch__bar,
+  .wch__bar.is-peak,
+  .wch__sweep,
+  .wch__row {
     animation: none;
   }
 }
