@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="file:///C:/Users/jamwa/Documents/deep-work-tracker/src/renderer/src/assets/base.css">
+<link rel="stylesheet" href="file:///C:/Users/jamwa/Documents/deep-work-tracker/src/renderer/src/assets/main.css">
+<style>
+html,body{margin:0;width:1600px;height:900px;overflow:hidden}
+*{animation:none !important;transition:none !important}
+.wrapped{background:var(--ground) !important;color:var(--fg) !important;position:absolute !important;inset:auto !important;top:0 !important;left:0 !important;width:1600px !important;height:900px !important}
+.wrapped__headline,.wrapped__caption,.wrapped__detail{text-shadow:none !important}
+#art{position:absolute;inset:0;width:1600px;height:900px;display:block}
+.wrapped__bars,.wrapped__advance,.wrapped__foot,.wrapped__close{position:relative;z-index:1}
+.wrapped__close{position:absolute}
+.wrapped__bar.is-done{opacity:1}
+#m{display:none}
+</style></head><body>
+<div class="wrapped __PAPER__" style="--ground:__GROUND__;--fg:__FG__">
+<canvas id="art" width="1600" height="900"></canvas>
+<div class="wrapped__bars">__BARS__</div>
+<button class="wrapped__advance" type="button"><div class="wrapped__slide">
+<p class="wrapped__headline __LONG__" style="color:__HL__ !important">__HEADLINE__</p>
+<p class="wrapped__caption">__CAPTION__</p>
+<p class="wrapped__detail">__DETAIL__</p>
+</div></button>
+<div class="wrapped__foot"><button class="wrapped__step" __DIS__>&lsaquo; Back</button><span class="wrapped__count">__N__ / 14</span><button class="wrapped__step">__NEXT__ &rsaquo;</button></div>
+<button class="wrapped__close">Close</button>
+</div>
+<pre id="m"></pre>
+<script src="../kit.js"></script>
+<script>const SLIDE = __SLIDE__</script>
+<script src="../art/__ART__.js"></script>
+<script>
+document.fonts.load('900 100px Archivo').then(() => document.fonts.ready).then(() => {
+  const cv = document.getElementById('art'), ctx = cv.getContext('2d', { willReadFrequently: true })
+  ctx.fillStyle = '__GROUND__'; ctx.fillRect(0, 0, 1600, 900)
+  paint(ctx, 1600, 900, SLIDE)
+  // measure: text colour against every art pixel under each line's glyph box
+  const px = ctx.getImageData(0, 0, 1600, 900).data, out = [], worst = {}
+  for (const [sel, name] of [['.wrapped__headline', 'headline'], ['.wrapped__caption', 'caption'], ['.wrapped__detail', 'detail'], ['.wrapped__close', 'close'], ['.wrapped__count', 'count'], ['.wrapped__step:last-child', 'next']]) {
+    const el = document.querySelector(sel), cs = getComputedStyle(el)
+    let [r, g, b] = cs.color.match(/[\d.]+/g).map(Number); const op = parseFloat(cs.opacity)
+    // glyph mask: the element's text drawn with its own font at its own baseline
+    const rg = document.createRange(); rg.selectNodeContents(el); const rects = [...rg.getClientRects()], cs2 = []
+    const mk = document.createElement('canvas'); mk.width = 1600; mk.height = 900; const m = mk.getContext('2d')
+    m.font = `${cs.fontWeight} ${cs.fontSize} Archivo`; m.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing; m.fillStyle = '#fff'
+    const txt = el.textContent, probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0'; el.appendChild(probe); const base = probe.getBoundingClientRect().bottom; probe.remove(); m.fillText(txt, rects[0].left, base)
+    const lines = [rects.length, Math.round(base), Math.round(rects[0].top), Math.round(rects[0].left)]
+    const md = m.getImageData(0, 0, 1600, 900).data
+    for (let y = 0; y < 900; y++) for (let x = 0; x < 1600; x++) {
+      const i = (y * 1600 + x) * 4; if (md[i + 3] < 128) continue
+      const br = px[i], bg = px[i + 1], bb = px[i + 2]
+      const tr = r * op + br * (1 - op), tg = g * op + bg * (1 - op), tb = b * op + bb * (1 - op)
+      const cv_ = contrast(lum(tr, tg, tb), lum(br, bg, bb)); cs2.push(cv_); if (cv_ < 4.5 && !worst[name]) worst[name] = [x, y, br, bg, bb]
+    }
+    cs2.sort((a, b) => a - b)
+    out.push({ name, lines, at: worst[name], min: +cs2[0].toFixed(2), p1: +cs2[Math.floor(cs2.length * 0.01)].toFixed(2) })
+  }
+  document.getElementById('m').textContent = JSON.stringify(out)
+  document.title = 'done'
+})
+</script></body></html>
