@@ -1,34 +1,37 @@
 /**
  * `warp`: the default move between slides, and so the most-seen piece of the
- * story. The house camera flies on: it surges forward into the outgoing scene,
- * which stretches into streaks as it rushes past, runs a corridor of light,
- * and decelerates into the incoming scene opening ahead of it.
+ * story. It is the house camera accelerating: it punches forward into the
+ * outgoing scene, which smears past in motion blur and drains to grey, the
+ * frame fills with white speed streaks round one hot light dead ahead, the
+ * picture tears into scan-line glitch at the top of the speed, and the camera
+ * brakes into the incoming scene.
  *
- * Nod: *2001*'s Stargate, whose corridor was made by slit-scan - a slit of
- * colour dragged past a long exposure, so light becomes bands streaming
- * towards the viewer. Here the bands are the story's spectrum on two walls of
- * a corridor, and the corridor turns to a new angle and a new pair of colours
- * on every move, so no two steps look alike while all of them feel like one
- * continuous flight.
+ * Direction B (12/03/2026): Rui Huang's look - near-monochrome, one hot light,
+ * a fast camera, streaks and glitch. It replaced a spectrum-coloured Stargate
+ * corridor the user called corny, so nothing here takes the spectrum: the only
+ * colour is the scenes' own, and the light's warmth.
+ *
+ * The flight heads for the point the scenes frame their subject on (the
+ * centre of the space the text leaves), so the camera flies at the thing the
+ * slide was about and arrives at the next one's. The streaks and the light
+ * dim under the text box, which stays up through the move.
  *
  * A pure function of `progress`: Back plays the same move with progress
- * running 1 to 0, which is the flight in reverse - the incoming scene recedes
- * and the outgoing one rushes back.
+ * running 1 to 0, which is the flight in reverse.
  *
  * One full-screen quad, one draw call, no allocation per frame.
  */
 import {
-  Color,
   Mesh,
   OrthographicCamera,
   PlaneGeometry,
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector3,
   Vector4
 } from 'three'
 import type { Texture } from 'three'
+import { freeCentre } from '../houseCamera'
 import type { TransitionFactory } from '../scene'
 
 const VERT = `
@@ -44,116 +47,114 @@ uniform sampler2D uFrom;
 uniform sampler2D uTo;
 uniform float uP;
 uniform vec2 uAspect;
-uniform float uAngle;
+uniform vec2 uCentre;
 uniform float uSeed;
-uniform vec3 uBandA;
-uniform vec3 uBandB;
-uniform vec3 uBandC;
-// The text box in uv (left, bottom, right, top): the corridor dims under it.
+// The text box in uv (left, bottom, right, top): streaks and light dim under it.
 uniform vec4 uText;
 varying vec2 vUv;
 
 float hash(float n) { return fract(sin(n * 12.9898 + uSeed) * 43758.5453); }
 
-// A scene seen at speed: zoomed by z about the centre and smeared along the
-// line of flight, sampled at six depths behind the current one. Outside the
-// picture is dark, so a scene still far ahead is a frame floating in the
-// corridor rather than its edge pixels stretched across the screen.
+// A scene seen at speed: zoomed by z about the vanishing point and smeared
+// along the line of flight, eight taps deep. Outside the picture is dark.
 vec3 rush(sampler2D tex, vec2 uv, float z, float smear) {
-  vec2 c = uv - 0.5;
+  vec2 c = uv - uCentre;
   vec3 acc = vec3(0.0);
-  for (int i = 0; i < 6; i++) {
-    float f = float(i) / 5.0;
-    vec2 q = 0.5 + c / (z * (1.0 + smear * f));
+  for (int i = 0; i < 8; i++) {
+    float f = float(i) / 7.0;
+    vec2 q = uCentre + c / (z * (1.0 + smear * f));
     vec2 edge = smoothstep(0.0, 0.02, q) * smoothstep(0.0, 0.02, 1.0 - q);
     acc += texture2D(tex, clamp(q, 0.0, 1.0)).rgb * edge.x * edge.y;
   }
-  return acc / 6.0;
+  return acc / 8.0;
+}
+
+// One layer of streaks: n lanes round the vanishing point, each a dash flying
+// outward, travelled d along the flight so far.
+float streaks(float ang, float r, float n, float d, float len, float salt) {
+  float lane = floor(ang * n);
+  float across = fract(ang * n) - 0.5;
+  float h = hash(lane + salt);
+  // Not every lane has a dash, and each has its own thickness.
+  if (h < 0.35) return 0.0;
+  float width = mix(0.06, 0.22, hash(lane + salt + 3.0));
+  float line = smoothstep(width, 0.0, abs(across));
+  // The dash: its head flies out, accelerating with distance (perspective).
+  float head = pow(fract(h * 7.31 + d * mix(1.2, 2.4, hash(lane + salt + 5.0))), 2.0) * 1.7;
+  float body = smoothstep(head - len, head, r) * step(r, head);
+  return line * body * smoothstep(0.03, 0.2, r) * mix(0.4, 1.0, hash(lane + salt + 9.0));
 }
 
 void main() {
   float p = clamp(uP, 0.0, 1.0);
-  vec2 c = (vUv - 0.5) * uAspect;
+  // Speed: a hard punch, a long top, a brake.
+  float speed = pow(sin(3.14159265 * p), 0.7);
+  // Distance flown so far, for the streaks.
+  float d = 0.5 - 0.5 * cos(3.14159265 * p);
+
+  // Scan-line glitch at the top of the speed: rows tear sideways in bands,
+  // re-rolled a few times through the peak.
+  float glitch = smoothstep(0.82, 1.0, speed);
+  vec2 uv = vUv;
+  float roll = floor(p * 26.0);
+  float band = floor(vUv.y * 64.0);
+  float tear = step(0.78, hash(band * 1.7 + roll)) * (hash(band + roll * 3.1) - 0.5);
+  uv.x += tear * 0.09 * glitch;
+
+  // Leaving: the outgoing scene swells past the camera. Arriving: the
+  // incoming one opens ahead and settles.
+  float outZ = 1.0 + 6.0 * pow(smoothstep(0.0, 0.6, p), 2.0);
+  float inZ = mix(0.4, 1.0, smoothstep(0.35, 1.0, p));
+  vec3 from = rush(uFrom, uv, outZ, 0.45 * speed);
+  vec3 to = rush(uTo, uv, inZ, 0.35 * speed);
+  vec3 scene = mix(from, to, smoothstep(0.38, 0.62, p));
+  // At speed the world drains to grey: only the hot light keeps colour.
+  float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
+  scene = mix(scene, vec3(luma), 0.85 * speed) * (1.0 - 0.35 * speed);
+
+  vec2 c = (uv - uCentre) * uAspect;
   float r = length(c);
+  float ang = atan(c.y, c.x) / 6.28318530 + 0.5;
+  float len = 0.04 + 0.5 * speed;
+  float s = streaks(ang, r, 220.0, d * 3.0, len, 0.0)
+          + 0.6 * streaks(ang, r, 90.0, d * 2.0, len * 1.4, 41.0);
 
-  // Speed: up through the first half, down through the second.
-  float speed = sin(3.14159265 * p);
-  // Leaving: the outgoing scene swells past the camera (zoom 1 to 6).
-  float outZ = 1.0 + 5.0 * pow(smoothstep(0.0, 0.62, p), 2.0);
-  // Arriving: the incoming scene opens ahead and settles (zoom 0.55 to 1),
-  // seen through an iris that widens from the vanishing point.
-  float inK = smoothstep(0.38, 1.0, p);
-  float inZ = mix(0.55, 1.0, inK);
-  vec3 from = rush(uFrom, vUv, outZ, 0.35 * speed);
-  vec3 to = rush(uTo, vUv, inZ, 0.25 * speed);
-  float iris = smoothstep(inK * 1.25 - 0.08, inK * 1.25, r);
-  float handover = smoothstep(0.32, 0.6, p);
-  vec3 scene = mix(from, mix(to, from * 0.25, iris), handover);
+  // The one hot light, dead ahead: a white core, a warm halo, and a thin
+  // horizontal flare through it, as a lens draws a light that bright.
+  vec3 hot = vec3(1.0, 0.93, 0.82);
+  vec3 light = vec3(0.93, 0.95, 1.0) * s * 0.85;
+  light += hot * (exp(-r * 70.0) * 1.6 + exp(-r * 7.0) * 0.35);
+  light += hot * exp(-abs(c.y) * 220.0) * exp(-abs(c.x) * 2.2) * 0.45;
 
-  // The Stargate: a corridor of two walls of light, turned by uAngle. A
-  // point at distance d from the vanishing line is on a wall at depth 1/d;
-  // bands run along the depth axis and stream towards the camera.
-  vec2 w = vec2(cos(uAngle) * c.x + sin(uAngle) * c.y, -sin(uAngle) * c.x + cos(uAngle) * c.y);
-  float d = max(abs(w.y), 0.002);
-  float depth = 0.18 / d;
-  float across = w.x / d;
-  float travel = depth + p * 9.0;
-  float lane = floor(across * 3.0);
-  float slit = pow(0.5 + 0.5 * sin(across * 23.0 + hash(lane) * 6.28), 8.0);
-  float pulse = 0.55 + 0.45 * sin(travel * 2.2 + hash(lane + 7.0) * 6.28);
-  float which = hash(lane + 3.0);
-  vec3 band = which < 0.4 ? uBandA : which < 0.8 ? uBandB : uBandC;
-  // Under the slits, a broad wash of the same colour: the slit-scan's bands
-  // are fields of colour with fine lines in them, not lines alone.
-  float wash = 0.22 * (0.5 + 0.5 * sin(across * 2.1 + hash(lane + 11.0) * 6.28));
-  // Thin near the vanishing line (far away), bright at the edges, none at all
-  // when standing still.
-  float wall = smoothstep(0.015, 0.25, d) * (1.0 - smoothstep(0.9, 1.6, r));
-  vec3 light = band * (slit * pulse + wash) * wall * 1.1;
-  // A thread of white at the vanishing line: the point being flown towards.
-  light += vec3(1.0, 0.98, 0.95) * exp(-d * 120.0) * 0.35;
-
-  // The corridor only at speed: the scenes stay readable at either end.
-  float corridor = pow(speed, 3.5);
-  // Dim the light under the text, which stays up through the move, so the
-  // headline and caption hold their contrast at full speed.
   vec2 inT = smoothstep(uText.xy - 0.06, uText.xy, vUv) * (1.0 - smoothstep(uText.zw, uText.zw + 0.06, vUv));
-  light *= 1.0 - 0.8 * inT.x * inT.y;
-  vec3 col = scene * (1.0 - 0.55 * corridor) + light * corridor;
+  float underText = inT.x * inT.y;
+  light *= 1.0 - 0.8 * underText;
+
+  vec3 col = scene + light * speed;
+  // Scan lines over the torn frame, and a torn row now and then flashing.
+  float lines = 0.5 + 0.5 * sin(gl_FragCoord.y * 2.0944);
+  col *= 1.0 - 0.28 * glitch * lines;
+  col += vec3(0.3) * glitch * step(0.94, hash(band * 5.3 + roll)) * step(0.55, hash(floor(vUv.x * 9.0) + band * 2.3 + roll)) * (1.0 - underText);
   gl_FragColor = vec4(col, 1.0);
 }
 `
 
-/** Pick three spectrum colours for move n, rotating so neighbours differ. */
-function bands(spectrum: readonly string[], n: number): Vector3[] {
-  const list = spectrum.length > 0 ? spectrum : ['#7c5cff', '#22d3ee', '#f472b6']
-  return [0, 1, 2].map((k) => {
-    const c = new Color(list[(n * 2 + k) % list.length])
-    return new Vector3(c.r, c.g, c.b)
-  })
-}
-
 /** The house text box, until `TransitionFactory`'s context carries it. */
 const HOUSE_TEXT = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 }
 
-function textUv(ctx: object): Vector4 {
-  // shortcut: reads `textBox` if a host passes one, else the house box; drop once scene.ts types it.
-  const t = (ctx as { textBox?: typeof HOUSE_TEXT }).textBox ?? HOUSE_TEXT
-  return new Vector4(t.left, 1 - t.bottom, t.right, 1 - t.top)
-}
-
 const createTransition: TransitionFactory = (ctx) => {
+  // shortcut: reads `textBox` if a host passes one, else the house box; drop once scene.ts types it.
+  const box = (ctx as { textBox?: typeof HOUSE_TEXT }).textBox ?? HOUSE_TEXT
+  const centre = freeCentre(box)
   const uniforms = {
     uFrom: { value: null as Texture | null },
     uTo: { value: null as Texture | null },
     uP: { value: 0 },
     uAspect: { value: new Vector2(1, 1) },
-    uAngle: { value: 0 },
+    // uv is y up; the free centre is y down.
+    uCentre: { value: new Vector2(centre.x, 1 - centre.y) },
     uSeed: { value: 0 },
-    uBandA: { value: new Vector3() },
-    uBandB: { value: new Vector3() },
-    uBandC: { value: new Vector3() },
-    uText: { value: textUv(ctx) }
+    uText: { value: new Vector4(box.left, 1 - box.bottom, box.right, 1 - box.top) }
   }
   const material = new ShaderMaterial({
     vertexShader: VERT,
@@ -173,30 +174,21 @@ const createTransition: TransitionFactory = (ctx) => {
   }
   resize(ctx.width, ctx.height)
 
-  // A new move - a new angle and colours - whenever the textures change or
+  // A new move - new streaks and tears - whenever the textures change or
   // progress jumps, since a host may reuse one pair of targets for every move.
   let lastFrom: Texture | null = null
   let lastTo: Texture | null = null
   let lastP = Number.NaN
   let move = 0
-  function begin(): void {
-    move += 1
-    // The golden angle, so successive corridors never line up.
-    uniforms.uAngle.value = (move * 2.39996) % Math.PI
-    uniforms.uSeed.value = (move * 17.17) % 100
-    const [a, b, c] = bands(ctx.palette.spectrum, move)
-    uniforms.uBandA.value.copy(a)
-    uniforms.uBandB.value.copy(b)
-    uniforms.uBandC.value.copy(c)
-  }
 
   return {
-    durationMs: 780,
+    durationMs: 720,
     frame(progress, from, to) {
       if (from !== lastFrom || to !== lastTo || !(Math.abs(progress - lastP) < 0.4)) {
         lastFrom = from
         lastTo = to
-        begin()
+        move += 1
+        uniforms.uSeed.value = (move * 17.17) % 100
       }
       uniforms.uFrom.value = from
       uniforms.uTo.value = to
