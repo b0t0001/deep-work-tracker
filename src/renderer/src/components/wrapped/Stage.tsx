@@ -387,6 +387,8 @@ export default function Stage({
      * *"animations are overlapping each other"*.
      */
     hostRef.current?.classList.remove('has-scene')
+    // On the root, not the stage: the bars, footer and Close are not its siblings.
+    hostRef.current?.closest('.wrapped')?.classList.remove('has-paper')
     /*
      * The intro is marked as running **before** the import, not after it. Held
      * over from the slide before, `introDone` was whatever that slide ended
@@ -447,6 +449,9 @@ export default function Stage({
          and the slide's CSS fill is the picture, so a slide nobody has built a
          scene for yet looks exactly as it did before scenes existed. */
       hostRef.current?.classList.toggle('has-scene', state.current !== null)
+      hostRef.current
+        ?.closest('.wrapped')
+        ?.classList.toggle('has-paper', state.current !== null && module?.paper === true)
       state.startedAt = performance.now()
       state.wake?.()
       const wanted = reduced || state.skipAsked ? 0 : (state.current?.introMs ?? 0)
@@ -550,6 +555,7 @@ export default function Stage({
           state.movingAt = null
           if (state.current === null) {
             hostRef.current?.classList.remove('has-scene')
+            hostRef.current?.closest('.wrapped')?.classList.remove('has-paper')
             return
           }
         }

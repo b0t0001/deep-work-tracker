@@ -3930,6 +3930,45 @@ select:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * A paper scene (the shan shui, grey ink on white) is light, so everything on
+ * it goes to ink: headline, caption, bars, Back/Next and Close. Light type on
+ * that paper measured 1.1:1. `!important` because the root's text and the
+ * headline's accent are set inline. The scrim and shadow turn to paper, so
+ * they still lift the type off a dark ridge without a grey smudge.
+ */
+.wrapped.has-paper,
+.wrapped.has-paper .wrapped__headline {
+  color: #16181c !important;
+}
+
+/* The bars and footer sit outside the canvas, on the root's own fill. */
+.wrapped.has-paper {
+  background: #e9e8e4;
+}
+
+/* Close sits on the finish's darkened corner, and the count is dimmed: at their
+   usual opacity both measured 4.4:1 on paper. */
+.wrapped.has-paper .wrapped__close,
+.wrapped.has-paper .wrapped__count {
+  opacity: 1;
+}
+
+.wrapped.has-paper .wrapped__plate {
+  background: radial-gradient(
+    125% 88% at 32% 52%,
+    rgba(247, 246, 243, 0.7) 0%,
+    rgba(247, 246, 243, 0.5) 40%,
+    rgba(247, 246, 243, 0) 80%
+  );
+}
+
+.wrapped.has-paper .wrapped__headline,
+.wrapped.has-paper .wrapped__caption,
+.wrapped.has-paper .wrapped__detail {
+  text-shadow: 0 1px 18px rgba(247, 246, 243, 0.8);
+}
+
 /* Sideways, so forward and back are told apart. */
 /* ----------------------------------------------------------------------- *
  * Wrapped's charts
