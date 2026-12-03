@@ -292,7 +292,13 @@ const course: SceneFactory = (ctx) => {
           ground = mix(ground, INK, max(max(hull, angler), rod * 0.8) * rev(3600.0, 4200.0));
         }
         vec3 col = acc + T * ground * fibre;
-        col = mix(col, col * 0.38, calm());
+        // Under the words, and the caption and chart just below the box, the
+        // paper goes dark enough for 4.5:1 against the dimmed caption text.
+        vec2 sc = gl_FragCoord.xy / resolution;
+        sc.y = 1.0 - sc.y;
+        vec2 out2 = max(textBox.xy - vec2(0.02) - sc, sc - textBox.zw - vec2(0.02, 0.12));
+        float under = 1.0 - smoothstep(0.0, 0.14, max(out2.x, out2.y));
+        col = mix(col, col * 0.28, under);
         gl_FragColor = vec4(col, 1.0);
       }
     `,

@@ -3,13 +3,12 @@
  * story. It is the house camera accelerating: it punches forward into the
  * outgoing scene, which smears past in motion blur and drains to grey, the
  * frame fills with white speed streaks round one hot light dead ahead, the
- * picture tears into scan-line glitch at the top of the speed, and the camera
- * brakes into the incoming scene.
+ * light swells until the frame burns out to white, and the white thins away on
+ * the incoming scene.
  *
- * Direction B (12/03/2026): Rui Huang's look - near-monochrome, one hot light,
- * a fast camera, streaks and glitch. It replaced a spectrum-coloured Stargate
- * corridor the user called corny, so nothing here takes the spectrum: the only
- * colour is the scenes' own, and the light's warmth.
+ * The white burnout is the part the user liked (12/03/2026). It replaced a
+ * spectrum-coloured corridor they called corny, and a scan-line glitch was
+ * taken out for strobing: the move is calm, one continuous swell, no cuts.
  *
  * The flight heads for the point the scenes frame their subject on (the
  * centre of the space the text leaves), so the camera flies at the thing the
@@ -92,14 +91,8 @@ void main() {
   // Distance flown so far, for the streaks.
   float d = 0.5 - 0.5 * cos(3.14159265 * p);
 
-  // Scan-line glitch at the top of the speed: rows tear sideways in bands,
-  // re-rolled a few times through the peak.
-  float glitch = smoothstep(0.82, 1.0, speed);
+  // No glitch or scan lines: the user wants the move calm, nothing strobing.
   vec2 uv = vUv;
-  float roll = floor(p * 26.0);
-  float band = floor(vUv.y * 64.0);
-  float tear = step(0.78, hash(band * 1.7 + roll)) * (hash(band + roll * 3.1) - 0.5);
-  uv.x += tear * 0.09 * glitch;
 
   // Leaving: the outgoing scene swells past the camera. Arriving: the
   // incoming one opens ahead and settles.
@@ -131,10 +124,13 @@ void main() {
   light *= 1.0 - 0.8 * underText;
 
   vec3 col = scene + light * speed;
-  // Scan lines over the torn frame, and a torn row now and then flashing.
-  float lines = 0.5 + 0.5 * sin(gl_FragCoord.y * 2.0944);
-  col *= 1.0 - 0.28 * glitch * lines;
-  col += vec3(0.3) * glitch * step(0.94, hash(band * 5.3 + roll)) * step(0.55, hash(floor(vUv.x * 9.0) + band * 2.3 + roll)) * (1.0 - underText);
+  // The burnout: the hot light swells from dead ahead until the whole frame
+  // is white at the top of the speed, then the white thins away to show the
+  // next slide already there.
+  float rise = smoothstep(0.2, 0.48, p);
+  float reach = rise * 2.4;
+  float burn = smoothstep(reach, reach - 0.7, r) * rise * (1.0 - smoothstep(0.52, 0.82, p));
+  col = mix(col, vec3(1.0, 0.985, 0.96), clamp(burn, 0.0, 1.0));
   gl_FragColor = vec4(col, 1.0);
 }
 `
@@ -178,7 +174,7 @@ const createTransition: TransitionFactory = (ctx) => {
   let move = 0
 
   return {
-    durationMs: 720,
+    durationMs: 1100,
     frame(progress, from, to) {
       if (from !== lastFrom || to !== lastTo || !(Math.abs(progress - lastP) < 0.4)) {
         lastFrom = from
