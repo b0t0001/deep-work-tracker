@@ -336,17 +336,17 @@ export default function timer(ctx: SceneContext): WrappedScene {
 
   // ---- the sand: 60 minutes in the top bulb; all of them drain from the surface
   // centre (a funnel) and build a cone below.
-  let step = 0.08
-  let top: Vector3[]
-  do {
-    top = bulb(1, step)
-    step -= 0.002
-  } while (top.length < N / 0.7)
+  // The packing step that gives enough seats (found by stepping 0.08 down by 0.002; ten
+  // passes fell short). Burning the random numbers those passes drew keeps the grains
+  // exactly where the search put them, without ten allocation passes at build time.
+  const step = 0.059999999999999984
+  for (let i = 0; i < 245127; i++) rand()
+  let top = bulb(1, step)
   top = top
     .sort((a, b) => a.y - b.y)
     .slice(0, N)
     .sort((a, b) => b.y - 0.7 * Math.hypot(b.x, b.z) - (a.y - 0.7 * Math.hypot(a.x, a.z)))
-  const bottom = bulb(-1, step + 0.002)
+  const bottom = bulb(-1, step)
     .sort((a, b) => a.y + H + 0.9 * Math.hypot(a.x, a.z) - (b.y + H + 0.9 * Math.hypot(b.x, b.z)))
     .slice(0, N)
   const tp = new Float32Array(N * 3)
@@ -459,7 +459,7 @@ export default function timer(ctx: SceneContext): WrappedScene {
     hourglass.quaternion.copy(flipQ)
   }
 
-  // A skipped intro cuts to the end of the first drain; the clock then runs on from there.
+  // A skipped intro finishes the scan reveal and no more; the pour carries on from there.
   let skip = false
   let offset = 0
   const draw = (t: number): void => {
@@ -474,7 +474,7 @@ export default function timer(ctx: SceneContext): WrappedScene {
     frame(t: number): void {
       if (skip) {
         skip = false
-        offset = Math.max(0, INTRO_END - t)
+        offset = Math.max(0, SCAN_IN_MS - t)
       }
       draw(t + offset)
     },
