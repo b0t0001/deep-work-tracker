@@ -36,6 +36,8 @@ import {
 import type { SceneFactory } from '../scene'
 
 const MAX_PILLS = 5
+/** The most text lines held clear; more than this falls back to the whole text box. */
+const MAX_KEEP = 8
 /** The most of the window's width one label may take from the bars' scale. */
 const LABEL_CLAIM = 0.12
 // The warp in lasts 1.1 s; the print starts as it clears, so the stamps are seen.
@@ -67,7 +69,8 @@ uniform vec4 uCobS[${MAX_PILLS}];
 uniform float uLabelA[${MAX_PILLS}];
 uniform vec4 uSun;
 uniform vec2 uSunOff;
-uniform vec4 uKeep;
+uniform vec4 uKeep[${MAX_KEEP}];
+uniform int uKeepN;
 uniform sampler2D uLabels;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -138,8 +141,12 @@ void main() {
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uPr;
 
   // Keep the drums off the slide's text, with a soft margin.
-  vec2 kd = max(uKeep.xy - p, p - uKeep.zw);
-  float keep = smoothstep(0.0, 14.0, max(kd.x, kd.y));
+  float keep = 1.0;
+  for (int i = 0; i < ${MAX_KEEP}; i++) {
+    if (i >= uKeepN) break;
+    vec2 kd = max(uKeep[i].xy - p, p - uKeep[i].zw);
+    keep = min(keep, smoothstep(0.0, 14.0, max(kd.x, kd.y)));
+  }
 
   // Each drum takes the pill nearest it (pills never overlap), so a pixel
   // pays for one screen per drum rather than one per pill.
@@ -242,6 +249,81 @@ const scene: SceneFactory = (ctx) => {
     return measure.measureText(text).width
   }
 
+  /**
+   * Where the slide's text lines actually are, as main.css sets them:
+   * `.wrapped__advance` pads clamp(28px, 6vw, 120px) and centres the slide
+   * (max 1100px) between the bars and the footer; headline, caption and
+   * detail take their clamp() sizes and line heights. Letter-spacing is
+   * negative and left out, so a measure errs wide. Each rect is the line plus
+   * 2.5% W to its right; null if anything could not be measured.
+   */
+  type Keep = { l: number; t: number; r: number; b: number }
+  let keeps: Keep[] = []
+  const measuredLines = (): Keep[] | null => {
+    if (measure === null) return null
+    const clamp = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+    const vw = W / 100
+    const pad = clamp(28, 6 * vw, 120)
+    const maxW = Math.max(1, Math.min(1100, W - 2 * pad))
+    const head = ctx.slide.headline ?? ''
+    const long = head.length > 12
+    const hs = long ? clamp(40, 6 * vw, 104) : clamp(56, 10.5 * vw, 184)
+    const cs = clamp(19, 2.3 * vw, 40)
+    const ds = clamp(13, 1.1 * vw, 18)
+    const blocks = [
+      { text: head, weight: 900, size: hs, lh: long ? 0.95 : 0.88, gap: 0 },
+      { text: ctx.slide.caption ?? '', weight: 600, size: cs, lh: 1.15, gap: 10 },
+      { text: ctx.slide.detail ?? '', weight: 500, size: ds, lh: 1.3, gap: 18 }
+    ].filter((x) => x.text !== '')
+    const lines: { w: number; h: number; gap: number }[] = []
+    for (const blk of blocks) {
+      measure.font = `${blk.weight} ${blk.size}px Archivo, system-ui, sans-serif`
+      let line = ''
+      let first = true
+      const push = (text: string): void => {
+        lines.push({
+          w: measure.measureText(text).width,
+          h: blk.size * blk.lh,
+          gap: first ? blk.gap : 0
+        })
+        first = false
+      }
+      for (const word of blk.text.split(' ')) {
+        const next = line === '' ? word : `${line} ${word}`
+        if (line !== '' && measure.measureText(next).width > maxW) {
+          push(line)
+          line = word
+        } else line = next
+      }
+      push(line)
+    }
+    if (lines.length === 0 || lines.length > MAX_KEEP) return null
+    if (!lines.every((x) => Number.isFinite(x.w) && Number.isFinite(x.h))) return null
+    const total = lines.reduce((s, x) => s + x.h + x.gap, 0)
+    // Bars above about 18px, footer below about 65px.
+    let y = (18 + H - 65) / 2 - total / 2
+    return lines.map((x) => {
+      y += x.gap
+      const k = {
+        l: pad,
+        t: y - 0.012 * H,
+        r: pad + Math.min(x.w, maxW) + 0.025 * W,
+        b: y + x.h + 0.012 * H
+      }
+      y += x.h
+      return k
+    })
+  }
+  /** The measured lines, or the whole text box when measuring fails. */
+  const textKeeps = (): Keep[] => {
+    const b = ctx.textBox
+    return (
+      measuredLines() ?? [
+        { l: b.left * W, t: b.top * H, r: b.right * W + 0.012 * W, b: b.bottom * H }
+      ]
+    )
+  }
+
   const layout = (): void => {
     const right = 0.965 * W
     bh = Math.min(0.115 * H, (0.15 * W) / 1.6)
@@ -250,18 +332,16 @@ const scene: SceneFactory = (ctx) => {
     const minLen = 1.7 * bh
     // Anchored at the top, so the first (longest) pill clears the text.
     const top0 = 0.1375 * H
-    const box = ctx.textBox
-    const keepRight = box.right * W + 0.012 * W
     const margin = 0.04 * W
     const shares = rows.map((r) =>
       Number.isFinite(r.share) ? Math.min(1, Math.max(0, r.share)) : 0
     )
-    // A row whose band overlaps the text box keeps its label right of the box;
-    // a row clear of it only keeps off the window edge.
+    keeps = textKeeps()
+    // A row level with a text line keeps clear of that line's right edge;
+    // a row with no line beside it only keeps off the window edge.
     const bounds = rows.map((_, i) => {
       const y = top0 + i * (bh + gap)
-      const beside = y + bh > box.top * H && y < box.bottom * H
-      return beside ? keepRight : margin
+      return keeps.reduce((m, k) => (y + bh > k.t && y < k.b ? Math.max(m, k.r) : m), margin)
     })
     const widest = (label: string, value: string, q: number): number =>
       Math.max(widthOf(label, LABEL_FONT(0.21 * bh * q)), widthOf(value, VALUE_FONT(0.25 * bh * q)))
@@ -294,11 +374,14 @@ const scene: SceneFactory = (ctx) => {
     const first = pills[0] ?? { x0: right - maxL, top: top0, len: maxL, h: bh }
     const cy = first.top + first.h * 0.5
     const r = 1.3 * bh
-    // Behind the first pill, but with no part of it below the text's top edge
-    // left of the text's right edge.
-    const dy = Math.max(0, box.top * H - cy)
-    const half = dy < r ? Math.sqrt(r * r - dy * dy) : 0
-    sun.set(Math.max(first.x0 + 0.4 * first.len, keepRight + half), cy, r, 0)
+    // Behind the first pill, pushed right only as far as clearing every text
+    // line takes.
+    let cx = first.x0 + 0.4 * first.len
+    for (const k of keeps) {
+      const dy = Math.max(0, k.t - cy, cy - k.b)
+      if (dy < r) cx = Math.max(cx, k.r + Math.sqrt(r * r - dy * dy))
+    }
+    sun.set(cx, cy, r, 0)
   }
   layout()
 
@@ -343,7 +426,7 @@ const scene: SceneFactory = (ctx) => {
   const labelA = new Array<number>(MAX_PILLS).fill(0)
   const sunOff = new Vector2()
   const res = new Vector2()
-  const keep = new Vector4()
+  const keepU = Array.from({ length: MAX_KEEP }, () => new Vector4())
 
   const material = new ShaderMaterial({
     vertexShader: QUAD_VERT,
@@ -366,7 +449,8 @@ const scene: SceneFactory = (ctx) => {
       uLabelA: { value: labelA },
       uSun: { value: sun },
       uSunOff: { value: sunOff },
-      uKeep: { value: keep },
+      uKeep: { value: keepU },
+      uKeepN: { value: 0 },
       uLabels: { value: labels }
     }
   })
@@ -381,14 +465,14 @@ const scene: SceneFactory = (ctx) => {
     res.set(Math.round(W * pr), Math.round(H * pr))
     material.uniforms.uPr.value = pr
     material.uniforms.uStep.value = 0.0072 * H
-    const b = ctx.textBox
-    keep.set(b.left * W, b.top * H, b.right * W, b.bottom * H)
+    keeps.forEach((k, i) => keepU[i].set(k.l, k.t, k.r, k.b))
+    material.uniforms.uKeepN.value = keeps.length
     pills.forEach((p, i) => pillU[i].set(p.x0, p.top, p.len, p.h))
   }
   sizeUniforms()
   // Archivo may arrive after the first measure: lay out and print again with it.
-  document.fonts
-    ?.load('800 24px Archivo')
+  // Every weight measured here: the text's 500, 600 and 900, and the labels' 600 and 800.
+  Promise.all([500, 600, 800, 900].map((w) => document.fonts?.load(`${w} 24px Archivo`)))
     .then(() => {
       if (!alive) return
       layout()
