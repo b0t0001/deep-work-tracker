@@ -1,334 +1,718 @@
 /**
- * The biggest day: the heatmap flyby. The year's calendar is a city at night,
- * one block per day - a street of weeks running away from the camera, seven
- * rows of weekdays - each block as tall as that day's hours and lit as the
- * calendar shades it. A fast, low drone tears down the avenue between
- * Wednesday and Thursday from the far end of the year, brakes, and rises
- * beside the one tower burning gold: the slide's day.
+ * `bigday`: black ink spilled across rough paper. The stain covers exactly
+ * 15/24 of the page - the biggest day is as much of the page as that many
+ * hours are of the day - and the headline sits on the dry paper beside it.
  *
- * Direction B: Rui Huang's look. Near-monochrome blocks in haze, cool white
- * windows, and one hot light - the hero - which also pools on the street.
- * The drone always starts at the end of the year farther from the hero, so
- * the run is long whether the day was in January or December.
+ * How it is made (ported from the approved motion prototype):
+ * - A coarse arrival-time field (Dijkstra over a rough, grain-streaked,
+ *   channelled speed field, once, on the CPU) sets the large shape.
+ * - At full device resolution the sheet's tooth, grain and fibres (generated
+ *   once into textures) push the edge in and out, and ink wicks ahead along
+ *   fibres as capillary tendrils. Thick ink is near-black and glossy while
+ *   wet; thin ink shows the tooth.
+ * - The ink keeps clear of the type and the chrome by a soft margin of its own.
+ * - **The area is measured, not trusted.** The rough edge moves the boundary
+ *   from where the coarse field put it, so at load (and on every resize) the
+ *   final stain is rendered to a target and a bias is solved so that it is
+ *   15/24 of the drawing area.
  *
- * Draw calls: ground 1, blocks 1, hero glow 1.
+ * The field, the drops and the type margins live in a fixed 1600x900 design
+ * space and are stretched onto the window; the sheet's own tooth is in real
+ * pixels. Draw calls: 1 (a full-screen triangle).
  */
 import {
-  AdditiveBlending,
-  BoxGeometry,
-  Color,
-  InstancedBufferAttribute,
-  InstancedMesh,
-  Matrix4,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
+  DataTexture,
+  FloatType,
+  GLSL3,
+  LinearFilter,
   Mesh,
-  PlaneGeometry,
+  OrthographicCamera,
+  RGBAFormat,
+  RedFormat,
   Scene,
   ShaderMaterial,
-  Vector3
+  UnsignedByteType,
+  Vector2,
+  Vector4,
+  WebGLRenderTarget
 } from 'three'
-import { yearCity } from '@shared/wrappedScenes/flyby'
-import { DAILY_TARGET_HOURS } from '@shared/dayShade'
-import { HAZE, HERO_GLOW } from '../look'
 import type { SceneFactory } from '../scene'
-import { drift, frameAt, freeCentre, houseCamera } from '../houseCamera'
 
-/** World units of height per hour worked. */
-const PER_HOUR = 0.42
-/** A day with no work is a dark pad, not a hole in the grid. */
-const PAD = 0.05
-/** The extra width of the avenue between Wednesday and Thursday. */
-const AVENUE = 1.6
-const FLY_MS = 5200
-const FOG_NEAR = 8
-const FOG_FAR = 48
+const DW = 1600
+const DH = 900
+const GW = 800
+const GH = 450
+const SPREAD = 5.2
+const AREA = 15 / 24
+/** Seconds at which the stain is fully spread and calibrated. */
+const CAL_T = 12
 
-const FOG = `
-uniform vec3 uHaze;
-uniform float uFogNear;
-uniform float uFogFar;
-vec3 fogged(vec3 col, float dist) {
-  return mix(col, uHaze, smoothstep(uFogNear, uFogFar, dist));
+// ---- seeded noise (CPU, once, for the coarse arrival field) ----
+function hash(ix: number, iy: number, s: number): number {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(s, 1442695041)) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967295
 }
-`
-
-const BLOCK_VERT = `
-attribute float aHours;
-attribute float aHero;
-attribute float aSeed;
-varying vec3 vLocal;
-varying vec3 vNormal;
-varying vec3 vWorld;
-varying float vHours;
-varying float vHero;
-varying float vSeed;
-void main() {
-  vLocal = position;
-  vNormal = normal;
-  vHours = aHours;
-  vHero = aHero;
-  vSeed = aSeed;
-  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
+function vnoise(x: number, y: number, s: number): number {
+  const ix = Math.floor(x)
+  const iy = Math.floor(y)
+  const fx = x - ix
+  const fy = y - iy
+  const u = fx * fx * (3 - 2 * fx)
+  const v = fy * fy * (3 - 2 * fy)
+  const a = hash(ix, iy, s)
+  const b = hash(ix + 1, iy, s)
+  const c = hash(ix, iy + 1, s)
+  const d = hash(ix + 1, iy + 1, s)
+  return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1
 }
-`
-
-const BLOCK_FRAG = `
-uniform float uTarget;
-uniform vec3 uHot;
-uniform vec3 uHeroLight;
-uniform float uFlicker;
-varying vec3 vLocal;
-varying vec3 vNormal;
-varying vec3 vWorld;
-varying float vHours;
-varying float vHero;
-varying float vSeed;
-${FOG}
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + vSeed * 17.3) * 43758.5453); }
-void main() {
-  // The calendar's own shade: share of the daily target, so a 4 h day is full.
-  float shade = vHours > 0.0 ? mix(0.18, 1.0, clamp(vHours / uTarget, 0.0, 1.0)) : 0.0;
-  // Facades are near-black, a touch lighter up high where the haze catches them.
-  vec3 facade = vec3(0.05, 0.055, 0.065) * (0.55 + 0.45 * clamp(vWorld.y / 4.0, 0.0, 1.0));
-  vec3 lamp = vec3(0.8, 0.86, 1.0);
-  vec3 col = facade;
-  bool top = vNormal.y > 0.5;
-  // Windows: a fine grid across each face, eight bays and a floor every 0.085.
-  float across = abs(vNormal.x) > 0.5 ? vLocal.z : vLocal.x;
-  vec2 g = vec2((across + 0.5) * 8.0, vWorld.y / 0.085);
-  vec2 cell = floor(g) + vec2(vNormal.x, vNormal.z) * 9.0;
-  vec2 f = fract(g);
-  float pane = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.7);
-  float side = step(abs(vNormal.y), 0.5);
-  if (top) {
-    col += lamp * 0.08 * shade;
-  } else if (vHours > 0.0) {
-    float lit = step(hash(cell), 0.12 + 0.45 * shade);
-    float level = mix(0.25, 0.85, hash(cell + 3.7));
-    col += lamp * pane * lit * level * (0.4 + 0.6 * shade) * side;
+function fbm(x: number, y: number, s: number, oct: number): number {
+  let t = 0
+  let a = 0.5
+  let n = 0
+  for (let i = 0; i < oct; i++) {
+    t += a * vnoise(x, y, s + i * 17)
+    n += a
+    x *= 2
+    y *= 2
+    a *= 0.5
   }
-  // Light from the hero, falling off with distance: the one hot source.
-  float d = length(vWorld - uHeroLight);
-  col += uHot * 0.45 * exp(-d * 0.4) * (0.3 + 0.7 * max(0.0, dot(vNormal, normalize(uHeroLight - vWorld))));
-  if (vHero > 0.5) {
-    // The hero burns: nearly every window lit gold, the facade warm, the top white-hot.
-    float level = mix(0.6, 1.0, hash(cell + 1.3)) * step(hash(cell + 7.1), 0.92);
-    col = mix(uHot * 0.22, uHot * 1.5 * uFlicker * level, pane * side);
-    if (top) col = vec3(1.0, 0.95, 0.85) * 1.8;
+  return t / n
+}
+function seeded(seed: number): () => number {
+  let s = seed
+  return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296
+}
+const sat = (x: number): number => Math.min(1, Math.max(0, x))
+const ease = (u: number): number => 1 - Math.pow(1 - u, 2.4)
+
+type Rect = [number, number, number, number]
+function sdRect(x: number, y: number, r: Rect): number {
+  const dx = Math.max(r[0] - x, x - r[2])
+  const dy = Math.max(r[1] - y, y - r[3])
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
+}
+
+type Drop = [number, number, number, number, number, number]
+interface Field {
+  F: Float32Array
+  thrF: number
+  drops: Drop[]
+}
+
+/** What stays dry, as [rect, margin] in design pixels. Type is placed from the host's text box. */
+function keepRegions(box: {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}): [Rect, number][] {
+  const bx = box.left * DW
+  const by = box.top * DH
+  const bw = (box.right - box.left) * DW
+  const bh = (box.bottom - box.top) * DH
+  // The three lines as fractions of the box (measured from the prototype's layout, plus slack).
+  const line = (x0: number, x1: number, y0: number, y1: number): Rect => [
+    bx + x0 * bw,
+    by + y0 * bh,
+    bx + x1 * bw,
+    by + y1 * bh
+  ]
+  return [
+    [line(0.036, 0.58, 0.157, 0.447), 95],
+    [line(0.028, 0.4, 0.505, 0.586), 60],
+    [line(0.028, 0.37, 0.637, 0.681), 50],
+    [[18, 8, 1582, 22], 70],
+    [[1521, 26, 1582, 54], 50],
+    [[783, 846, 820, 863], 60],
+    [[1475, 838, 1552, 873], 55],
+    [[48, 838, 128, 873], 40]
+  ]
+}
+
+const fieldCache = new Map<string, Field>()
+
+function buildField(keep: [Rect, number][]): Field {
+  const rnd = seeded(7)
+  const W = DW
+  const H = DH
+  const sp = new Float32Array(GW * GH)
+  const tongue = (x: number, y: number, pts: number[][], w: number): number => {
+    let best = 1e9
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [ax, ay] = pts[k]
+      const [bx, by] = pts[k + 1]
+      const vx = bx - ax
+      const vy = by - ay
+      const h = sat(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy))
+      best = Math.min(best, Math.hypot(x - ax - vx * h, y - ay - vy * h))
+    }
+    return Math.exp(-((best / w) ** 2))
   }
-  gl_FragColor = vec4(fogged(col, length(vWorld - cameraPosition)), 1.0);
+  for (let j = 0; j < GH; j++) {
+    for (let i = 0; i < GW; i++) {
+      const x = ((i + 0.5) * W) / GW
+      const y = ((j + 0.5) * H) / GH
+      let s = Math.exp(
+        1.0 * fbm(x / 240, y / 240, 21, 3) +
+          0.7 * fbm(x / 150, y / 46, 22, 3) +
+          0.45 * fbm(x / 40, y / 40, 23, 2)
+      )
+      const ridge = 1 - Math.min(1, Math.abs(2.2 * fbm(x / 170, y / 115, 29, 3)))
+      s *= 1 + 4 * ridge ** 8
+      if (vnoise(x / 40, y / 40, 24) > 0.84) s *= 0.03
+      const bay = (cx: number, cy: number, rx: number, ry: number): number => {
+        const q = Math.hypot((x - cx) / rx, (y - cy) / ry) + 0.35 * fbm(x / 90, y / 90, 25, 2)
+        return q < 1 ? 0.004 + 0.996 * q * q * q : 1
+      }
+      s *=
+        bay(470, -10, 170, 150) *
+        bay(1040, -20, 200, 170) *
+        bay(1360, 0, 120, 120) *
+        bay(1250, 940, 150, 150)
+      const wob = 1 + 0.5 * fbm(x / 110, y / 110, 28, 2)
+      s *=
+        1 +
+        3.5 *
+          tongue(
+            x,
+            y,
+            [
+              [1000, 200],
+              [640, 110],
+              [330, 100],
+              [90, 150]
+            ],
+            70 * wob
+          ) +
+        3.2 *
+          tongue(
+            x,
+            y,
+            [
+              [980, 720],
+              [620, 790],
+              [330, 770],
+              [60, 740]
+            ],
+            80 * wob
+          ) +
+        1.5 *
+          tongue(
+            x,
+            y,
+            [
+              [1150, 120],
+              [880, 70],
+              [690, 80]
+            ],
+            55 * wob
+          )
+      for (const [o, m0] of keep) {
+        const m = m0 * (1 + 0.85 * fbm(x / 90, y / 70, 26, 3))
+        const d = sdRect(x, y, o)
+        if (d < m) s *= d <= 0 ? 0.001 : Math.max(0.001, (d / m) ** 2.5)
+      }
+      sp[j * GW + i] = s
+    }
+  }
+  // Arrival time from the pour off the right edge (Dijkstra, 16-neighbour to soften the grid).
+  const N = GW * GH
+  const F = new Float32Array(N).fill(1e9)
+  const hk = new Float32Array(N * 4)
+  const hv = new Int32Array(N * 4)
+  let hn = 0
+  const push = (k: number, v: number): void => {
+    let i = hn++
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (hk[p] <= k) break
+      hk[i] = hk[p]
+      hv[i] = hv[p]
+      i = p
+    }
+    hk[i] = k
+    hv[i] = v
+  }
+  const pop = (): number => {
+    const v = hv[0]
+    const k = hk[--hn]
+    const vv = hv[hn]
+    let i = 0
+    for (;;) {
+      let c = 2 * i + 1
+      if (c >= hn) break
+      if (c + 1 < hn && hk[c + 1] < hk[c]) c++
+      if (hk[c] >= k) break
+      hk[i] = hk[c]
+      hv[i] = hv[c]
+      i = c
+    }
+    hk[i] = k
+    hv[i] = vv
+    return v
+  }
+  for (let j = Math.floor(GH * 0.3); j < GH * 0.62; j++) {
+    const v = j * GW + GW - 1
+    F[v] = 40 * (1 + fbm(j / 30, 0, 27, 2))
+    push(F[v], v)
+  }
+  const NB = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [1, -1],
+    [-1, 1],
+    [-1, -1],
+    [2, 1],
+    [2, -1],
+    [-2, 1],
+    [-2, -1],
+    [1, 2],
+    [1, -2],
+    [-1, 2],
+    [-1, -2]
+  ]
+  const step = W / GW
+  const done = new Uint8Array(N)
+  while (hn) {
+    const v = pop()
+    if (done[v]) continue
+    done[v] = 1
+    const i = v % GW
+    const j = (v / GW) | 0
+    const f = F[v]
+    const s0 = sp[v]
+    for (const [di, dj] of NB) {
+      const a = i + di
+      const b = j + dj
+      if (a < 0 || b < 0 || a >= GW || b >= GH) continue
+      const u = b * GW + a
+      if (done[u]) continue
+      let inv = 0.5 / s0 + 0.5 / sp[u]
+      if (di * di + dj * dj > 2) {
+        inv =
+          (inv +
+            1 /
+              sp[
+                (j + (Math.abs(dj) > 1 ? Math.sign(dj) : 0)) * GW +
+                  i +
+                  (Math.abs(di) > 1 ? Math.sign(di) : 0)
+              ]) /
+          1.5
+      }
+      const nf = f + Math.hypot(di, dj) * step * inv
+      if (nf < F[u]) {
+        F[u] = nf
+        push(nf, u)
+      }
+    }
+  }
+  for (let v = 0; v < N; v++) F[v] = Math.min(F[v], 2e5)
+  const thrF = Float32Array.from(F).sort()[Math.floor(N * AREA)]
+  const Fat = (x: number, y: number): number =>
+    F[
+      Math.min(GH - 1, Math.max(0, Math.floor((y * GH) / H))) * GW +
+        Math.min(GW - 1, Math.max(0, Math.floor((x * GW) / W)))
+    ]
+  // drops: [x, y, r, appear t, angle, elongation]
+  const drops: Drop[] = []
+  const clear = (x: number, y: number, r: number): boolean =>
+    !keep.some(([o, m]) => sdRect(x, y, o) < Math.min(m, 14) + r + 4) &&
+    !drops.some((d) => Math.hypot(d[0] - x, d[1] - y) < (d[2] + r) * 1.6 + 3)
+  const ang = (x: number, y: number): number => Math.atan2(y - 450, x - 1700)
+  let tries = 0
+  // satellites thrown off the front as it nears them
+  while (drops.length < 14 && tries++ < 40000) {
+    const x = 20 + rnd() * (W - 40)
+    const y = 20 + rnd() * (H - 40)
+    const r = 1.5 + Math.pow(rnd(), 3) * 11
+    const f = Fat(x, y)
+    if (f < thrF + 30 || f > thrF * 1.2 || !clear(x, y, r)) continue
+    drops.push([
+      x,
+      y,
+      r,
+      SPREAD * (1 - Math.pow(1 - (0.55 + 0.35 * rnd()), 1 / 2.4)),
+      ang(x, y),
+      1 + rnd() * 0.5
+    ])
+  }
+  // splatter from the impact, landing across the left of the page in a few sprays
+  const sprays: [number, number, number, number][] = [
+    [690, 250, 26, 150],
+    [470, 600, 30, 170],
+    [250, 105, 18, 120],
+    [660, 820, 16, 120],
+    [70, 450, 14, 110],
+    [340, 285, 10, 140]
+  ]
+  for (const [cx, cy, n, spread] of sprays) {
+    for (let k = 0, tr = 0; k < n && tr < 4000; tr++) {
+      const a = rnd() * Math.PI * 2
+      const d = spread * Math.sqrt(rnd())
+      const x = cx + Math.cos(a) * d * 1.3
+      const y = cy + Math.sin(a) * d * 0.8
+      const r = 0.7 + Math.pow(rnd(), 4) * 9
+      if (x < 8 || y < 30 || x > W - 8 || y > H - 8 || !clear(x, y, r) || Fat(x, y) < thrF + 20)
+        continue
+      const fly = 0.12 + (Math.hypot(x - 1700, y - 450) / 1600) * 0.5
+      const an = ang(x, y)
+      const el = 1 + Math.pow(rnd(), 2) * (r < 3 ? 2.2 : 0.8)
+      drops.push([x, y, r, fly, an, el])
+      k++
+      // a fast drop leaves a short tail of smaller ones behind it, toward the source
+      if (r > 3.5 && rnd() < 0.5) {
+        for (let q = 1; q <= 2; q++) {
+          const tx = x - Math.cos(an) * r * (2.4 * q + 1)
+          const ty = y - Math.sin(an) * r * (2.4 * q + 1)
+          const tr2 = r * (0.42 - q * 0.12)
+          if (clear(tx, ty, tr2)) drops.push([tx, ty, tr2, fly - 0.01, an, 1.3])
+        }
+      }
+    }
+  }
+  return { F, thrF, drops }
 }
-`
 
-const GROUND_VERT = `
-varying vec3 vWorld;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
+/** Device-resolution canvas: R = drop falloff, G = appear time, B = paper fibres. */
+function detailCanvas(field: Field, cw: number, ch: number): HTMLCanvasElement {
+  const rnd = seeded(99)
+  const c = document.createElement('canvas')
+  c.width = cw
+  c.height = ch
+  const g = c.getContext('2d')
+  if (g === null) return c
+  g.fillStyle = '#000'
+  g.fillRect(0, 0, cw, ch)
+  g.globalCompositeOperation = 'lighter'
+  g.scale(cw / DW, ch / DH)
+  g.lineCap = 'round'
+  // fibres: long, gently curved, a slight bias along the sheet's grain
+  for (let i = 0; i < 16000; i++) {
+    const x = rnd() * DW
+    const y = rnd() * DH
+    const a = (rnd() - 0.5) * Math.PI * (rnd() < 0.7 ? 0.8 : 2)
+    const L = 6 + Math.pow(rnd(), 1.8) * 30
+    const bend = (rnd() - 0.5) * 0.9
+    g.strokeStyle = `rgba(0,0,255,${0.3 + rnd() * 0.5})`
+    g.lineWidth = 0.35 + rnd() * 0.4
+    g.beginPath()
+    g.moveTo(x, y)
+    g.quadraticCurveTo(
+      x + Math.cos(a + bend) * L * 0.5,
+      y + Math.sin(a + bend) * L * 0.5,
+      x + Math.cos(a) * L,
+      y + Math.sin(a) * L
+    )
+    g.stroke()
+  }
+  for (const [x, y, r, t, an, el] of field.drops) {
+    const rr = r / 0.75
+    const T = Math.round(sat(t / 8) * 255)
+    g.save()
+    g.translate(x, y)
+    g.rotate(an)
+    g.scale(el, 1)
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, rr)
+    gr.addColorStop(0, `rgb(255,${T},0)`)
+    gr.addColorStop(1, `rgb(0,${T},0)`)
+    g.fillStyle = gr
+    g.beginPath()
+    g.arc(0, 0, rr, 0, Math.PI * 2)
+    g.fill()
+    g.restore()
+  }
+  return c
 }
-`
 
-const GROUND_FRAG = `
-uniform vec3 uHot;
-uniform vec3 uHeroLight;
-varying vec3 vWorld;
-${FOG}
-void main() {
-  vec3 col = uHaze * 1.4;
-  // The hero's light pooled on the wet street.
-  float d = length(vWorld.xz - uHeroLight.xz);
-  col += uHot * (exp(-d * 0.45) * 0.55 + exp(-d * 2.2) * 0.6);
-  gl_FragColor = vec4(fogged(col, length(vWorld - cameraPosition)), 1.0);
-}
-`
+const VS = `
+void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`
+const NOISE = `
+uint hu(uvec2 v){ v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> 16u; return v.x ^ v.y; }
+float hf(vec2 i){ return float(hu(uvec2(ivec2(i) + 40000))) / 4294967295.; }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p), u = f*f*(3.-2.*f); return mix(mix(hf(i), hf(i+vec2(1,0)), u.x), mix(hf(i+vec2(0,1)), hf(i+vec2(1,1)), u.x), u.y); }
+float fb(vec2 p, int o){ float t = 0., a = .5, n = 0.; for (int i = 0; i < 6; i++) { if (i >= o) break; t += a * vn(p); n += a; p = p * 2.03 + 17.1; a *= .5; } return t / n; }`
+// Once: the sheet's surface at device resolution. R = height (cold-press tooth), G = grain-stretched roughness, B = fine
+const PAPER = `
+layout(location = 0) out highp vec4 outColor;
+uniform vec2 uRes; uniform float uDpr;
+${NOISE}
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y*uDpr - gl_FragCoord.y) / uDpr;
+  float tooth = fb(p / 6.5, 3);
+  float h = .5 * tooth + .3 * fb(p / 40., 4) + .2 * fb(p / 2.6, 2);
+  float m = .7 * fb(p * vec2(1./75., 1./24.), 5) + .3 * fb(p / 28., 3);
+  outColor = vec4(h, m, fb(p / 5.5, 3), 1.);
+}`
+const FS = `
+layout(location = 0) out highp vec4 outColor;
+uniform sampler2D uF, uP, uX;
+uniform float uThr, uT, uBias, uWet, uRim, uCreep, uDpr;
+uniform vec2 uRes, uLight, uScale;
+uniform vec4 uK[8];
+const vec2 DS = vec2(${DW}., ${DH}.);
+float smin(float a, float b, float k){ float h = clamp(.5 + .5*(b-a)/k, 0., 1.); return mix(b, a, h) - k*h*(1.-h); }
+float sdR(vec2 p, vec4 r){ vec2 d = max(r.xy - p, p - r.zw); return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
+vec3 toS(vec3 c){ return mix(c*12.92, 1.055*pow(c, vec3(1./2.4)) - .055, step(.0031308, c)); }
+void main(){
+  // p is in design pixels; everything below that is a distance is in them too.
+  vec2 pc = vec2(gl_FragCoord.x, uRes.y*uDpr - gl_FragCoord.y) / uDpr;
+  vec2 p = pc * uScale;
+  vec2 uv = p / DS, e = 1. / vec2(${GW}., ${GH}.), ud = gl_FragCoord.xy / (uRes * uDpr), px = 1. / (uRes * uDpr);
+  float F = texture(uF, uv).r, cl = uThr + 250.;
+  #define TF(o) min(texture(uF, uv + o).r, cl)
+  vec2 g = vec2(TF(vec2(e.x,0)) - TF(-vec2(e.x,0)), TF(vec2(0,e.y)) - TF(-vec2(0,e.y))) / (4. * DS.x / ${GW}. * .5);
+  float sd = (min(F, cl) - uThr) / max(length(g), .3);
+  // drops, from the detail canvas: continuous falloff, so no seam at their outer radius
+  vec4 X = texture(uX, ud);
+  float rho = 1. - X.r, tA = X.g * 8.;
+  float k = .75 * smoothstep(tA, tA + .1, uT) * (1. + .12 * smoothstep(tA, tA + 4., uT)) * step(.002, X.r);
+  float gr = length(vec2(dFdx(rho) * uDpr / uScale.x, dFdy(rho) * uDpr / uScale.y));
+  float sdd = gr > 1e-4 ? (rho - k) / gr : 99.;
+  sd = smin(sd, sdd, 2.);
+  // the sheet: raised tooth resists, grain roughness staggers the front, fibres wick ahead of it
+  vec4 P4 = texture(uP, ud);
+  float hx = texture(uP, ud + vec2(px.x, 0)).r - P4.r, hy = texture(uP, ud + vec2(0, px.y)).r - P4.r;
+  float ko = 1e9; for (int i = 0; i < 8; i++) ko = min(ko, sdR(p, uK[i]));
+  float near = smoothstep(uThr + 90., uThr + 20., F);
+  float wick = X.b * (8. + 6. * uCreep) * smoothstep(0., 24., ko) * near;
+  float base = sd + 10. * (P4.r - .5) + 30. * (P4.g - .5) + 4. * (P4.b - .5) + uBias;
+  float sdr = base - wick;
+  near += step(.002, X.r);
+  sdr = max(sdr, 8. + 30. * (P4.g - .5) - ko); // never onto the type or the chrome
+  float cov = smoothstep(.6, -.6, sdr);
+  float ins = max(-sdr, 0.), out_ = max(sdr, 0.);
+  float thick = smoothstep(1., 26., ins), pool = clamp(1. - F / uThr, 0., 1.), feather = cov * smoothstep(0., 6., base);
+  // thin ink sits in the valleys of the tooth, so the paper shows through near the edges;
+  // thick ink is near-black; pigment collects in a crisp line at the edge
+  float thin = .8 + .7 * (.5 - P4.r) + .2 * (P4.g - .5);
+  float D = cov * (mix(thin, (1.05 + .9 * pool + .3 * (P4.g - .5)) * (1. + .3 * (.5 - P4.r)), thick) + uRim * 1.1 * exp(-ins / 1.3)) * (1. - .6 * feather);
+  // the tooth's peaks stay dry where the ink is thin, leaving white pits just inside the edge
+  D *= 1. - smoothstep(.6, .62, P4.r + .1 * (P4.b - .5)) * exp(-ins / 12.);
+  vec3 L = normalize(vec3(-.6, .75, .4));
+  float shade = 1. + clamp(3. * dot(vec2(hx, -hy), L.xy), -.03, .03);
+  vec3 Pc = vec3(.896, .862, .799) * shade;
+  vec3 col = Pc * exp(-vec3(4.72, 4.55, 4.23) * min(D, 1.) - vec3(2.4) * max(D - 1., 0.));
+  // water runs ahead of the pigment and darkens the sheet while wet, leaving a faint tide line
+  float nr = clamp(near, 0., 1.) * (1. - cov);
+  col *= 1. - nr * (.11 * uWet * exp(-out_ / 9.) + .07 * (1. - uWet) * smoothstep(4., 6., out_) * smoothstep(10., 7., out_));
+  // wet gloss: thick ink is a flat mirror, thin ink follows the tooth
+  vec2 tilt = vec2(hx, -hy) * 20. * (1. - thick);
+  vec3 N = normalize(vec3(tilt, 1.)), P3 = vec3(p.x, DS.y - p.y, 0.);
+  vec3 Lp = normalize(vec3(uLight.x, DS.y - uLight.y, 900.) - P3), V = normalize(vec3(800., 450., 1700.) - P3), Hh = normalize(Lp + V);
+  float nh = max(dot(N, Hh), 0.);
+  col += vec3(.82, .85, .9) * cov * uWet * .3 * pow(nh, 300.) * smoothstep(.4, 1.4, D) * smoothstep(.03, .15, length(tilt));
+  outColor = vec4(toS(clamp(col, 0., 1.)), 1.);
+}`
 
-const GLOW_FRAG = `
-uniform vec3 uHot;
-uniform float uFlicker;
-varying vec2 vUv;
-void main() {
-  float r = length(vUv - 0.5) * 2.0;
-  float a = exp(-r * 4.0) * 0.9 + exp(-r * 12.0);
-  gl_FragColor = vec4(uHot * a * uFlicker, 1.0);
-}
-`
-
-const GLOW_VERT = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  // A billboard: the quad faces the camera wherever it is.
-  vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  vec2 scale = vec2(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz));
-  gl_Position = projectionMatrix * (centre + vec4(position.xy * scale, 0.0, 0.0));
-}
-`
+const LUT = new Float32Array(256).map((_, i) => {
+  const c = i / 255
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+})
+/** Luminance below which a pixel counts as ink: 0.6 of the paper's. */
+const INK_CUT = 0.6 * (0.2126 * LUT[0xf3] + 0.7152 * LUT[0xef] + 0.0722 * LUT[0xe6])
 
 const createScene: SceneFactory = (ctx) => {
-  const scene = new Scene()
-  scene.background = new Color(HAZE)
-  const camera = houseCamera()
-  const city = yearCity(ctx.rows, ctx.year)
+  const { renderer } = ctx
+  renderer.extensions.get('OES_texture_float_linear')
 
-  const hot = new Color(HERO_GLOW)
-  const fogUniforms = {
-    uHaze: { value: new Color(HAZE) },
-    uFogNear: { value: FOG_NEAR },
-    uFogFar: { value: FOG_FAR }
+  const keep = keepRegions(ctx.textBox)
+  const cacheKey = JSON.stringify(keep)
+  let field = fieldCache.get(cacheKey)
+  if (field === undefined) {
+    field = buildField(keep)
+    fieldCache.set(cacheKey, field)
   }
-  const shared = {
-    uHot: { value: new Vector3(hot.r, hot.g, hot.b) },
-    uHeroLight: { value: new Vector3() },
-    uFlicker: { value: 1 }
+  const fld = field
+
+  const tri = new BufferGeometry()
+  tri.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
+  )
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const fieldTex = new DataTexture(fld.F, GW, GH, RedFormat, FloatType)
+  fieldTex.minFilter = LinearFilter
+  fieldTex.magFilter = LinearFilter
+  fieldTex.generateMipmaps = false
+  fieldTex.needsUpdate = true
+
+  const rects = Array.from({ length: 8 }, () => new Vector4())
+  const u = {
+    uF: { value: fieldTex },
+    uP: { value: null as unknown },
+    uX: { value: null as unknown },
+    uThr: { value: fld.thrF },
+    uT: { value: 0 },
+    uBias: { value: 0 },
+    uWet: { value: 1 },
+    uRim: { value: 0.4 },
+    uCreep: { value: 0 },
+    uDpr: { value: 1 },
+    uRes: { value: new Vector2(1, 1) },
+    uScale: { value: new Vector2(1, 1) },
+    uLight: { value: new Vector2() },
+    uK: { value: rects }
   }
-
-  const rowZ = (weekday: number): number => weekday + (weekday >= 3 ? AVENUE : 0)
-  const avenueZ = 2 + (1 + AVENUE) / 2
-  const blocks = city?.blocks ?? []
-  const heroBlock = city ? blocks[city.hero] : undefined
-  const weeks = city?.weeks ?? 1
-
-  const boxGeo = new BoxGeometry(1, 1, 1)
-  boxGeo.translate(0, 0.5, 0)
-  const blockMat = new ShaderMaterial({
-    vertexShader: BLOCK_VERT,
-    fragmentShader: BLOCK_FRAG,
-    uniforms: { ...fogUniforms, ...shared, uTarget: { value: DAILY_TARGET_HOURS } }
-  })
-  const mesh = new InstancedMesh(boxGeo, blockMat, Math.max(1, blocks.length))
-  mesh.count = blocks.length
-  const hoursAttr = new Float32Array(Math.max(1, blocks.length))
-  const heroAttr = new Float32Array(Math.max(1, blocks.length))
-  const seedAttr = new Float32Array(Math.max(1, blocks.length))
-  const m = new Matrix4()
-  blocks.forEach((b, i) => {
-    const h = b.hours > 0 ? 0.08 + b.hours * PER_HOUR : PAD
-    m.makeScale(0.78, h, 0.78).setPosition(b.week, 0, rowZ(b.weekday))
-    mesh.setMatrixAt(i, m)
-    hoursAttr[i] = b.hours
-    heroAttr[i] = city && i === city.hero ? 1 : 0
-    seedAttr[i] = (i * 0.6180339) % 1
-  })
-  boxGeo.setAttribute('aHours', new InstancedBufferAttribute(hoursAttr, 1))
-  boxGeo.setAttribute('aHero', new InstancedBufferAttribute(heroAttr, 1))
-  boxGeo.setAttribute('aSeed', new InstancedBufferAttribute(seedAttr, 1))
-  mesh.frustumCulled = false
-  scene.add(mesh)
-
-  const groundGeo = new PlaneGeometry(weeks + 80, 80)
-  groundGeo.rotateX(-Math.PI / 2)
-  const groundMat = new ShaderMaterial({
-    vertexShader: GROUND_VERT,
-    fragmentShader: GROUND_FRAG,
-    uniforms: { ...fogUniforms, ...shared }
-  })
-  const ground = new Mesh(groundGeo, groundMat)
-  ground.position.set(weeks / 2, 0, avenueZ)
-  scene.add(ground)
-
-  const heroX = heroBlock?.week ?? 0
-  const heroZ = heroBlock ? rowZ(heroBlock.weekday) : 0
-  const heroTop = heroBlock ? 0.08 + heroBlock.hours * PER_HOUR : 1
-  shared.uHeroLight.value.set(heroX, heroTop * 0.7, heroZ)
-
-  const glowGeo = new PlaneGeometry(1, 1)
-  const glowMat = new ShaderMaterial({
-    vertexShader: GLOW_VERT,
-    fragmentShader: GLOW_FRAG,
-    uniforms: shared,
-    blending: AdditiveBlending,
-    transparent: true,
+  const inkMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VS,
+    fragmentShader: FS,
+    uniforms: u,
+    depthTest: false,
     depthWrite: false
   })
-  const glow = new Mesh(glowGeo, glowMat)
-  glow.position.set(heroX, heroTop + 0.2, heroZ)
-  glow.scale.setScalar(5.5)
-  glow.frustumCulled = false
-  scene.add(glow)
+  const paperMat = new ShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VS,
+    fragmentShader: PAPER,
+    uniforms: { uRes: u.uRes, uDpr: u.uDpr },
+    depthTest: false,
+    depthWrite: false
+  })
+  const mesh = new Mesh(tri, inkMat)
+  mesh.frustumCulled = false
+  const pass = new Scene()
+  pass.add(mesh)
 
-  // The run: from the end of the year farther from the hero, down the avenue.
-  const dir = heroX < weeks / 2 ? -1 : 1
-  const startX = dir < 0 ? weeks + 4 : -4
-  const stopX = heroX - dir * 12
-  const endEye = new Vector3(
-    stopX,
-    Math.max(4, heroTop * 1.15 + 1.2),
-    avenueZ + (heroZ < avenueZ ? 5 : -5)
-  )
-  const endTarget = new Vector3(heroX, heroTop * 0.45, heroZ)
-  const eye = new Vector3()
-  const target = new Vector3()
-  const ahead = new Vector3()
-
-  function pose(u: number): void {
-    // Hard out of the gate, braking all the way: the drone arrives fast.
-    const k = 1 - Math.pow(1 - u, 3)
-    const rise = smooth(0.55, 1, u)
-    eye.set(
-      startX + (stopX - startX) * k,
-      0.7 + (endEye.y - 0.7) * rise,
-      avenueZ + (endEye.z - avenueZ) * rise
-    )
-    ahead.set(eye.x + dir * 12, 0.5, avenueZ)
-    target.copy(ahead).lerp(endTarget, smooth(0.3, 0.95, u))
-  }
-
-  let width = ctx.width
-  let height = ctx.height
-  function resize(w: number, h: number): void {
-    width = w
-    height = h
-    frameAt(camera, width, height, freeCentre(ctx.textBox))
-  }
-  resize(width, height)
-
+  let paperRT: WebGLRenderTarget | null = null
+  let calRT: WebGLRenderTarget | null = null
+  let detailTex: CanvasTexture | null = null
   let skipped = false
 
-  function render(t: number): void {
-    shared.uFlicker.value = 0.92 + 0.08 * Math.sin(t * 0.011) * Math.sin(t * 0.0037)
-    ctx.renderer.render(scene, camera)
+  function chrome(w: number, h: number): void {
+    // The chrome keeps its CSS-pixel size and its corner, so it is placed from the edges.
+    const sx = DW / w
+    const sy = DH / h
+    const r = (l: number, t: number, rr: number, b: number): [number, number, number, number] => [
+      l * sx,
+      t * sy,
+      rr * sx,
+      b * sy
+    ]
+    const set: [number, number, number, number][] = [
+      [keep[0][0][0], keep[0][0][1], keep[0][0][2], keep[0][0][3]],
+      [keep[1][0][0], keep[1][0][1], keep[1][0][2], keep[1][0][3]],
+      [keep[2][0][0], keep[2][0][1], keep[2][0][2], keep[2][0][3]],
+      r(18, 8, w - 18, 22),
+      r(w - 79, 26, w - 18, 54),
+      r(w / 2 - 17, h - 54, w / 2 + 20, h - 37),
+      r(w - 125, h - 62, w - 48, h - 27),
+      r(48, h - 62, 128, h - 27)
+    ]
+    set.forEach((v, i) => rects[i].set(v[0], v[1], v[2], v[3]))
   }
 
+  function draw(t: number): void {
+    u.uThr.value = fld.thrF * ease(sat(t / SPREAD))
+    u.uT.value = t
+    u.uWet.value = 1 - 0.75 * sat((t - 3) / 10)
+    u.uRim.value = 0.4 + 0.6 * ease(sat((t - 0.5) / 8))
+    u.uCreep.value = ease(sat((t - 4) / 8))
+    u.uLight.value.set(1350 + 90 * Math.sin(t * 0.07), 180 + 60 * Math.cos(t * 0.05))
+    renderer.render(pass, camera)
+  }
+
+  /** Fraction of the target that reads as ink. */
+  function inkFraction(rt: WebGLRenderTarget): number {
+    const buf = new Uint8Array(rt.width * rt.height * 4)
+    renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, buf)
+    let ink = 0
+    for (let i = 0; i < buf.length; i += 4) {
+      if (LUT[buf[i]] * 0.2126 + LUT[buf[i + 1]] * 0.7152 + LUT[buf[i + 2]] * 0.0722 < INK_CUT)
+        ink++
+    }
+    return ink / (rt.width * rt.height)
+  }
+
+  /*
+   * The rough edge moves the boundary from where the coarse field put it, so
+   * the finished stain is measured on a rendered frame and the bias found that
+   * makes it 15/24. It reads the render target, never the screen.
+   */
+  function calibrate(): void {
+    const target = calRT
+    if (target === null) return
+    const before = renderer.getRenderTarget()
+    let lo = -30
+    let hi = 30
+    renderer.setRenderTarget(target)
+    for (let i = 0; i < 9; i++) {
+      u.uBias.value = (lo + hi) / 2
+      draw(CAL_T)
+      if (inkFraction(target) > AREA) lo = u.uBias.value
+      else hi = u.uBias.value
+    }
+    u.uBias.value = (lo + hi) / 2
+    renderer.setRenderTarget(before)
+  }
+
+  function resize(w: number, h: number): void {
+    const ratio = renderer.getPixelRatio()
+    const cw = Math.round(w * ratio)
+    const ch = Math.round(h * ratio)
+    u.uDpr.value = ratio
+    u.uRes.value.set(w, h)
+    u.uScale.value.set(DW / w, DH / h)
+    chrome(w, h)
+    paperRT?.dispose()
+    calRT?.dispose()
+    detailTex?.dispose()
+    const opts = {
+      type: UnsignedByteType,
+      format: RGBAFormat,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      depthBuffer: false
+    }
+    paperRT = new WebGLRenderTarget(cw, ch, opts)
+    calRT = new WebGLRenderTarget(cw, ch, opts)
+    const before = renderer.getRenderTarget()
+    // The sheet, rendered once into a texture the size of the canvas.
+    mesh.material = paperMat
+    renderer.setRenderTarget(paperRT)
+    renderer.render(pass, camera)
+    mesh.material = inkMat
+    renderer.setRenderTarget(before)
+    detailTex = new CanvasTexture(detailCanvas(fld, cw, ch))
+    detailTex.minFilter = LinearFilter
+    detailTex.magFilter = LinearFilter
+    detailTex.generateMipmaps = false
+    u.uP.value = paperRT.texture
+    u.uX.value = detailTex
+    calibrate()
+  }
+  resize(ctx.width, ctx.height)
+
   return {
-    introMs: 0,
+    introMs: SPREAD * 1000,
     frame(t) {
-      const time = skipped ? t + FLY_MS : t
-      const u = Math.min(1, time / FLY_MS)
-      pose(u)
-      if (u < 1) {
-        camera.position.copy(eye)
-        camera.lookAt(target)
-        // A drone banks into the swerve up off the street.
-        camera.rotateZ(Math.sin(Math.PI * smooth(0.45, 1, u)) * 0.12 * dir)
-      } else {
-        drift(camera, eye, target, (time - FLY_MS) / 1000)
-      }
-      render(time)
+      draw(t / 1000 + (skipped ? SPREAD : 0))
     },
     still() {
-      pose(1)
-      camera.position.copy(eye)
-      camera.lookAt(target)
-      shared.uFlicker.value = 1
-      ctx.renderer.render(scene, camera)
+      draw(CAL_T)
     },
     resize,
     skipIntro() {
       skipped = true
     },
     dispose() {
-      for (const g of [boxGeo, groundGeo, glowGeo]) g.dispose()
-      for (const mat of [blockMat, groundMat, glowMat]) mat.dispose()
-      mesh.dispose()
+      tri.dispose()
+      inkMat.dispose()
+      paperMat.dispose()
+      fieldTex.dispose()
+      paperRT?.dispose()
+      calRT?.dispose()
+      detailTex?.dispose()
     }
   }
-}
-
-function smooth(a: number, b: number, x: number): number {
-  const k = Math.min(1, Math.max(0, (x - a) / (b - a)))
-  return k * k * (3 - 2 * k)
 }
 
 export default createScene
