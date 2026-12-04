@@ -292,6 +292,23 @@ export default function Stage({
      * import took longer than the timer, which is every first open.
      */
     still: (() => void) | null
+    /**
+     * The same frame, drawn after the slide's text has reached the DOM.
+     *
+     * Every scene that dims the light under the type measures it with
+     * `lineRects`, and the text is *not rendered* until `onTextShow` - so a
+     * still drawn in the same tick as that call measures nothing, parks every
+     * cap off screen and draws the one reduced-motion frame with the capping
+     * switched off. Measured on the first visit to each slide: `streak`'s
+     * headline read 4.26:1, `projects`' caption 1.23 and `newprojects`'
+     * headline 1.19, against 4.5 required. The animated path never showed it
+     * because its next frame is 16 ms later and re-measures.
+     *
+     * A frame is enough of a wait: React flushes the state update in a
+     * microtask, which is before any animation frame runs.
+     */
+    stillSoon: (() => void) | null
+    stillFrame: number
     reduced: boolean
   } | null>(null)
 
@@ -357,6 +374,8 @@ export default function Stage({
       visible: true,
       token: 0,
       still: null,
+      stillSoon: null,
+      stillFrame: -1,
       reduced: false
     }
 
@@ -515,8 +534,9 @@ export default function Stage({
       state.introDone = wanted <= 0
       if (state.introDone) onTextShow()
       // Reduced motion draws its one frame here, the moment there is something
-      // to draw, rather than hoping a timer lands after the chunk.
-      if (reduced && state.current !== null) state.still?.()
+      // to draw, rather than hoping a timer lands after the chunk - but a frame
+      // later, so the text it dims under is on screen. See `stillSoon`.
+      if (reduced && state.current !== null) state.stillSoon?.()
 
       if (state.outgoing !== null && !reduced) {
         const factory = await loadTransition(module?.transitionIn)
@@ -679,17 +699,38 @@ export default function Stage({
      * arrives later redraws through the same path on the next slide change,
      * and `still()` costing one frame is the whole point of the mode.
      */
+    const stillSoon = (): void => {
+      const state = gl.current
+      if (state === null) return
+      if (state.stillFrame >= 0) cancelAnimationFrame(state.stillFrame)
+      state.stillFrame = requestAnimationFrame(() => {
+        const live = gl.current
+        if (live === null) return
+        live.stillFrame = -1
+        still()
+      })
+    }
+
     const live = gl.current
     if (live !== null) {
       live.still = still
+      live.stillSoon = stillSoon
       live.reduced = reduced
     }
     if (reduced) {
       // A scene already loaded (stepping back onto a slide) has nothing to
       // wait for; one that is still arriving draws from the loader above.
-      if (live?.current != null) still()
+      if (live?.current != null) stillSoon()
       return () => {
-        if (gl.current !== null) gl.current.still = null
+        const state = gl.current
+        if (state !== null) {
+          state.still = null
+          state.stillSoon = null
+          if (state.stillFrame >= 0) {
+            cancelAnimationFrame(state.stillFrame)
+            state.stillFrame = -1
+          }
+        }
       }
     }
 

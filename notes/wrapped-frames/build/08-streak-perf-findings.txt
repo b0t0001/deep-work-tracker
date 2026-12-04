@@ -37,9 +37,15 @@ the fix
   - shaving any one phase: the upload floor alone is 24 ms at 5.76 Mpx.
 
 contrast
-  The cap also carried most of the headline's contrast miss, because a
-  magnified spark is a dimmer spark: 4.26 -> 4.66 at 2560x1440, 4.26 -> 4.47
-  at 1900x1000. The remainder was the capping margin being a fixed 4 device
-  px while the headline's line-height is 0.88, so its digits stand proud of
-  the line box by an amount that grows with the type. The margin is now a
-  fraction of the line's own height.
+  The cap carried part of the headline's contrast miss, because a magnified
+  spark is a dimmer spark: 4.26 -> 4.66 at 2560x1440, 4.26 -> 4.47 at
+  1900x1000. The rest was arithmetic, not geometry. `pow(cap / L, 1.0 / 2.4)`
+  drops sRGB's 0.055 offset, so a fully capped pixel landed 40% above the cap;
+  dividing an encoded cap by the pixel's encoded luminance is exact, and one
+  `pow` a fragment rather than one a line. 4.96-4.98 at all three sizes.
+
+  A capping margin scaled to the line's own height was tried first - the
+  headline's line-height is 0.88, so its digits stand proud of the line box by
+  an amount that grows with the type - and dropped: it left the figure at
+  exactly 4.47, which is what pointed at the arithmetic. The margin is still a
+  fixed 4 device px.
