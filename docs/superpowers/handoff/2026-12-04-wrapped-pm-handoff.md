@@ -87,15 +87,33 @@ there, not to you. Check their results on disk.
    closing each measure the slide's text lines themselves; `contrast.ts`
    already has `lineRects` / `placeRects`. Moving the others onto it is a
    cleanup that must not change any picture, so re-capture each slide.
-4. **Remove the worktrees** under `C:\Users\jamwa\Documents\dwt-wt\` once
+4. **`notes/wrapped-frames/build/` is scratch, and is gitignored** - pending:
+   the `.gitignore` line and `git rm --cached` wait until the builders live in
+   those worktrees have reported, or the untracking shows in their diffs as
+   phantom deletions. Anything
+   meant to survive goes in `notes/wrapped-frames/` proper, beside the
+   `NN-<id>.png` spec frames, `proto/` and `refs/`.
+
+   This needs saying because `build/` is the documented output path for the
+   shoot harness, so it is where a builder naturally puts a deliverable — and
+   there it would silently never be committed. Task 17's contact sheet is the
+   first case: it goes to `notes/wrapped-frames/sheet.png`, not
+   `build/sheet.png` as the plan's step 326 says.
+
+   It was not ignored until 12/04, by which point 95 throwaway captures
+   (132 MB) were committed. PNGs do not delta-compress, so every re-committed
+   capture is stored whole forever — that is most of `.git`'s 455 MB. A
+   `filter-repo` would reclaim it and rewrite every hash on a repo with a
+   pushed `main`; not worth it while `followups` is still moving, worth
+   revisiting once it lands.
+
+5. **Remove the worktrees** under `C:\Users\jamwa\Documents\dwt-wt\` once
    their branches are merged. Use
    `git worktree remove ../dwt-wt/<id>`. Each `node_modules` is a junction:
    remove it with `[System.IO.Directory]::Delete(path, $false)` first, never
    recursively, or it deletes the real `node_modules`.
-5. **Stop the static server.** A `python -m http.server 8767` serving the
-   repo root was started for the prototypes. If it is still running, stop it
-   by checking its command line first.
-6. **Notify the user once, when it is ready to test** (see the rules below).
+6. ~~**Stop the static server.**~~ Done 12/04: no python process is running.
+7. **Notify the user once, when it is ready to test** (see the rules below).
    Rebuild and refresh `npm run preview` for them. Do not install.
 
 ## How the build was run (reuse this)
