@@ -38,6 +38,7 @@ import type { Texture } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
 import { PALETTE, slideLook } from '@shared/wrappedPalette'
+import { textLines } from '@shared/wrappedScenes/week'
 import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
 
@@ -50,6 +51,9 @@ export interface StageHandle {
   /** True while an intro is running, so a click can skip rather than advance. */
   introRunning(): boolean
 }
+
+/** A rectangle in fractions of the drawing size. */
+export type TextBox = { left: number; top: number; right: number; bottom: number }
 
 export interface StageProps {
   slide: Slide
@@ -72,7 +76,7 @@ export interface StageProps {
   allRows: readonly SessionRow[]
   year: number
   palette: ScenePalette
-  textBox: { left: number; top: number; right: number; bottom: number }
+  textBox: TextBox
   /** The output slide's unit, which picks `output-<unitKey>` before `output`. */
   unitKey?: string
   reduced: boolean
@@ -177,6 +181,39 @@ function makePass(fragmentShader: string, uniforms: Record<string, { value: unkn
 function disposePass(pass: Pass): void {
   pass.mesh.geometry.dispose()
   pass.material.dispose()
+}
+
+/**
+ * The box the slide's own words occupy, as fractions of the drawing size.
+ *
+ * The `textBox` prop is one constant sized for the longest headline any slide
+ * can have, so a short one like "34" reserved most of the frame: scenes kept
+ * their art out of it, which showed as clipped fireworks and a dark plate.
+ * `textLines` reproduces main.css's type, so the box fits the words that are
+ * really there. It falls back to the prop when measuring fails.
+ *
+ * shortcut: `textLines` lives in wrappedScenes/week.ts because four scenes
+ * already import it from there; move it to its own module once the scene
+ * builders are merged.
+ */
+let measurer: CanvasRenderingContext2D | null = null
+function fitBox(slide: Slide, w: number, h: number, fallback: TextBox): TextBox {
+  if (!(w > 0) || !(h > 0)) return fallback
+  measurer ??= document.createElement('canvas').getContext('2d')
+  const m = measurer
+  if (m === null) return fallback
+  const lines = textLines(slide, w, h, (text, font) => {
+    m.font = font
+    return m.measureText(text).width
+  })
+  if (lines === null || lines.length === 0) return fallback
+  const box = {
+    left: Math.min(...lines.map((l) => l.l)) / w,
+    top: Math.min(...lines.map((l) => l.t)) / h,
+    right: Math.max(...lines.map((l) => l.r)) / w,
+    bottom: Math.max(...lines.map((l) => l.b)) / h
+  }
+  return Object.values(box).every(Number.isFinite) ? box : fallback
 }
 
 export default function Stage({
@@ -446,7 +483,7 @@ export default function Stage({
             allRows,
             year,
             palette,
-            textBox
+            textBox: fitBox(slide, state.width, state.height, textBox)
           })
         } catch (error) {
           console.error(`wrapped: scene "${slide.id}" failed to build`, error)
@@ -483,7 +520,7 @@ export default function Stage({
             width: state.width,
             height: state.height,
             palette,
-            textBox
+            textBox: fitBox(slide, state.width, state.height, textBox)
           })
           state.movingAt = performance.now()
           state.wake?.()
