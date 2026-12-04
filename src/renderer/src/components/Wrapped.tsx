@@ -159,6 +159,9 @@ export function WrappedStory({
     stage.current?.focus({ preventScroll: true })
     return () => opener?.focus({ preventScroll: true })
   }, [])
+  /* A click on Back or Next hands focus back to the stage. Left on the button,
+     the next arrow key turned on its focus ring, a blue box round "Back". */
+  const refocus = (): void => stage.current?.focus({ preventScroll: true })
   /* Which way the last move went, so a slide arrives from the side it came
      from. Without it, stepping back still slid upward and read as forward. */
   const [back, setBack] = useState(false)
@@ -306,7 +309,10 @@ export function WrappedStory({
         <button
           type="button"
           className="wrapped__step"
-          onClick={retreat}
+          onClick={() => {
+            retreat()
+            refocus()
+          }}
           disabled={at === 0}
           aria-label="Previous"
         >
@@ -315,7 +321,14 @@ export function WrappedStory({
         <span className="wrapped__count">
           {at + 1} / {slides.length}
         </span>
-        <button type="button" className="wrapped__step" onClick={advance}>
+        <button
+          type="button"
+          className="wrapped__step"
+          onClick={() => {
+            advance()
+            refocus()
+          }}
+        >
           {last ? 'Finish' : 'Next'} &rsaquo;
         </button>
       </div>
