@@ -29,6 +29,7 @@ export const SLIDE_LOOK: Record<string, { ground: Ground; headline: keyof typeof
   first: { ground: 'night', headline: 'pink' },
   projects: { ground: 'night', headline: 'cyan' },
   newprojects: { ground: 'night', headline: 'orange' },
+  years: { ground: 'night', headline: 'cyan' },
   month: { ground: 'paper', headline: 'cobalt' },
   week: { ground: 'night', headline: 'cyan' },
   bigday: { ground: 'paper', headline: 'cobalt' },
