@@ -615,7 +615,17 @@ export default function Stage({
         source = state.targetMain.texture
       }
 
-      if (!state.introDone && now - state.startedAt >= state.introMs) {
+      /*
+       * `state.current !== null` is load-bearing, not a null guard. The slide
+       * effect marks the intro as running before the scene's chunk is
+       * imported, and `startedAt` is only refreshed once the scene is built -
+       * so between those two moments `introMs` is 0 against a stale start and
+       * this fired on the very first frame of every slide. The text was up
+       * through every intro the story has. A slide whose scene is null, or
+       * whose scene failed to build, still shows its text: the build site
+       * calls `onTextShow()` itself.
+       */
+      if (state.current !== null && !state.introDone && now - state.startedAt >= state.introMs) {
         state.introDone = true
         onTextShow()
       }
