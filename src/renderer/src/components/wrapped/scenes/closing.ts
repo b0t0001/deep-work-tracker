@@ -2,18 +2,18 @@
  * `closing`: an aurora over a ridge, as photographed
  * (`notes/wrapped-frames/refs/aurora-abisko.jpg`). The story ends at rest.
  *
- * Three curtains of light hang across the sky. Each is drawn as rays, never
- * a wash: thin vertical strands, each with its own length and brightness, on
- * a bright cyan hem that fades up through cobalt into pink fringes. One
- * curtain hangs high over the type and sweeps down to the ridge on the right,
- * a fainter one rides behind it, and a low one burns just over the ridge on
- * the left, below the type. Stars show through everything, a black ridge cuts
- * the sky off, and a still lake takes the colour back below it in broken
- * horizontal strands.
+ * One great curtain of light hangs behind a dark mountain that rises from the
+ * lower left, carries the type on its flank and falls away to the right. The
+ * curtain is drawn as rays, never a wash: thin vertical strands, each with its
+ * own length and brightness, cyan where they rise from behind the crest and
+ * fading up through cobalt into pink fringes. Its hem hangs below the crest,
+ * so the rays disappear behind the mountain rather than ending in open sky; a
+ * fainter curtain rides behind it. Stars show through, and a lake in the lower
+ * right takes the colour back in fine horizontal strands on a smooth swell.
  *
  * The whole picture is one fullscreen fragment shader in device pixels, so
  * every ray and star is crisp at the renderer's resolution. The lake is the
- * same sky function evaluated at the mirrored point, so it cannot disagree
+ * same aurora function evaluated at the mirrored point, so it cannot disagree
  * with the sky.
  *
  * Text: the slide's three lines are measured with main.css's sizes, and the
@@ -61,8 +61,7 @@ uniform vec2 uSize;
 uniform float uT;
 uniform float uGrow;
 uniform float uHorizon;
-uniform float uTextEnd;
-uniform float uHem0;
+uniform vec3 uPeak;
 uniform vec4 uLine[3];
 uniform float uSoft;
 uniform vec3 uSeed;
@@ -114,13 +113,12 @@ vec2 rays(float x, float w, float salt, float rate) {
   return vec2(pow(b, 1.6) * prof, 0.45 + 0.75 * ihash(i + salt + 907.0));
 }
 
-// One curtain. hem0/hem1: the hem's height (fraction of H) at the left and the
-// right; len: the rays' length (fraction of H); pink: how far the top turns pink.
-vec3 curtain(vec2 p, float hem0, float hem1, float bend, float len, float gain, float pink, float salt) {
+// One curtain. hemBase: the hem's height in px before its folds; len: the rays' length (fraction of H); pink: how far the top turns pink.
+vec3 curtain(vec2 p, float hemBase, float len, float gain, float pink, float salt) {
   float u = p.x / uSize.x;
   float H = uSize.y;
   float drift = uT * 0.035;
-  float hem = H * mix(hem0, hem1, smoothstep(bend, 1.05, u));
+  float hem = hemBase;
   hem += H * 0.035 * sin(u * 6.3 + salt + drift * 3.0);
   hem += H * 0.018 * sin(u * 15.0 - salt * 2.0 - drift * 5.0);
   hem += H * 0.03 * (fbm(u * 5.0 + salt) - 0.5);
@@ -142,7 +140,7 @@ vec3 curtain(vec2 p, float hem0, float hem1, float bend, float len, float gain, 
   float strand = (0.55 * fine.x + 0.45 * mid.x * 1.3 + 0.08);
   float I = gain * broad * strand * lower;
   vec3 c = mix(uCyan, uCobalt, smoothstep(0.12, 0.6, v));
-  c = mix(c, uPink, smoothstep(0.35, 0.85, v) * pink);
+  c = mix(c, uPink, smoothstep(0.45, 0.95, v) * pink);
   vec3 col = c * I * body + uPink * I * fringe;
   // The hem burns nearly white where the ray meets it.
   // Folds catch more light: brighter knots travel along the hem.
@@ -151,14 +149,23 @@ vec3 curtain(vec2 p, float hem0, float hem1, float bend, float len, float gain, 
   return col;
 }
 
-float ridgeY(float x) {
+// The mountain's crest, smooth: it rises from the lower left to a shoulder just
+// past the type (uPeak: x as a fraction of W, y in px, start height in px),
+// then falls away to the right. The curtains hang from it, so they share its shape.
+float crestSmooth(float x) {
   float u = x / uSize.x;
   float H = uSize.y;
-  float rise = smoothstep(0.42, 1.0, u);
-  float y = uHorizon - H * (0.02 + 0.03 * fbm(u * 6.0 + 2.0) + 0.17 * rise * (0.6 + 0.5 * fbm(u * 3.2 + 5.0)));
-  // Birch scrub along the crest: fine jagged teeth.
-  y -= 2.0 + 5.0 * pow(ihash(floor(x / 2.0)), 6.0) * smoothstep(0.35, 0.7, vnoise(x / 40.0));
+  float y = mix(uPeak.z, uPeak.y, smoothstep(-0.1, uPeak.x, u));
+  float fall = smoothstep(uPeak.x, 1.1, u);
+  y += (0.72 * H - uPeak.y) * fall * (0.7 + 0.3 * fall);
+  y += H * 0.04 * (fbm(u * 3.5 + 11.0) - 0.5) + H * 0.012 * (vnoise(u * 19.0 + 3.0) - 0.5);
   return y;
+}
+
+// The crest as drawn: the smooth line plus scrub, small soft teeth of birch.
+float crestY(float x) {
+  float teeth = pow(ihash(floor(x / 2.5)), 4.0) * smoothstep(0.4, 0.75, vnoise(x / 35.0));
+  return crestSmooth(x) - 1.5 - 5.0 * teeth - 2.0 * vnoise(x / 9.0);
 }
 
 vec3 stars(vec2 p) {
@@ -178,15 +185,13 @@ vec3 stars(vec2 p) {
   return col;
 }
 
-// Light the scene adds at p (above the horizon): stars, curtains, cut by the ridge.
-vec3 sky(vec2 p, bool withStars) {
-  if (p.y > ridgeY(p.x)) return vec3(0.0);
-  vec3 col = withStars ? stars(p) : vec3(0.0);
-  col += curtain(p, 0.13, 0.2, 0.0, 0.22, 1.0, 0.9, uSeed.y);
-  col += curtain(p, uHem0, 0.8, uTextEnd / uSize.x - 0.08, 0.4, 2.0, 1.0, uSeed.x);
-  // The low curtain over the ridge on the left, under the type; it fades out to the right.
-  float lowFade = 1.0 - smoothstep(uTextEnd / uSize.x, uTextEnd / uSize.x + 0.5, p.x / uSize.x);
-  col += curtain(p, 0.74, 0.74, 0.0, 0.14, 2.0, 0.6, uSeed.z) * lowFade;
+// The aurora at p, unoccluded. Both curtains' hems hang below the crest, so
+// their rays rise from behind the mountain rather than ending in open sky.
+vec3 aurora(vec2 p) {
+  float H = uSize.y;
+  float c = crestSmooth(p.x);
+  vec3 col = curtain(p, c + 0.1 * H, 0.45, 1.0, 0.6, uSeed.y);
+  col += curtain(p, c + 0.03 * H, 0.62, 2.4, 1.0, uSeed.x);
   return col;
 }
 
@@ -197,19 +202,29 @@ float boxDist(vec2 p, vec4 r) {
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
-  vec3 light;
-  if (p.y < uHorizon) {
-    light = sky(p, true);
-  } else {
-    // The lake: the sky at the mirrored point, compressed, broken into strands by a breath of wind.
-    float dy = p.y - uHorizon;
-    float row = floor(dy / 2.0);
-    float wob = (vnoise(row * 0.21 + uT * 0.3) - 0.5) * (1.5 + dy * 0.05);
-    vec2 q = vec2(p.x + wob, uHorizon - 1.0 - dy * 1.7);
-    float streak = vnoise(p.x / (40.0 + dy) + floor(dy / 2.0) * 13.7 + uT * 0.05);
-    float lines = 0.35 + 0.65 * smoothstep(0.2, 0.8, streak);
-    light = sky(q, false) * 1.0 * lines;
-    light += stars(vec2(p.x, uHorizon - dy * 1.7)) * 0.25 * lines;
+  float H = uSize.y;
+  // Sky above the crest, with a soft two-pixel edge; the mountain below is unlit.
+  float open = 1.0 - smoothstep(-1.0, 2.0, p.y - crestY(p.x));
+  vec3 light = open > 0.0 ? (stars(p) + aurora(p)) * open : vec3(0.0);
+  // Snow on the crest catches a little of the aurora: a faint rim just under the edge.
+  float under = p.y - crestY(p.x);
+  if (under > 0.0 && under < 10.0) light += aurora(vec2(p.x, crestSmooth(p.x) - 2.0)) * 0.22 * exp(-under / 2.5);
+
+  // The lake, in the lower right past the mountain's foot: the aurora mirrored,
+  // drawn out sideways into fine strands and moved by a smooth swell.
+  float dy = p.y - uHorizon;
+  if (dy > 0.0) {
+    float shore = uSize.x * (0.86 - 1.2 * dy / H);
+    float lake = smoothstep(0.0, 60.0, p.x - shore) * smoothstep(0.0, 0.035 * H, dy);
+    if (lake > 0.0) {
+      float swell = sin(dy * 0.11 + uT * 0.6) * (1.5 + dy * 0.05) + (vnoise(dy * 0.045 - uT * 0.25) - 0.5) * 8.0;
+      vec2 q = vec2(p.x + swell, uHorizon - 0.14 * H - dy * 2.2);
+      float spread = 10.0 + dy * 0.25;
+      vec3 r = aurora(q) * 0.4 + aurora(q - vec2(spread, 0.0)) * 0.3 + aurora(q + vec2(spread, 0.0)) * 0.3;
+      float s = vnoise(dy * 0.55 + 2.5 * vnoise(p.x / 180.0 + uT * 0.08) + uT * 0.3);
+      float strands = 0.25 + 0.75 * smoothstep(0.3, 0.85, s);
+      light += r * strands * lake * 1.3 * exp(-dy / (0.3 * H));
+    }
   }
 
   // Dim only the scene's own light, in a tight soft margin round each line of type.
@@ -242,8 +257,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uT: { value: 0 },
     uGrow: { value: 0 },
     uHorizon: { value: 0 },
-    uTextEnd: { value: 0 },
-    uHem0: { value: 0.27 },
+    uPeak: { value: new Vector3() },
     uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
     uSoft: { value: 18 },
     // Whole numbers: the shader's hash is exact only on integers.
@@ -279,7 +293,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uniforms.uRes.value.copy(buf)
     uniforms.uRatio.value = ratio
     uniforms.uSize.value.set(width, height)
-    uniforms.uHorizon.value = 0.8 * height
+    uniforms.uHorizon.value = 0.84 * height
     uniforms.uSoft.value = Math.max(12, 0.014 * width)
 
     const lines: [string, number, number, number, number, number][] = [
@@ -309,10 +323,14 @@ export default function closing(ctx: SceneContext): WrappedScene {
       textEnd = Math.max(textEnd, left + w)
       y += box
     })
-    uniforms.uTextEnd.value = textEnd
-    // The main curtain's hem hangs clear above the headline's margin, so the margin never cuts it.
+    // The text sits on the mountain: its shoulder clears the headline and runs just past the widest line.
     const top = uniforms.uLine.value[0].y - uniforms.uSoft.value
-    uniforms.uHem0.value = clampPx(0.12, top / height - 0.07, 0.3)
+    const peakY = clampPx(0.1 * height, top - 0.05 * height, 0.3 * height)
+    uniforms.uPeak.value.set(
+      clampPx(0.35, textEnd / width + 0.04, 0.7),
+      peakY,
+      peakY + 0.07 * height
+    )
   }
   layout()
 
@@ -355,7 +373,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
       // The buffer size changes now; the line boxes follow on a short trailing debounce.
       uniforms.uRes.value.copy(renderer.getDrawingBufferSize(new Vector2()))
       uniforms.uSize.value.set(width, height)
-      uniforms.uHorizon.value = 0.8 * height
+      uniforms.uHorizon.value = 0.84 * height
       clearTimeout(timer)
       timer = setTimeout(layout, 150)
     },
