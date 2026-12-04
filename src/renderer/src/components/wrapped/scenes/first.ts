@@ -72,9 +72,12 @@ const CLIMB_ZOOM = 2.6
 /** The camera's height at the opening frame, as a share of the way to the apex. */
 const CLIMB_FROM = 0.42
 /** Seconds between shells. */
-const GAP = 0.85
+export const GAP = 0.85
 /** Strand segments per star. */
 const TRAIL = 20
+/** Sparks trailing each rocket's burning head, and how far back they reach. */
+const SPARKS = 40
+const SPARK_LAG = 0.3
 /** Where the far shore sits, as a fraction of the height from the top. */
 export const HORIZON = 0.778
 /** The lake holds the whole sky, squashed into its depth. */
@@ -112,30 +115,45 @@ export interface Plan {
  * big shells and right of the type, so the pull-back is a move up and out
  * over the lake.
  *
+ * **Launch order also decides what the drone sees.** Its window is a sixth of
+ * the frame around the hero, and the shells launched just before the hero are
+ * the ones still burning inside it: *"the right 55% of frame is one enormous
+ * gold willow ... and the hero is a thin pink thread up the middle"*. So the
+ * five entries before the last are all clear of that window - wide of it, or
+ * high and compact enough that the whole bloom is above it - which moves no
+ * break and changes only which shells are lit together. Reordering is also
+ * the one thing that can clump the settled sky, so the order keeps the
+ * alternation it had: no two neighbours of a hue, each break on its own
+ * ground, and - over the whole loop, weighted by how much light each shell is
+ * still giving off - never less than a sixth of the sky in any third of the
+ * frame. A left-or-right test was not enough: it passed an order whose
+ * settled sky put three bright shells in the right third and a remnant in the
+ * other two.
+ *
  * **Every `y` here clears `shellFloor`**, which is where that shell's lowest
  * ember ends up. A bloom that reaches past the shore meets its own reflection
  * coming the other way and the two fuse into one mass straddling the
  * waterline - *"the 'bloom' literally goes over the water"*. The low bursts
- * the user likes are kept: six shells break in the bottom half of the frame
+ * the user likes are kept: five shells break in the bottom half of the frame
  * and each sits as low as its own physics allows, no higher.
  * `scripts/wrapped-check.ts` holds every entry to it.
  */
 export const SHOW: Plan[] = [
   { x: 0.55, y: 0.13, r: 0.12, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
-  { x: 0.22, y: 0.26, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.17, y: 0.14, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.5, y: 0.5, r: 0.14, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
+  { x: 0.93, y: 0.54, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
   { x: 0.88, y: 0.21, r: 0.15, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
+  { x: 0.64, y: 0.25, r: 0.11, kind: WILLOW, hue: 'yellow', tip: 'orange' },
+  { x: 0.22, y: 0.26, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.8, y: 0.37, r: 0.15, kind: CHRYS, hue: 'yellow', tip: 'pink' },
+  { x: 0.63, y: 0.3, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
+  { x: 0.97, y: 0.33, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
+  { x: 0.1, y: 0.48, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
+  { x: 0.46, y: 0.12, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
   { x: 0.34, y: 0.48, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
   { x: 0.7, y: 0.12, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
-  { x: 0.1, y: 0.48, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
-  { x: 0.63, y: 0.3, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
-  { x: 0.46, y: 0.12, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
-  { x: 0.93, y: 0.54, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
-  { x: 0.17, y: 0.14, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
-  { x: 0.8, y: 0.37, r: 0.15, kind: CHRYS, hue: 'yellow', tip: 'pink' },
-  { x: 0.5, y: 0.5, r: 0.14, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
-  { x: 0.97, y: 0.33, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
   { x: 0.07, y: 0.28, r: 0.13, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
-  { x: 0.64, y: 0.25, r: 0.11, kind: WILLOW, hue: 'yellow', tip: 'orange' },
   { x: 0.72, y: 0.46, r: 0.2, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 }
 ]
 /** The shell the drone shot opens on: the last launched, so it breaks at t=0. */
@@ -168,8 +186,16 @@ const JITTER = 0.01
  * gravity term - so the floor cannot drift from the physics it describes.
  */
 export function shellFloor(s: Plan): number {
-  const [drag, grav, , life] = PHYS[s.kind]
-  const tau = life * SHARE
+  return shellFall(s, PHYS[s.kind][3] * SHARE)
+}
+/**
+ * How far below its break a shell's lowest ember has reached at age `tau` -
+ * the sphere plus the droop, the same sum as above read earlier. The drone
+ * shot needs it at an age: a shell that will eventually hang past the
+ * waterline is still a tight ball a second after it breaks.
+ */
+export function shellFall(s: Plan, tau: number): number {
+  const [drag, grav] = PHYS[s.kind]
   const e = (1 - Math.exp(-drag * tau)) / drag
   return SPREAD * s.r * drag * e + (grav * (tau - e)) / drag + JITTER
 }
@@ -328,8 +354,11 @@ const STAR = /* glsl */ `
     float since = uTime - aShell.x;
     roundN = floor(since / ${CYCLE.toFixed(1)});
     tl = since < 0.0 ? -1.0 : since - roundN * ${CYCLE.toFixed(1)};
-    float j = hash(roundN * 7.13 + aShell.w) - 0.5;
-    apex = vec2((aApex.x + j * 0.035) * uRes.x / uRes.y, aApex.y + 0.02 * (hash(roundN * 3.7 + aShell.w) - 0.5));
+    // Only the height wanders between rounds. A sideways wobble as well put
+    // the hero's apex up to 28 px off the frame's centre at the drone's zoom,
+    // and the camera cannot follow it: it is drawn from the table, while this
+    // is a hash the GPU rolls. A break's own ground is its x in SHOW.
+    apex = vec2(aApex.x * uRes.x / uRes.y, aApex.y + 0.02 * (hash(roundN * 3.7 + aShell.w) - 0.5));
   }
   vec2 rocketAt(float s) {
     float k = clamp(s / ${RISE.toFixed(2)}, 0.0, 1.0);
@@ -356,6 +385,8 @@ const STRAND_VERT = /* glsl */ `
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vC = vec3(0.0); vSide = aStrip.y;
     bool rocket = aShell.y > 2.5;
+    // A rocket's shower is points only: the strand is the trail itself.
+    if (rocket && aDir.z > 1.5) return;
     float head = rocket ? tl : tl - ${RISE.toFixed(2)};
     float life = aShell.z * aPhys.w;
     if (tl < 0.0 || head < 0.0 || (rocket && head > ${RISE.toFixed(2)}) || (!rocket && head > life)) return;
@@ -380,12 +411,13 @@ const STRAND_VERT = /* glsl */ `
     float age = head / life;
     // Widths are in frame heights, so the camera magnifies them: zoomDim
     // leaves a star growing as the square root of the zoom, which is what
-    // keeps a close-up reading as separate embers rather than a flare. One
-    // rocket on its own is the opposite problem - at the drone's zoom its
-    // trail came out a 4 px hairline, lost among the thousand strands of the
-    // willow it climbs through - so it fades half as fast and ends up half
-    // again as wide. Both are 1 in the wide shot, which is unchanged.
-    float wide = (uRes.y / 900.0) * (rocket ? sqrt(zoomDim()) * 0.7 : zoomDim() * mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
+    // keeps a close-up reading as separate embers rather than a flare. A
+    // rocket is the opposite problem - it is the subject of the drone shot
+    // and came out a 3 px hairline there, *"a thin pink thread up the
+    // middle"* - so it does not fade at all with the zoom and grows with it
+    // outright: 1.4 px in the wide shot, which is unchanged, against 6 px at
+    // the drone's opening and 10 px as it closes in.
+    float wide = (uRes.y / 900.0) * (rocket ? 0.7 / zoomDim() : zoomDim() * mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
     vec2 n = vec2(-d.y, d.x) * aStrip.y * wide / uRes.y;
     if (uMirror > 0.5) n *= 1.7;
     gl_Position = clip(pa + n);
@@ -436,14 +468,26 @@ const HEAD_VERT = /* glsl */ `
     float life = aShell.z * aPhys.w;
     if (tl < 0.0 || head < 0.0 || (rocket && head > ${RISE.toFixed(2)}) || (!rocket && head > life)) return;
     if (rocket) {
-      // The burning head of a rocket. A rising shell used to be a strand with
-      // nothing at the end of it, which in the wide shot is a hairline nobody
-      // looks at and in the drone shot left the slide's own subject dimmer
-      // than the chrysanthemum hanging behind it. One spark, smaller than a
-      // star's, and it is the brightest thing on screen for the climb.
-      gl_Position = clip(at(head));
-      vC = mix(aHue, vec3(1.0), 0.8) * (0.8 + 0.4 * hash(floor(uTime * 30.0) + aShell.w)) * zoomDim();
-      gl_PointSize = 7.0 * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
+      // The burning head of a rocket, and the shower of sparks falling behind
+      // it. A rising shell used to be a strand with nothing at the end of it,
+      // which in the wide shot is a hairline nobody looks at and in the drone
+      // shot left the slide's own subject dimmer than the chrysanthemum
+      // hanging behind it. In real footage a rising shell is a bright head
+      // with embers coming off it, so that is what this is: dots, never a
+      // glow patch. The direction attribute carries how far back a spark sits
+      // and which way it leaves the trail; the head is the one with both zero.
+      bool spark = aDir.z > 1.5;
+      float back = aDir.y * ${SPARK_LAG};
+      float s = head - back;
+      if (s <= 0.0) return;
+      // A spark leaves the trail sideways and sinks as it cools, so the
+      // shower widens downward instead of tracing the trail twice.
+      gl_Position = clip(at(s) + vec2(aDir.x * 0.022 * aDir.y, -0.03 * aDir.y * aDir.y));
+      float heat = (1.0 - aDir.y) * (1.0 - aDir.y);
+      vC = mix(aHue, vec3(1.0), spark ? 0.75 : 0.8)
+        * (0.8 + 0.4 * hash(floor(uTime * 30.0) + aShell.w + aDir.x * 37.0))
+        * (spark ? 1.7 * (0.35 + 0.65 * heat) : 1.0) * zoomDim();
+      gl_PointSize = (spark ? 4.2 * (0.5 + 0.5 * heat) : 7.0) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
       return;
     }
     float age = head / life;
@@ -481,8 +525,7 @@ const SMOKE_VERT = /* glsl */ `
     float tl = since < 0.0 ? -1.0 : since - roundN * ${CYCLE.toFixed(1)};
     float tau = tl - ${RISE.toFixed(2)};
     if (tl < 0.0 || tau < 0.0 || tau > 9.0) return;
-    float j = hash(roundN * 7.13 + aShell.w) - 0.5;
-    vec2 apex = vec2((aApex.x + j * 0.035) * uRes.x / uRes.y, aApex.y + 0.02 * (hash(roundN * 3.7 + aShell.w) - 0.5));
+    vec2 apex = vec2(aApex.x * uRes.x / uRes.y, aApex.y + 0.02 * (hash(roundN * 3.7 + aShell.w) - 0.5));
     float grow = 1.0 - exp(-tau * 1.6);
     vec2 p = apex + aOff.xy * aShell.y * (0.35 + 0.75 * grow + 0.04 * tau) + vec2(0.012, 0.004) * tau;
     gl_Position = clip(p);
@@ -605,6 +648,10 @@ export default function first(ctx: SceneContext): WrappedScene {
       st.aTip.push(...tip)
     }
     add(ROCKET, [0, 0, 0], 1)
+    // The shower: thickest at the head and thinning back down the trail, the
+    // way embers come off a shell, each one leaning its own way out of it.
+    for (let k = 0; k < SPARKS; k++)
+      add(ROCKET, [rnd() * 2 - 1, Math.pow((k + rnd()) / SPARKS, 1.6), 2], 1)
     // The shell the drone is inside is seen from a few metres: it needs the
     // stars to still read as separate embers when it fills the frame.
     const n = Math.round(150 + 1100 * s.r) * (i === HERO ? 3 : 1)

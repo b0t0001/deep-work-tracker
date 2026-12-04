@@ -12,10 +12,12 @@ import { buildWrapped, wrappedYear } from '../src/shared/wrapped'
 import type { SessionRow } from '../src/shared/analytics'
 import {
   CLIMB,
+  GAP,
   HORIZON,
   SHOW,
   droneCam,
   plannedProgress,
+  shellFall,
   shellFloor
 } from '../src/renderer/src/components/wrapped/scenes/first'
 
@@ -604,6 +606,32 @@ for (let ms = 1; ms <= 3000; ms++) {
 }
 eq('the camera never changes speed abruptly', kink < 1e-4, true)
 console.log(`  (worst change in speed over the intro: ${kink.toExponential(2)} per ms squared)`)
+
+/*
+ * What the drone can see while it climbs: the union of its window at the two
+ * ends of the move. The hero breaks exactly as the climb ends, so a shell
+ * launched n gaps before it is n gaps old by then - and each of the five
+ * before it has to be clear of that window, wide of it or with its whole
+ * bloom still above it. Otherwise the shot is *"a photo of a different
+ * firework with a thread beside it"*, which is what launch order alone did.
+ */
+const ends = [0, CLIMB].map((t) => cam(t * 1000))
+const left = Math.min(...ends.map(([x, , z]) => (x - CAM_W / z / 2) / CAM_W))
+const right = Math.max(...ends.map(([x, , z]) => (x + CAM_W / z / 2) / CAM_W))
+const top = Math.min(...ends.map(([, y, z]) => (y - CAM_H / z / 2) / CAM_H))
+const intruders = [1, 2, 3, 4, 5]
+  .map((back) => ({ back, s: SHOW[SHOW.length - 1 - back] }))
+  .filter(
+    ({ back, s }) =>
+      s.x + (s.r * CAM_H) / CAM_W > left &&
+      s.x - (s.r * CAM_H) / CAM_W < right &&
+      s.y + shellFall(s, GAP * back) > top
+  )
+  .map(({ back, s }) => `${back} before the hero: x${s.x} y${s.y}`)
+eq('the five shells before the hero break outside the drone shot', intruders, [])
+console.log(
+  `  (the drone sees x ${left.toFixed(3)}-${right.toFixed(3)}, nothing above y ${top.toFixed(3)})`
+)
 
 section('--- the stack ---')
 
