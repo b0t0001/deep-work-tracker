@@ -267,7 +267,7 @@ export default function hours(ctx: SceneContext): WrappedScene {
   const disposables: { dispose(): void }[] = []
   const scene = new Scene()
   const camera = new PerspectiveCamera(FOV, width / height, 0.1, 50)
-  camera.position.set(0, 0, 2.35)
+  camera.position.set(0, 0, 2.0)
   // the bright arms stay right of the text; the faint outer disc runs behind it
   const view = (): void => {
     camera.aspect = width / height
