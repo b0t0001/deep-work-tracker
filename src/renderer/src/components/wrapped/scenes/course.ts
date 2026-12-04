@@ -7,8 +7,8 @@
  * ink headland at the right, birds fly toward a pink sun, and a pink seal marks
  * the corner. No data: the headline names the course.
  *
- * Nothing is a flat fill. Every range is pigment laid in hemp-fibre strands
- * that run parallel to its ridge and thin out into loose granules at its foot;
+ * Nothing is a flat fill. Every range is pigment laid in hemp-fiber strands
+ * that run parallel to its ridge and thin into brush grain at its foot;
  * the mist is thousands of paper-white wisps drifting across those feet, so the
  * peaks literally dissolve into particles; the pines are dry-brush ribbons with
  * foliage dabbed on as overlapping ink blots; the lake is broken dry strokes.
@@ -43,9 +43,12 @@ import type { SceneFactory } from '../scene'
 export const transitionIn = 'ink'
 
 /** The text waits this long; the pines finish growing under it. */
-const INTRO_MS = 2600
-/** Seconds on the paint clock by which everything is laid. */
+const INTRO_MS = 3000
+/** The paint clock's end: everything is laid by then. It runs fast enough to arrive exactly at INTRO_MS. */
 const PAINTED = 3.4
+const PAINT_RATE = PAINTED / (INTRO_MS / 1000)
+/** A skipped intro eases the rest of the paint in over this long, rather than cutting to it. */
+const SKIP_S = 0.35
 /** The drift clock for the still: the flock part way to the sun. */
 const STILL_T = 3.1
 const MIST = 14000
@@ -123,9 +126,9 @@ float summit(float x, vec3 pk, float base, float seed) {
 
 /*
  * A brushed range. top is its ridge at this x and slope the ridge's slope.
- * Pigment is strands parallel to the ridge (hemp-fibre texture strokes), over a
- * thinner wash, falling off with depth; where it thins, it survives only as
- * granules, which is the range dissolving into mist. r is the bloom, 0..1.
+ * Pigment is strands parallel to the ridge (hemp-fiber texture strokes), over a
+ * a continuous wash, falling off with depth into mist; where it thins the brush
+ * grain shows. r is the bloom, 0..1.
  */
 void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float dark, float fall, float strandW, float r, float seed) {
   if (top < -1.0) return;
@@ -152,7 +155,8 @@ void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float 
   float ridgeLine = exp(-dn / (1.4 * px)) * (0.75 + 0.25 * streak);
   // Granules: where the wash runs thin it survives only in the paper's tooth.
   float g = noise(gl_FragCoord.xy / (0.9 * uDpr) + seed * 17.0);
-  float gran = mix(smoothstep(0.6, 0.7, g + fade * 0.9), 1.0, smoothstep(0.18, 0.5, fade));
+  // Brush grain where the wash runs thin at the foot: pigment, never holes punched through it.
+  float gran = mix(0.55 + 0.45 * g, 1.0, smoothstep(0.06, 0.3, fade));
   float edge = smoothstep(-2.0 * px, 0.0, depth);
   float D = dark * foot * laid * edge;
   lay(wash, D * (body * fade * gran + 0.35 * wet));
@@ -204,7 +208,7 @@ void main() {
     float t0 = max(max(summit(x, vec3(0.956, 0.378, 0.244), b, 1.0), summit(x, vec3(1.244, 0.394, 0.267), b, 2.0)), summit(x, vec3(1.511, 0.422, 0.222), b, 3.0));
     float t1 = max(max(summit(x + 0.002, vec3(0.956, 0.378, 0.244), b, 1.0), summit(x + 0.002, vec3(1.244, 0.394, 0.267), b, 2.0)), summit(x + 0.002, vec3(1.511, 0.422, 0.222), b, 3.0));
     float j = (fbm(vec2(x * 50.0, 4.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCyan, uCobalt, 0.25), mix(uCyan, uCobalt, 0.6), 0.55, 0.045, 4.3, rev(0.1, 1.9), 1.0);
+    range(t0 - j, (t1 - t0) / 0.002, b, mix(mix(uCyan, uCobalt, 0.3), uInk, 0.18), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.35), 0.4, 0.045, 4.3, rev(0.1, 1.9), 1.0);
   }
   // ---- far left peaks, high and small, gone before the type ----
   {
@@ -212,7 +216,7 @@ void main() {
     float t0 = max(max(summit(p.x, vec3(0.211, 0.867, 0.211), b, 4.0), summit(p.x, vec3(0.478, 0.778, 0.167), b, 5.0)), summit(p.x, vec3(0.044, 0.767, 0.133), b, 6.0));
     float t1 = max(max(summit(p.x + 0.002, vec3(0.211, 0.867, 0.211), b, 4.0), summit(p.x + 0.002, vec3(0.478, 0.778, 0.167), b, 5.0)), summit(p.x + 0.002, vec3(0.044, 0.767, 0.133), b, 6.0));
     float j = (fbm(vec2(p.x * 50.0, 5.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.4), mix(uCobalt, uInk, 0.62), 0.6, 0.045, 2.9, rev(0.4, 2.0), 4.0);
+    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.55), mix(uCobalt, uInk, 0.78), 0.62, 0.05, 2.9, rev(0.4, 2.0), 4.0);
   }
   // ---- the great peak at the right ----
   {
@@ -221,7 +225,7 @@ void main() {
     float t0 = max(summit(x, vec3(-0.144, 0.878, 0.256), b, 7.0), summit(x, vec3(0.011, 0.722, 0.178), b, 8.0));
     float t1 = max(summit(x + 0.002, vec3(-0.144, 0.878, 0.256), b, 7.0), summit(x + 0.002, vec3(0.011, 0.722, 0.178), b, 8.0));
     float j = (fbm(vec2(x * 50.0, 6.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.5), mix(uCobalt, uInk, 0.72), 0.8, 0.08, 2.1, rev(0.6, 2.3), 7.0);
+    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.6), mix(uCobalt, uInk, 0.82), 0.75, 0.09, 2.1, rev(0.6, 2.3), 7.0);
   }
   // ---- the ink headland standing in the water, right ----
   {
@@ -304,7 +308,9 @@ varying float vA;
 void main() {
   float x = fract(aSeed.x + aSpeed * uT) * 1.2 - 0.1;
   float y = aSeed.y + 0.006 * sin(uT * 0.15 + aSeed.x * 40.0);
-  vA = aSeed.w * uFade;
+  // The banks lie between the ranges and stop short of the right-hand peaks: their wash dissolves on
+  // its own, and wisps over the headland or the great peak's body read as holes in the ink.
+  vA = aSeed.w * uFade * (1.0 - smoothstep(0.76, 0.84, x));
   gl_Position = vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = aSeed.z * uDpr;
 }
@@ -538,9 +544,7 @@ function mist(n: number): { seed: Float32Array; speed: Float32Array } {
     [0.69, 0.035, 0.24, 0.006, 1],
     [0.64, 0.04, 0.12, 0.0045, 1.1],
     [0.32, 0.03, 0.2, 0.008, 1],
-    [0.4, 0.07, 0.18, 0.0065, 1.2],
-    [0.24, 0.035, 0.14, 0.01, 0.9],
-    [0.52, 0.05, 0.12, 0.005, 1.3]
+    [0.24, 0.035, 0.14, 0.01, 0.9]
   ]
   const total = bands.reduce((s, b) => s + b[2], 0)
   const seed = new Float32Array(n * 4)
@@ -719,6 +723,7 @@ const course: SceneFactory = (ctx) => {
     return c * c * (3 - 2 * c)
   }
   let skipped = false
+  let skipFrom: { s: number; p: number } | null = null
   const draw = (paintS: number, driftS: number): void => {
     paintClock.value = paintS
     clock.value = driftS
@@ -732,7 +737,13 @@ const course: SceneFactory = (ctx) => {
     introMs: INTRO_MS,
     frame: (t) => {
       const s = Math.max(0, t) / 1000
-      draw(skipped ? Math.max(s, PAINTED) : s, s)
+      let paint = Math.min(PAINTED, s * PAINT_RATE)
+      if (skipped) {
+        skipFrom ??= { s, p: paint }
+        const k = ease(s, skipFrom.s, skipFrom.s + SKIP_S)
+        paint = Math.max(paint, skipFrom.p + (PAINTED - skipFrom.p) * k)
+      }
+      draw(paint, s)
     },
     still: () => draw(PAINTED, STILL_T),
     skipIntro: () => {
