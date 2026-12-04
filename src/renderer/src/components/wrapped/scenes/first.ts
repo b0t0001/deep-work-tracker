@@ -10,11 +10,13 @@
  * break leaves a cloud of lit smoke made of faint dots that lingers and
  * drifts, and the whole sky is broken up in the lake below as rippling dashes.
  *
- * The slide opens the way a drone flying through the display sees it: tight on
- * one shell as it breaks, inside the expanding sphere of embers for a beat,
- * then one continuous pull back and up until the whole show and the lake are
- * in frame. That is a 2D camera (`uCam`: a centre in wide-shot pixels and a
- * zoom) applied by `view()` to everything, so the whole scene moves together.
+ * The slide opens the way a drone flying through the display sees it: for the
+ * first half second it rides one shell's rocket up, tight enough that the
+ * trail is the subject, and when that rocket reaches its apex and breaks it
+ * pulls back and up in one continuous move until the whole show and the lake
+ * are in frame. That is a 2D camera (`uCam`: a centre in wide-shot pixels and
+ * a zoom) applied by `view()` to everything, so the whole scene moves
+ * together; `droneCam` is the whole of its path.
  *
  * Everything else is placed by the vertex shader from the time alone, so a
  * frame costs the CPU a few uniforms. Stars burn long and shells come 0.85 s
@@ -45,19 +47,28 @@ import type { SceneContext, WrappedScene } from '../scene'
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
 const INTRO = 3.0
 /**
- * Seconds held inside the opening shell before the pull-back starts. The warp
- * that brings you to the slide runs for its first 1.1 s, so a shorter hold
- * than this spends the whole drone shot under the transition's smear.
+ * Seconds the drone rides the rocket, and so also when the hero breaks and the
+ * pull-back starts: *"change it to the first 500 ms to just following a
+ * firework trail up into the sky, and only then does it zoom out during the
+ * explosion"*. It only reads if the transition into this slide is off screen
+ * by then; if one ever runs longer, raise this single number and the rest of
+ * the shot - `PRE`, the handover, the pull-back's length - follows it.
  */
-const HOLD = 1.25
-/** How far in the drone shot is: the shell fills the frame at this zoom. */
+export const CLIMB = 0.5
+/**
+ * How far in the drone shot is: the shell fills the frame at this zoom, and
+ * the climb into it is flown at the same one. A climb that tightened or
+ * loosened as it went would be a zoom, and *"only then does it zoom out"* -
+ * for the first half second the only movement is the camera going up with the
+ * rocket, which is what makes the rise legible as a rise.
+ */
 const ZOOM = 4.2
 /** Seconds between shells. */
 const GAP = 0.85
 /** Strand segments per star. */
 const TRAIL = 20
 /** Where the far shore sits, as a fraction of the height from the top. */
-const HORIZON = 0.778
+export const HORIZON = 0.778
 /** The lake holds the whole sky, squashed into its depth. */
 const SQUASH = 0.36
 /** Smoke dots per shell. */
@@ -69,7 +80,7 @@ const WILLOW = 2
 const ROCKET = 3
 
 type Hue = 'pink' | 'cyan' | 'yellow' | 'orange' | 'cobalt'
-interface Plan {
+export interface Plan {
   /** Across the frame, 0-1. */
   x: number
   /** Break height, as a fraction of the frame from the top. */
@@ -89,26 +100,35 @@ interface Plan {
  * band the headline sits in on the left - a core there would be the one thing
  * the light cap could not hold down quietly - but the embers cross it freely.
  *
- * The last entry is the one the drone opens on (see HERO): low and right of
- * the type, so the pull-back is a move up and out over the lake.
+ * The last entry is the one the drone opens on (see HERO): the lowest of the
+ * big shells and right of the type, so the pull-back is a move up and out
+ * over the lake.
+ *
+ * **Every `y` here clears `shellFloor`**, which is where that shell's lowest
+ * ember ends up. A bloom that reaches past the shore meets its own reflection
+ * coming the other way and the two fuse into one mass straddling the
+ * waterline - *"the 'bloom' literally goes over the water"*. The low bursts
+ * the user likes are kept: six shells break in the bottom half of the frame
+ * and each sits as low as its own physics allows, no higher.
+ * `scripts/wrapped-check.ts` holds every entry to it.
  */
-const SHOW: Plan[] = [
+export const SHOW: Plan[] = [
   { x: 0.55, y: 0.13, r: 0.12, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
   { x: 0.22, y: 0.26, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
   { x: 0.88, y: 0.21, r: 0.15, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
-  { x: 0.34, y: 0.66, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
+  { x: 0.34, y: 0.48, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
   { x: 0.7, y: 0.12, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
-  { x: 0.1, y: 0.63, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
+  { x: 0.1, y: 0.48, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
   { x: 0.63, y: 0.3, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
   { x: 0.46, y: 0.12, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
-  { x: 0.93, y: 0.6, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
+  { x: 0.93, y: 0.54, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
   { x: 0.17, y: 0.14, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
   { x: 0.8, y: 0.37, r: 0.15, kind: CHRYS, hue: 'yellow', tip: 'pink' },
-  { x: 0.5, y: 0.68, r: 0.14, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
+  { x: 0.5, y: 0.5, r: 0.14, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
   { x: 0.97, y: 0.33, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
   { x: 0.07, y: 0.28, r: 0.13, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
-  { x: 0.64, y: 0.66, r: 0.11, kind: WILLOW, hue: 'yellow', tip: 'orange' },
-  { x: 0.72, y: 0.56, r: 0.2, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 }
+  { x: 0.64, y: 0.25, r: 0.11, kind: WILLOW, hue: 'yellow', tip: 'orange' },
+  { x: 0.72, y: 0.46, r: 0.2, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 }
 ]
 /** The shell the drone shot opens on: the last launched, so it breaks at t=0. */
 const HERO = SHOW.length - 1
@@ -121,15 +141,79 @@ const PHYS: Record<number, [number, number, number, number]> = {
 }
 const RISE = 1.15
 const launchAt = (i: number): number => 0.1 + i * GAP
+
+/** The fastest star's share of the radius: `speed` in the star loop, at most. */
+const SPREAD = 1.05
+/** The longest-lived star's share of its kind's life: `lifeShare`, at most. */
+const SHARE = 1.1
+/** The wobble the vertex shader adds to a break's height each round. */
+const JITTER = 0.01
 /**
- * The clock is one cycle ahead when the slide opens, so earlier shells are
- * already burning behind the one the drone is inside, and the wide shot the
- * pull-back arrives at is a full sky rather than three lonely breaks. The
- * extra 0.33 s puts HERO's break 70 ms after the slide appears.
+ * How far below its break a shell's lowest ember ends up, in frame heights -
+ * which is what `SHOW`'s heights have to clear. Not the radius alone: the
+ * sphere is only the straight-down star's share of it, and gravity carries
+ * that star on falling for the rest of its life. For a willow, whose gravity
+ * is the highest of the three kinds, the droop is most of the number.
+ *
+ * The two terms are the vertex shader's `starAt` read at the last instant any
+ * star is still alive - `aDir.y * sp * e` with `sp = r * drag`, and the
+ * gravity term - so the floor cannot drift from the physics it describes.
  */
-const PRE = CYCLE + 0.33
+export function shellFloor(s: Plan): number {
+  const [drag, grav, , life] = PHYS[s.kind]
+  const tau = life * SHARE
+  const e = (1 - Math.exp(-drag * tau)) / drag
+  return SPREAD * s.r * drag * e + (grav * (tau - e)) / drag + JITTER
+}
+
+/**
+ * The clock when the slide opens: whatever puts HERO's break at `CLIMB`. The
+ * rocket is already in the air when the slide appears and reaches its apex,
+ * where it breaks, half a second later. That lands most of a cycle in, so the
+ * earlier shells are burning behind the one the drone is riding and the wide
+ * shot the pull-back arrives at is a full sky rather than three lonely breaks.
+ */
+const PRE = launchAt(HERO) + RISE - CLIMB
 /** The still under reduced motion: a moment with several breaks hanging at once. */
 const STILL_AT = 15.5
+
+const smooth = (k: number): number => k * k * (3 - 2 * k)
+const clamp01 = (k: number): number => Math.min(1, Math.max(0, k))
+/** The pull-back's progress at `t` ms, 0 at the break and 1 wide. */
+export const plannedProgress = (t: number): number =>
+  smooth(clamp01((t / 1000 - CLIMB) / (INTRO - CLIMB)))
+
+/**
+ * The drone camera at `t` seconds: what sits at the centre of the screen, in
+ * wide-shot pixels, and the zoom. `e` is the pull-back's progress.
+ *
+ * Until the break it rides the rocket head, on the same `1 - (1 - k)²` curve
+ * the vertex shader puts the head on, so the camera and the rocket cannot
+ * disagree and the trail streams out of the bottom of frame. That curve brings
+ * the head to *rest* at the apex, which is where the pull-back starts from and
+ * where it leaves with `smooth`'s own zero slope - so the two halves meet in
+ * the same place at the same speed, and the zoom does not move at all until
+ * then. A kink there is exactly what the user meant by jerky, and it is the
+ * thing this gets right.
+ */
+export function droneCam(
+  t: number,
+  e: number,
+  width: number,
+  height: number
+): [number, number, number] {
+  const hero = SHOW[HERO]
+  if (t < CLIMB) {
+    const k = clamp01((t + PRE - launchAt(HERO)) / RISE)
+    const up = 1 - (1 - k) * (1 - k)
+    return [hero.x * width, (HORIZON + (hero.y - HORIZON) * up) * height, ZOOM]
+  }
+  return [
+    (hero.x + (0.5 - hero.x) * e) * width,
+    (hero.y + (0.5 - hero.y) * e) * height,
+    Math.pow(ZOOM, 1 - e)
+  ]
+}
 
 let seed = 20260102
 const rnd = (): number => {
@@ -267,7 +351,12 @@ const STRAND_VERT = /* glsl */ `
     float from = aShell.y < 0.5 ? 0.42 : aShell.y < 1.5 ? 0.1 : 0.2;
     // from a share of the way out along the path, which is a fixed time under drag
     float sFrom = -log(1.0 - from) / aPhys.x;
-    float span = rocket ? 0.32 : clamp(head - sFrom, 0.0, aPhys.z);
+    // A rocket's exposure runs most of its rise. It was a third of a second,
+    // which is a long streak while the rocket is fast and collapses to a stub
+    // as it slows into its apex - so the drone shot, which watches exactly
+    // that last stretch, had nothing to follow. In the wide shot the two are
+    // indistinguishable: a rocket is a few pixels there either way.
+    float span = rocket ? 0.8 : clamp(head - sFrom, 0.0, aPhys.z);
     float dt = span / ${TRAIL.toFixed(1)};
     float s0 = max(head - aStrip.x * dt, 0.0);
     float s1 = max(s0 - max(dt, 0.004), 0.0);
@@ -275,7 +364,14 @@ const STRAND_VERT = /* glsl */ `
     vec2 d = (pa - pb) * uRes.y; float len = length(d);
     d = len > 1e-4 ? d / len : vec2(0.0, 1.0);
     float age = head / life;
-    float wide = (uRes.y / 900.0) * zoomDim() * (rocket ? 0.7 : mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
+    // Widths are in frame heights, so the camera magnifies them: zoomDim
+    // leaves a star growing as the square root of the zoom, which is what
+    // keeps a close-up reading as separate embers rather than a flare. One
+    // rocket on its own is the opposite problem - at the drone's zoom its
+    // trail came out a 4 px hairline, lost among the thousand strands of the
+    // willow it climbs through - so it fades half as fast and ends up half
+    // again as wide. Both are 1 in the wide shot, which is unchanged.
+    float wide = (uRes.y / 900.0) * (rocket ? sqrt(zoomDim()) * 0.7 : zoomDim() * mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
     vec2 n = vec2(-d.y, d.x) * aStrip.y * wide / uRes.y;
     if (uMirror > 0.5) n *= 1.7;
     gl_Position = clip(pa + n);
@@ -630,28 +726,16 @@ export default function first(ctx: SceneContext): WrappedScene {
     }
   }
 
-  /**
-   * The drone camera at intro progress `e` (0 inside the shell, 1 wide).
-   * The zoom runs down geometrically, which is what reads as the camera moving
-   * back at a steady speed rather than slowing to a crawl.
-   */
-  function aim(e: number): void {
-    const hero = SHOW[HERO]
-    const z = Math.pow(ZOOM, 1 - e)
-    U.uCam.value.set(
-      (hero.x + (0.5 - hero.x) * e) * width,
-      (hero.y + (0.5 - hero.y) * e) * height,
-      z
-    )
-    U.uCapK.value = e
-  }
-
   function draw(t: number, e: number): void {
     // the show is already under way when the slide opens: earlier shells are
-    // still burning around the one the drone is inside
+    // still burning around the one the drone is riding
     U.uTime.value = t + PRE
     U.uPR.value = renderer.getPixelRatio()
-    aim(e)
+    // The zoom runs down geometrically, which is what reads as the camera
+    // moving back at a steady speed rather than slowing to a crawl.
+    U.uCam.value.set(...droneCam(t, e, width, height))
+    // Nothing is held down while the drone shot runs: no words are on screen.
+    U.uCapK.value = e
     lightLake(t + PRE)
     // The host has already cleared to the night ground in display values; a
     // clear of our own would use the linear clear colour and paint near-black.
@@ -660,7 +744,6 @@ export default function first(ctx: SceneContext): WrappedScene {
     renderer.autoClear = true
   }
 
-  const smooth = (k: number): number => k * k * (3 - 2 * k)
   /** Where the pull-back had got to when the click came, and when that was. */
   let skipFrom: number | null = null
   let skipAt = 0
@@ -668,9 +751,9 @@ export default function first(ctx: SceneContext): WrappedScene {
   /** Intro progress at `t` ms: the planned move, or the rest of it in 350 ms. */
   const progress = (t: number): number => {
     if (skipFrom !== null) {
-      return skipFrom + (1 - skipFrom) * smooth(Math.min(1, Math.max(0, (t - skipAt) / 350)))
+      return skipFrom + (1 - skipFrom) * smooth(clamp01((t - skipAt) / 350))
     }
-    return smooth(Math.min(1, Math.max(0, (t / 1000 - HOLD) / (INTRO - HOLD))))
+    return plannedProgress(t)
   }
   return {
     introMs: INTRO * 1000,
@@ -684,7 +767,10 @@ export default function first(ctx: SceneContext): WrappedScene {
     skipIntro(): void {
       if (skipFrom !== null) return
       skipFrom = progress(last)
-      skipAt = last
+      // A skip during the climb still lets the rocket reach its apex: the
+      // pull-back has nowhere to leave from until the shell has broken, and
+      // cutting away mid-climb is the jump this shot exists to remove.
+      skipAt = Math.max(last, CLIMB * 1000)
     },
     resize(w: number, h: number): void {
       width = w
