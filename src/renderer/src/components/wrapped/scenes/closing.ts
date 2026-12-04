@@ -36,7 +36,7 @@ import {
 import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
-const INTRO_MS = 2600
+const INTRO_MS = 3000
 const STILL_AT = INTRO_MS + 4000
 
 /** A palette hex as the display value a target must hold (the finish copies without encoding). */
@@ -59,7 +59,12 @@ uniform vec2 uRes;
 uniform float uRatio;
 uniform vec2 uSize;
 uniform float uT;
-uniform float uGrow;
+// The intro, all three from one clock: how far the writing edge has swept
+// across the frame, how magnified the sampling still is, and how much of the
+// margin round the type is dimmed (nothing while the text is not there yet).
+uniform float uDraw;
+uniform float uZoom;
+uniform float uDim;
 uniform float uHorizon;
 uniform vec3 uPeak;
 uniform vec4 uLine[3];
@@ -70,6 +75,23 @@ uniform vec3 uLight;
 uniform vec3 uCyan;
 uniform vec3 uCobalt;
 uniform vec3 uPink;
+
+// How grown and how bright the curtain is under this pixel, written once in
+// main from the sweep. Globals rather than two more arguments through curtain:
+// the sweep is a property of the screen, not of the point being sampled.
+float gGrow;
+float gInk;
+/*
+ * How the ray widths are divided while the camera is in close.
+ *
+ * Magnifying the picture alone magnifies its strands with it, and a strand
+ * tens of pixels wide is a band of satin, not a strand. Real curtains have
+ * striation at every scale, so the widths are divided as the camera closes in
+ * and the frame keeps roughly the number of strands it has at rest. It is a
+ * power below one, so the finest structure still coarsens a little as you
+ * approach, and it is exactly 1 at rest - the finished picture is untouched.
+ */
+float gFine;
 
 float hash(vec2 q) {
   return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);
@@ -85,13 +107,24 @@ float perm(float x) {
 float ihash(float i) {
   return perm(perm(mod(i, 289.0)) + mod(floor(i / 289.0), 289.0)) / 289.0;
 }
+// Loops, not repeated calls: see the note on aurora() below.
 float vnoise(float x) {
   float i = floor(x);
-  float f = fract(x);
-  return mix(ihash(i), ihash(i + 1.0), f * f * (3.0 - 2.0 * f));
+  float u = fract(x);
+  u = u * u * (3.0 - 2.0 * u);
+  float s = 0.0;
+  for (int k = 0; k < 2; k++) s += ihash(i + float(k)) * (k == 0 ? 1.0 - u : u);
+  return s;
 }
 float fbm(float x) {
-  return 0.5 * vnoise(x) + 0.3 * vnoise(x * 2.03 + 7.1) + 0.2 * vnoise(x * 4.11 + 3.3);
+  float s = 0.0;
+  for (int k = 0; k < 3; k++) {
+    float w = k == 0 ? 0.5 : (k == 1 ? 0.3 : 0.2);
+    float m = k == 0 ? 1.0 : (k == 1 ? 2.03 : 4.11);
+    float o = k == 0 ? 0.0 : (k == 1 ? 7.1 : 3.3);
+    s += w * vnoise(x * m + o);
+  }
+  return s;
 }
 float cover(float sd) {
   return clamp(sd * uRatio + 0.5, 0.0, 1.0);
@@ -127,18 +160,22 @@ vec3 curtain(vec2 p, float hemBase, float len, float gain, float pink, float sal
   if (d < -12.0 || d > L * 1.4) return vec3(0.0);
   // Rays lean a touch and slide with the fold, so the curtain ripples sideways.
   float rx = p.x + d * 0.08 * sin(u * 3.0 + salt) + H * 0.02 * sin(u * 9.0 + drift * 4.0 + salt);
-  vec2 fine = rays(rx, 3.2, salt, 0.9);
-  vec2 mid = rays(rx, 11.0, salt + 1319.0, 0.45);
-  float broad = 0.25 + 0.75 * smoothstep(0.25, 0.75, fbm(rx / 110.0 + salt * 3.0 + drift * 6.0));
+  vec2 fine = vec2(0.0);
+  vec2 mid = vec2(0.0);
+  for (int k = 0; k < 2; k++) {
+    vec2 one = rays(rx, (k == 0 ? 3.2 : 11.0) / gFine, salt + (k == 0 ? 0.0 : 1319.0), k == 0 ? 0.9 : 0.45);
+    if (k == 0) fine = one; else mid = one;
+  }
+  float broad = 0.25 + 0.75 * smoothstep(0.25, 0.75, fbm(rx * gFine / 110.0 + salt * 3.0 + drift * 6.0));
   broad *= broad;
-  float v = d / (L * mid.y * (0.7 + 0.3 * fine.y) * uGrow + 1.0);
+  float v = d / (L * mid.y * (0.7 + 0.3 * fine.y) * gGrow + 1.0);
   // Sharp lower edge, a hot hem, then a long fade up the ray.
   // A faint scatter of light just under the hem, then nothing.
   float lower = d >= 0.0 ? 1.0 : exp(d / 7.0) * 0.6;
   float body = exp(-v * 2.0) * (1.0 - smoothstep(0.75, 1.0, v));
   float fringe = exp(-pow((v - 0.72) * 4.0, 2.0)) * 0.3 * pink;
   float strand = (0.55 * fine.x + 0.45 * mid.x * 1.3 + 0.08);
-  float I = gain * broad * strand * lower;
+  float I = gain * broad * strand * lower * gInk;
   vec3 c = mix(uCyan, uCobalt, smoothstep(0.12, 0.6, v));
   c = mix(c, uPink, smoothstep(0.45, 0.95, v) * pink);
   vec3 col = c * I * body + uPink * I * fringe;
@@ -162,10 +199,12 @@ float crestSmooth(float x) {
   return y;
 }
 
-// The crest as drawn: the smooth line plus scrub, small soft teeth of birch.
-float crestY(float x) {
+// The crest as drawn (x) and the smooth line it is cut from (y), returned
+// together because a second call to crestSmooth would be a second inlined copy.
+vec2 crestY(float x) {
   float teeth = pow(ihash(floor(x / 2.5)), 4.0) * smoothstep(0.4, 0.75, vnoise(x / 35.0));
-  return crestSmooth(x) - 1.5 - 5.0 * teeth - 2.0 * vnoise(x / 9.0);
+  float c = crestSmooth(x);
+  return vec2(c - 1.5 - 5.0 * teeth - 2.0 * vnoise(x / 9.0), c);
 }
 
 vec3 stars(vec2 p) {
@@ -187,11 +226,27 @@ vec3 stars(vec2 p) {
 
 // The aurora at p, unoccluded. Both curtains' hems hang below the crest, so
 // their rays rise from behind the mountain rather than ending in open sky.
-vec3 aurora(vec2 p) {
+//
+// The two curtains are a loop, not two calls, and so is every other repeated
+// call in this shader. GLSL has no call: the compiler inlines every one, and
+// the slide's first frame waits on that compile. Written out, the five calls
+// to this function became ten copies of the curtain and the ANGLE/D3D compile
+// took **4.1 seconds** - a dead page that ate the whole transition in and the
+// whole intro. Measured again after: see the scene's commit.
+vec3 aurora(vec2 p, float c) {
   float H = uSize.y;
-  float c = crestSmooth(p.x);
-  vec3 col = curtain(p, c + 0.1 * H, 0.45, 1.0, 0.6, uSeed.y);
-  col += curtain(p, c + 0.03 * H, 0.62, 2.4, 1.0, uSeed.x);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 2; i++) {
+    float n = float(i);
+    col += curtain(
+      p,
+      c + mix(0.1, 0.03, n) * H,
+      mix(0.45, 0.62, n),
+      mix(1.0, 2.4, n),
+      mix(0.6, 1.0, n),
+      mix(uSeed.y, uSeed.x, n)
+    );
+  }
   return col;
 }
 
@@ -201,36 +256,90 @@ float boxDist(vec2 p, vec4 r) {
 }
 
 void main() {
-  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
+  vec2 screen = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
   float H = uSize.y;
+  float W = uSize.x;
+
+  /*
+   * The intro opens among the rays and flies back out.
+   *
+   * The flight is a change of sampling, not of geometry: the picture is read
+   * about a point in the curtain, magnified by uZoom, so at uZoom = 1 this is
+   * the identity and the finished frame is exactly what it always was. The
+   * focus sits above the crest's shoulder, so at full magnification the frame
+   * holds nothing but strands - a few dozen of them, each tens of pixels wide.
+   *
+   * The stars are read at the screen point, not the magnified one. They are
+   * infinitely far away: they do not grow as the camera pulls back, and
+   * holding them still is the parallax that makes the flight read as one.
+   */
+  vec2 focus = vec2(0.35 * W, uPeak.y - 0.12 * H);
+  vec2 p = focus + (screen - focus) / uZoom;
+  gFine = pow(uZoom, 0.62);
+
+  /*
+   * The curtain is written in rather than faded up: an edge sweeps across the
+   * frame and each region lights from the hem upward as it passes, with the
+   * edge itself burning brighter than what it leaves behind.
+   */
+  float edge = uDraw * 1.34 - 0.17;
+  float ahead = edge - screen.x / W;
+  float drawn = clamp(ahead / 0.17, 0.0, 1.0);
+  gGrow = drawn;
+  gInk = drawn * (1.0 + 2.2 * exp(-pow((ahead - 0.085) / 0.07, 2.0)));
+
+  vec2 crest = crestY(p.x);
   // Sky above the crest, with a soft two-pixel edge; the mountain below is unlit.
-  float open = 1.0 - smoothstep(-1.0, 2.0, p.y - crestY(p.x));
-  vec3 light = open > 0.0 ? (stars(p) + aurora(p)) * open : vec3(0.0);
-  // Snow on the crest catches a little of the aurora: a faint rim just under the edge.
-  float under = p.y - crestY(p.x);
-  if (under > 0.0 && under < 10.0) light += aurora(vec2(p.x, crestSmooth(p.x) - 2.0)) * 0.22 * exp(-under / 2.5);
+  // Just under the crest, snow catches a little of the same light.
+  float under = p.y - crest.x;
+  float open = 1.0 - smoothstep(-1.0, 2.0, under);
+  float rim = under > 0.0 && under < 10.0 ? 0.22 * exp(-under / 2.5) : 0.0;
 
   // The lake, in the lower right past the mountain's foot: the aurora mirrored,
   // drawn out sideways into fine strands and moved by a smooth swell.
   float dy = p.y - uHorizon;
-  if (dy > 0.0) {
-    float shore = uSize.x * (0.86 - 1.2 * dy / H);
-    float lake = smoothstep(0.0, 60.0, p.x - shore) * smoothstep(0.0, 0.035 * H, dy);
-    if (lake > 0.0) {
-      float swell = sin(dy * 0.11 + uT * 0.6) * (1.5 + dy * 0.05) + (vnoise(dy * 0.045 - uT * 0.25) - 0.5) * 8.0;
-      vec2 q = vec2(p.x + swell, uHorizon - 0.14 * H - dy * 2.2);
-      float spread = 10.0 + dy * 0.25;
-      vec3 r = aurora(q) * 0.4 + aurora(q - vec2(spread, 0.0)) * 0.3 + aurora(q + vec2(spread, 0.0)) * 0.3;
-      float s = vnoise(dy * 0.55 + 2.5 * vnoise(p.x / 180.0 + uT * 0.08) + uT * 0.3);
-      float strands = 0.25 + 0.75 * smoothstep(0.3, 0.85, s);
-      light += r * strands * lake * 1.3 * exp(-dy / (0.3 * H));
+  float shore = uSize.x * (0.86 - 1.2 * dy / H);
+  float lake = dy > 0.0
+    ? smoothstep(0.0, 60.0, p.x - shore) * smoothstep(0.0, 0.035 * H, dy)
+    : 0.0;
+  float swell = sin(dy * 0.11 + uT * 0.6) * (1.5 + dy * 0.05) + (vnoise(dy * 0.045 - uT * 0.25) - 0.5) * 8.0;
+  float spread = 10.0 + dy * 0.25;
+
+  /*
+   * Every pixel needs the aurora at one point - its own in the sky, or the
+   * point on the crest whose light the snow catches - or at three points
+   * across the lake's mirror. Sky and lake are exclusive, so the samples are
+   * read in one loop that breaks after the first when there is only one. The
+   * loop is the point: a second written-out call to aurora() is a second whole
+   * copy of the curtain in the compiled program, and that compile is what the
+   * slide's first frame waits on.
+   */
+  bool wet = lake > 0.0;
+  bool sky = open > 0.0;
+  vec2 base = wet
+    ? vec2(p.x + swell, uHorizon - 0.14 * H - dy * 2.2)
+    : (sky ? p : vec2(p.x, crest.y - 2.0));
+  float across = wet ? spread : 0.0;
+  float one = wet ? 0.0 : (sky ? open : rim);
+  vec3 acc = vec3(0.0);
+  if (wet || sky || rim > 0.0) {
+    for (int i = 0; i < 3; i++) {
+      if (!wet && i > 0) break;
+      vec2 q = base + vec2((float(i) - 1.0) * across, 0.0);
+      acc += aurora(q, crestSmooth(q.x)) * (wet ? (i == 1 ? 0.4 : 0.3) : one);
     }
+  }
+  vec3 light = acc;
+  if (sky) light += stars(screen) * open;
+  if (wet) {
+    float st = vnoise(dy * 0.55 + 2.5 * vnoise(p.x / 180.0 + uT * 0.08) + uT * 0.3);
+    light *= (0.25 + 0.75 * smoothstep(0.3, 0.85, st)) * lake * 1.3 * exp(-dy / (0.3 * H));
   }
 
   // Dim only the scene's own light, in a tight soft margin round each line of type.
   float m = 1.0;
-  for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(p, uLine[i])));
-  light *= mix(0.03, 1.0, m);
+  for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(screen, uLine[i])));
+  light *= mix(mix(1.0, 0.03, uDim), 1.0, m);
 
   // Additive light, rolled off so dense rays saturate rather than clip.
   vec3 col = uNight + (1.0 - exp(-light * 1.25));
@@ -255,7 +364,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uRatio: { value: 1 },
     uSize: { value: new Vector2(width, height) },
     uT: { value: 0 },
-    uGrow: { value: 0 },
+    uDraw: { value: 0 },
+    uZoom: { value: 1 },
+    uDim: { value: 1 },
     uHorizon: { value: 0 },
     uPeak: { value: new Vector3() },
     uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
@@ -279,6 +390,30 @@ export default function closing(ctx: SceneContext): WrappedScene {
   const scene = new Scene()
   scene.add(new Mesh(geometry, material))
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+
+  /*
+   * The shader is linked off the main thread before anything is drawn with it.
+   *
+   * GLSL has no call, so every call site is a copy, and this picture asks for
+   * the aurora at up to three points: written out, the compile measured
+   * **4,091 ms** inside the slide's first `render`, with timers and animation
+   * frames dead for all of it. The transition in got two frames - one at
+   * progress 0 and one at 1 - which is the user's *"the transition to the
+   * aurora isn't working"*, and the intro had run out before a frame of it was
+   * ever shown. The loops through this shader cut that to ~300 ms; this moves
+   * the rest off the main thread, where it costs nobody anything.
+   *
+   * Until it resolves the scene draws nothing, which the host has already
+   * cleared to the slide's own ground - and which the transition's burnout is
+   * over the top of anyway. The deadline is the guarantee: if the promise
+   * never settles (no parallel-compile extension, a context loss), the scene
+   * draws on the old terms rather than not at all.
+   */
+  let ready = false
+  const done = (): void => {
+    ready = true
+  }
+  renderer.compileAsync(scene, camera).then(done, done)
 
   /*
    * The three lines' boxes, from main.css: `.wrapped__advance` centres the
@@ -343,9 +478,39 @@ export default function closing(ctx: SceneContext): WrappedScene {
     .catch(() => {})
 
   const SKIP_MS = 350
+  /** How far in the writing starts: as the move's burnout begins to thin. */
+  const DRAW_FROM = 0.1
+  /** How far in the writing is finished; the flight overlaps its last part. */
+  const DRAW_TO = 0.7
+  /** How far in the flight starts: the writing is most of the way across. */
+  const FLY_FROM = 0.55
+  /** The magnification the intro opens at: a few dozen strands fill the frame. */
+  const ZOOM = 10
+
+  const ease = (x: number): number => x * x * (3 - 2 * x)
+  const span = (x: number, a: number, b: number): number =>
+    Math.min(1, Math.max(0, (x - a) / (b - a)))
+
+  /** Past this the shader is linked whether the promise said so or not. */
+  const COMPILE_DEADLINE_MS = 700
+
   const draw = (t: number, grow = t): void => {
-    const u = Math.min(1, Math.max(0, grow / INTRO_MS))
-    uniforms.uGrow.value = 0.05 + 0.95 * u * u * (3 - 2 * u)
+    if (!ready && t < COMPILE_DEADLINE_MS) return
+    ready = true
+    const q = Math.min(1, Math.max(0, grow / INTRO_MS))
+    /*
+     * The writing starts a beat in rather than at zero. The move that brings
+     * you here burns the frame out to white for its middle half, so a sweep
+     * begun at zero would be over before there was anything to see it against;
+     * started here, the burnout thins away onto a curtain being written.
+     */
+    uniforms.uDraw.value = ease(span(q, DRAW_FROM, DRAW_TO))
+    // The pull-back is even in magnification rather than in scale, so it reads
+    // as one steady flight instead of a lunge and a crawl, and eases to rest.
+    const fly = ease(span(q, FLY_FROM, 1))
+    uniforms.uZoom.value = Math.exp(Math.log(ZOOM) * (1 - fly))
+    // Nothing is dimmed for type that is not on screen yet.
+    uniforms.uDim.value = ease(span(q, 0.85, 1))
     uniforms.uT.value = t / 1000
     renderer.render(scene, camera)
   }
