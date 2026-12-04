@@ -435,7 +435,14 @@ export default function Stage({
      * on, so a press in the load window acted on the wrong slide - usually by
      * stepping straight past a slide whose picture had not been drawn yet.
      */
-    state.introMs = 0
+    /*
+     * Infinity, not 0: `state.current` still holds the OUTGOING scene here -
+     * it is only cleared after the import below - so a guard on it alone lets
+     * the frame loop fire `onTextShow()` against a stale `startedAt` while the
+     * chunk loads. Measured at 3-7 ms after the slide change. An unreachable
+     * deadline holds the text until the build site sets the real one.
+     */
+    state.introMs = Number.POSITIVE_INFINITY
     state.introDone = false
     state.skipAsked = false
 
