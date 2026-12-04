@@ -42,6 +42,7 @@ import { listProjectsForAdmin } from '../src/main/db/projectAdmin'
 import { analytics } from '../src/main/db/analytics'
 import { backupStatus } from '../src/main/backup'
 import { TimerEngine } from '../src/main/timer'
+import { buildSheet, runStory } from './wrapped-story-check'
 
 interface Shot {
   id: string
@@ -2046,6 +2047,29 @@ app.whenReady().then(async () => {
    * several moments. Run with `--live`: a hidden window draws about one frame
    * a second, so its captures are of whatever frame happened to be drawn.
    */
+  // `--story`: the whole Wrapped story, checked slide by slide (wrapped-story-check.ts).
+  // `--sheet <story dir> <frames dir> <out.png>` lays its t3 captures beside the references.
+  const sheet = process.argv.indexOf('--sheet')
+  if (sheet !== -1) {
+    const [story, frames, out] = process.argv.slice(sheet + 1, sheet + 4).map((p) => resolve(p))
+    await buildSheet(story, frames, out)
+    app.exit(0)
+    return
+  }
+  if (process.argv.includes('--story')) {
+    const reduced = process.argv.includes('--reduced-motion')
+    const size = (arg('size') ?? '1900x1000').split('x').map(Number) as [number, number]
+    const ok = await runStory(surface(), join(__dirname, '../renderer/index.html'), outDir, {
+      size,
+      times: (arg('times') ?? '1000,10000').split(',').map(Number),
+      trips: Number(arg('trips') ?? 0),
+      reduced,
+      tag: arg('tag') ?? (reduced ? 'reduced' : String(size[0]))
+    })
+    app.exit(ok ? 0 : 1)
+    return
+  }
+
   const wrappedAt = arg('wrapped-at')
   if (wrappedAt !== null) {
     const [w, h] = (arg('size') ?? '1900x1000').split('x').map(Number)

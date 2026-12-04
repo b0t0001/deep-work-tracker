@@ -1,0 +1,590 @@
+{
+  "size": [
+    1900,
+    1000
+  ],
+  "reduced": false,
+  "total": 13,
+  "results": [
+    {
+      "index": 0,
+      "id": "hours",
+      "headline": "1,007 h",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1070,
+      "cpu": {
+        "median": 0.3,
+        "p95": 0.6,
+        "frames": 1019,
+        "syncedMedian": 3,
+        "syncedP95": 6.7
+      },
+      "hitch": {
+        "firstSceneFrameMs": 1153,
+        "longestDrawMs": 60.4
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 1.11,
+          "glyph": 10.06,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 15.62,
+          "glyph": 15.62,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 9.52,
+          "glyph": 9.52,
+          "share": 0
+        }
+      ],
+      "ground": [
+        11,
+        12,
+        16
+      ]
+    },
+    {
+      "index": 1,
+      "id": "first",
+      "headline": "PS Draft 15 Ending",
+      "errors": [],
+      "failures": [
+        "contrast .wrapped__headline 1 over 4.5% of its glyphs",
+        "contrast .wrapped__caption 1.08 over 4.5% of its glyphs"
+      ],
+      "scene": true,
+      "draws": 1166,
+      "cpu": {
+        "median": 0.3,
+        "p95": 0.6,
+        "frames": 1020,
+        "syncedMedian": 3.3,
+        "syncedP95": 4.4
+      },
+      "hitch": {
+        "firstSceneFrameMs": 292,
+        "longestDrawMs": 254.1
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 1,
+          "glyph": 1,
+          "share": 4.5
+        },
+        {
+          "sel": "caption",
+          "box": 1.03,
+          "glyph": 1.08,
+          "share": 4.5
+        },
+        {
+          "sel": "detail",
+          "box": 3.51,
+          "glyph": 4.52,
+          "share": 0
+        }
+      ],
+      "ground": [
+        11,
+        12,
+        16
+      ]
+    },
+    {
+      "index": 2,
+      "id": "projects",
+      "headline": "HW",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1200,
+      "cpu": {
+        "median": 0.4,
+        "p95": 0.8,
+        "frames": 1019,
+        "syncedMedian": 3.6,
+        "syncedP95": 4.6
+      },
+      "hitch": {
+        "firstSceneFrameMs": 52,
+        "longestDrawMs": 21.9
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 9.08,
+          "glyph": 9.08,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 2.6,
+          "glyph": 10.3,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 9.33,
+          "glyph": 9.33,
+          "share": 0
+        }
+      ],
+      "ground": [
+        11,
+        12,
+        16
+      ]
+    },
+    {
+      "index": 3,
+      "id": "newprojects",
+      "headline": "10",
+      "errors": [],
+      "failures": [
+        "contrast .wrapped__headline 2.66 over 0.6% of its glyphs"
+      ],
+      "scene": true,
+      "draws": 1181,
+      "cpu": {
+        "median": 0.4,
+        "p95": 0.9,
+        "frames": 1020,
+        "syncedMedian": 3.1,
+        "syncedP95": 4.1
+      },
+      "hitch": {
+        "firstSceneFrameMs": 232,
+        "longestDrawMs": 218.2
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 2.66,
+          "glyph": 2.66,
+          "share": 0.6
+        },
+        {
+          "sel": "caption",
+          "box": 5.04,
+          "glyph": 5.39,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 4.58,
+          "glyph": 4.9,
+          "share": 0
+        }
+      ],
+      "ground": [
+        11,
+        12,
+        16
+      ]
+    },
+    {
+      "index": 4,
+      "id": "month",
+      "headline": "January",
+      "errors": [],
+      "failures": [
+        "contrast .wrapped__headline 4.41 over 1.3% of its glyphs"
+      ],
+      "scene": true,
+      "draws": 1204,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.4,
+        "frames": 1020,
+        "syncedMedian": 2.9,
+        "syncedP95": 3.9
+      },
+      "hitch": {
+        "firstSceneFrameMs": 52,
+        "longestDrawMs": 42.2
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 4.41,
+          "glyph": 4.41,
+          "share": 1.3
+        },
+        {
+          "sel": "caption",
+          "box": 12.47,
+          "glyph": 12.89,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 6.6,
+          "glyph": 6.64,
+          "share": 0
+        }
+      ],
+      "ground": null
+    },
+    {
+      "index": 5,
+      "id": "week",
+      "headline": "49.0 h",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1201,
+      "cpu": {
+        "median": 0.3,
+        "p95": 0.5,
+        "frames": 1020,
+        "syncedMedian": 3.1,
+        "syncedP95": 4.5
+      },
+      "hitch": {
+        "firstSceneFrameMs": 71,
+        "longestDrawMs": 44.7
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 9.37,
+          "glyph": 10.07,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 18.32,
+          "glyph": 18.43,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 10.15,
+          "glyph": 10.19,
+          "share": 0
+        }
+      ],
+      "ground": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "index": 6,
+      "id": "bigday",
+      "headline": "15.0 h",
+      "errors": [],
+      "failures": [
+        "contrast .wrapped__headline 1 over 10.6% of its glyphs",
+        "contrast .wrapped__caption 1.04 over 0.1% of its glyphs"
+      ],
+      "scene": true,
+      "draws": 1045,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.4,
+        "frames": 1020,
+        "syncedMedian": 2.8,
+        "syncedP95": 3.8
+      },
+      "hitch": {
+        "firstSceneFrameMs": 1350,
+        "longestDrawMs": 11.3
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 1,
+          "glyph": 1,
+          "share": 10.6
+        },
+        {
+          "sel": "caption",
+          "box": 1,
+          "glyph": 1.04,
+          "share": 0.1
+        },
+        {
+          "sel": "detail",
+          "box": 7.03,
+          "glyph": 7.18,
+          "share": 0
+        }
+      ],
+      "ground": null
+    },
+    {
+      "index": 7,
+      "id": "streak",
+      "headline": "34",
+      "errors": [],
+      "failures": [
+        "contrast .wrapped__headline 4.26 over 0.1% of its glyphs"
+      ],
+      "scene": true,
+      "draws": 233,
+      "cpu": {
+        "median": 1.5,
+        "p95": 9.2,
+        "frames": 85,
+        "syncedMedian": 29.2,
+        "syncedP95": 531.2
+      },
+      "hitch": {
+        "firstSceneFrameMs": 220,
+        "longestDrawMs": 78.7
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 4.26,
+          "glyph": 4.26,
+          "share": 0.1
+        },
+        {
+          "sel": "caption",
+          "box": 4.97,
+          "glyph": 4.97,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 4.61,
+          "glyph": 4.61,
+          "share": 0
+        }
+      ],
+      "ground": [
+        11,
+        12,
+        16
+      ]
+    },
+    {
+      "index": 8,
+      "id": "output",
+      "headline": "97,679",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1190,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.4,
+        "frames": 1021,
+        "syncedMedian": 2.9,
+        "syncedP95": 3.8
+      },
+      "hitch": {
+        "firstSceneFrameMs": 92,
+        "longestDrawMs": 61.6
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 2.93,
+          "glyph": 4.89,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 8.05,
+          "glyph": 8.05,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 6.72,
+          "glyph": 6.72,
+          "share": 0
+        }
+      ],
+      "ground": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "index": 9,
+      "id": "course",
+      "headline": "MATH 1410",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1105,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.5,
+        "frames": 1000,
+        "syncedMedian": 7.5,
+        "syncedP95": 8.6
+      },
+      "hitch": {
+        "firstSceneFrameMs": 31,
+        "longestDrawMs": 525.7
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 4.93,
+          "glyph": 7.22,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 14.81,
+          "glyph": 14.94,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 7.18,
+          "glyph": 7.18,
+          "share": 0
+        }
+      ],
+      "ground": null
+    },
+    {
+      "index": 10,
+      "id": "timer",
+      "headline": "60 min",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1178,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.4,
+        "frames": 1020,
+        "syncedMedian": 2.9,
+        "syncedP95": 5.4
+      },
+      "hitch": {
+        "firstSceneFrameMs": 151,
+        "longestDrawMs": 47.8
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 10.92,
+          "glyph": 11.53,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 13.32,
+          "glyph": 13.32,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 7.45,
+          "glyph": 9,
+          "share": 0
+        }
+      ],
+      "ground": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "index": 11,
+      "id": "equivalent",
+      "headline": "125.9",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1186,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.5,
+        "frames": 1020,
+        "syncedMedian": 3.9,
+        "syncedP95": 4.8
+      },
+      "hitch": {
+        "firstSceneFrameMs": 167,
+        "longestDrawMs": 86.2
+      },
+      "contrast": [],
+      "ground": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "index": 12,
+      "id": "closing",
+      "headline": "1,007 h",
+      "errors": [],
+      "failures": [],
+      "scene": true,
+      "draws": 1204,
+      "cpu": {
+        "median": 0.2,
+        "p95": 0.4,
+        "frames": 1020,
+        "syncedMedian": 4.5,
+        "syncedP95": 5.8
+      },
+      "hitch": {
+        "firstSceneFrameMs": 30,
+        "longestDrawMs": 10.5
+      },
+      "contrast": [
+        {
+          "sel": "headline",
+          "box": 5.78,
+          "glyph": 5.78,
+          "share": 0
+        },
+        {
+          "sel": "caption",
+          "box": 17.51,
+          "glyph": 17.51,
+          "share": 0
+        },
+        {
+          "sel": "detail",
+          "box": 9.98,
+          "glyph": 9.98,
+          "share": 0
+        }
+      ],
+      "ground": [
+        12,
+        13,
+        17
+      ]
+    }
+  ],
+  "groundOk": false,
+  "leak": {
+    "heapMBBefore": 18,
+    "heapMBAfter": 19.5,
+    "heapMBEvery5Trips": "19.7 19.7 20.4",
+    "buffersBefore": 8,
+    "buffersAfter": 8,
+    "texturesBefore": 11,
+    "texturesAfter": 11,
+    "programsBefore": 3,
+    "programsAfter": 3,
+    "ok": false,
+    "trailingErrors": 0
+  }
+}
