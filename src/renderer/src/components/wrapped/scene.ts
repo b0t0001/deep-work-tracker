@@ -11,7 +11,7 @@
  *   falls back to `scenes/output.ts`.
  * - `transitions/<name>.ts` - how the camera gets from one slide to the next.
  *   A scene names the transition that brings you *to* it with `transitionIn`;
- *   absent, it is `warp`.
+ *   absent, it is `match`.
  *
  * Every module default-exports a factory. They are loaded lazily, so three.js
  * and the scenes stay out of every window but the dashboard's Analytics tab.
@@ -119,9 +119,9 @@ export async function loadScene(slide: Slide, unitKey?: string): Promise<SceneMo
   return null
 }
 
-/** A transition by name, falling back to `warp`, then to none (a cut). */
-export async function loadTransition(name = 'warp'): Promise<TransitionFactory | null> {
+/** A transition by name, falling back to `match`, then to none (a cut). */
+export async function loadTransition(name = 'match'): Promise<TransitionFactory | null> {
   const load =
-    transitionModules[`./transitions/${name}.ts`] ?? transitionModules['./transitions/warp.ts']
+    transitionModules[`./transitions/${name}.ts`] ?? transitionModules['./transitions/match.ts']
   return load ? (await load()).default : null
 }
