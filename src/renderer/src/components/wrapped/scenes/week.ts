@@ -14,14 +14,18 @@
  * Motion: the playhead sweeps the year and the strands rise behind it, the
  * ridges lighting a beat later one by one; it glides back to the peak
  * and parks there, and the peak flashes yellow. Then the waterfall flows
- * slowly back and the strands breathe. The ridges are dimmed over a wide soft
- * margin round the text box, the front over a tight one, so the text sits
- * on the night ground.
+ * slowly back and the strands breathe. The ridges are drawn far to near, each
+ * with its underside filled in the ground colour, so nearer ones hide farther
+ * ones as in Unknown Pleasures.
+ *
+ * The text is measured line by line (`textLines`, main.css's sizes); light is
+ * dimmed only on each line and a tight margin, and the ridges keep right of
+ * the text block. `ctx.textBox` is the fallback when measuring fails.
  *
  * Everything is drawn in device pixels by three draw calls (strands, dots,
  * labels) and positioned in the vertex shader, so a frame costs a handful of
  * uniform writes. Labels are canvas textures at device resolution, placed on
- * whole pixels, and never inside `ctx.textBox`.
+ * whole pixels, and never on a text line.
  */
 import {
   BufferAttribute,
@@ -35,11 +39,16 @@ import {
   Points,
   Scene,
   ShaderMaterial,
+  Vector4,
   AdditiveBlending,
   NormalBlending,
-  DoubleSide
+  DoubleSide,
+  CustomBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor
 } from 'three'
-import { labelLeft, weekLayout } from '@shared/wrappedScenes/week'
+import { MAX_LINES, labelLeft, textLines, weekLayout } from '@shared/wrappedScenes/week'
+import type { TextRect } from '@shared/wrappedScenes/week'
 import type { SceneFactory } from '../scene'
 import { shaderColor } from '../kitC'
 
@@ -57,8 +66,13 @@ const RIDGE = 1.5
 const FLOW = 0.75
 /** The farthest ridge's scale toward the vanishing point. */
 const FAR_INV = 0.14
-/** The soft margin, CSS px, over which light is dimmed toward the text box. */
+/** The soft margin, CSS px, over which light is dimmed toward a text line. */
 const MARGIN = 14
+/** The ridges' wider margin, so they fade into the text rather than stop. */
+const RIDGE_MARGIN = 36
+/** The peak's bloom: dots thrown off when the playhead parks. */
+const BLOOM_DOTS = 320
+const BLOOM_MS = 620
 const RESIZE_DEBOUNCE_MS = 160
 
 const COMMON = /* glsl */ `
@@ -66,7 +80,9 @@ uniform vec2 uDev;      // drawing buffer, device px
 uniform float uPr;
 uniform vec4 uLay;      // x0, x1, axis y, amplitude (CSS px)
 uniform vec4 uPlay;     // playhead x, dot y, tail y (CSS px), intro clock ms
-uniform vec4 uBox;      // text box l, t, r, b (CSS px)
+uniform vec4 uKeep[${MAX_LINES}]; // text lines l, t, r, b (CSS px)
+uniform float uKeepN;
+uniform vec4 uBlock;    // the text block, down to the waveform: the ridges stay right of it
 uniform float uHold;    // seconds into the hold
 uniform float uParked;
 uniform float uFlash;
@@ -94,12 +110,22 @@ vec4 toClip(vec2 dev) {
 `
 
 const MASK = /* glsl */ `
-/* Light is dimmed to nothing inside the text box, over a tight soft margin. */
+/* Light is dimmed to nothing on each text line, over a soft margin. */
 float textMask(float margin) {
   vec2 p = vec2(gl_FragCoord.x, uDev.y - gl_FragCoord.y) / uPr;
-  vec2 q = max(uBox.xy - p, p - uBox.zw);
-  float d = length(max(q, 0.0));
-  return smoothstep(0.0, margin, d);
+  float m = 1.0;
+  for (int i = 0; i < ${MAX_LINES}; i++) {
+    if (float(i) >= uKeepN) break;
+    vec4 k = uKeep[i];
+    vec2 q = max(k.xy - p, p - k.zw);
+    m = min(m, smoothstep(0.0, margin, length(max(q, 0.0))));
+  }
+  return m;
+}
+float blockMask(float margin) {
+  vec2 p = vec2(gl_FragCoord.x, uDev.y - gl_FragCoord.y) / uPr;
+  vec2 q = max(uBlock.xy - p, p - uBlock.zw);
+  return smoothstep(0.0, margin, length(max(q, 0.0)));
 }
 `
 
@@ -111,8 +137,11 @@ uniform float uScroll;
 uniform float uHead;    // playhead's own light
 uniform float uPeakN;   // the peak's x, 0-1 across the chart (-1 for none)
 attribute vec4 aA;      // x and height at each end, 0-1
-attribute vec4 aB;      // layer (-1 playhead, 0 front, 1.. ridges), year position, peak, seed
+uniform vec3 uNight;
+attribute vec4 aB;      // layer (-1 playhead, 0 front, 1.. ridges), year position, peak or fill, seed
 varying vec3 vCol;
+varying float vFill;
+varying float vRidge;
 varying float vDx;
 varying float vAlong;
 varying float vHalf;
@@ -129,6 +158,8 @@ void main() {
   vec3 col;
   float sigma = 0.62;
   vMargin = ${MARGIN.toFixed(1)};
+  vFill = 0.0;
+  vRidge = step(0.5, layer);
   if (layer < -0.5) {
     pa = vec2(uPlay.x, uPlay.y);
     pb = vec2(uPlay.x, uPlay.z);
@@ -146,7 +177,7 @@ void main() {
     float gain = (0.2 + 0.8 * g) * (1.0 + 1.4 * head);
     if (peak) {
       col = mix(col, uYellow, uParked);
-      gain *= 1.0 + 1.6 * uFlash;
+      gain *= 1.0 + 2.6 * uFlash;
     }
     col *= gain;
   } else {
@@ -165,15 +196,29 @@ void main() {
     float lift = uLay.w * ${RIDGE.toFixed(2)} * vary;
     pa = uVP + (vec2(xa, uLay.z - aA.y * lift * ga) - uVP) * inv;
     pb = uVP + (vec2(xb, uLay.z - aA.w * lift * gb) - uVP) * inv;
+    float fade = smoothstep(0.0, 0.06, u);
+    if (peak) {
+      /* The ridge's underside, in the ground colour, drawn before its line
+         and after every farther ridge: nearer ridges hide farther ones. */
+      vec2 corner = position.x < 0.0 ? pa : pb;
+      float bx = position.x < 0.0 ? xa : xb;
+      vec2 base = uVP + (vec2(bx, uLay.z) - uVP) * inv + vec2(0.0, 1.0);
+      vFill = fade;
+      vCol = uNight;
+      gl_Position = toClip(mix(base, corner, position.y * 0.5 + 0.5) * uPr);
+      return;
+    }
     float xm = (aA.x + aA.z) * 0.5;
     col = mix(yearHue(aB.y), uCobalt, u * 0.45);
     if (uPeakN >= 0.0) {
-      float near = (xm - uPeakN) * 60.0;
-      col = mix(col, uYellow, uParked * 0.9 * exp(-near * near));
+      float near = (xm - uPeakN) * 45.0;
+      float column = uParked * exp(-near * near);
+      col = mix(col, uYellow * 1.25, column);
+      col *= 1.0 + 0.6 * column;
     }
-    col *= smoothstep(0.0, 0.06, u) * pow(1.0 - u, 1.3) * 0.8 * step(0.001, max(ga, gb));
+    col *= fade * pow(1.0 - u, 1.1) * 0.85 * step(0.001, max(ga, gb));
     sigma = 0.65;
-    vMargin = 110.0;
+    vMargin = ${RIDGE_MARGIN.toFixed(1)};
   }
   vec2 a = pa * uPr;
   vec2 b = pb * uPr;
@@ -205,19 +250,28 @@ varying float vAlong;
 varying float vHalf;
 varying float vSigma;
 varying float vMargin;
+varying float vFill;
+varying float vRidge;
 void main() {
+  if (vFill > 0.0) {
+    gl_FragColor = vec4(vCol * vFill, vFill);
+    return;
+  }
   float core = exp(-vDx * vDx / (2.0 * vSigma * vSigma));
   float halo = exp(-vDx * vDx / 10.0) * 0.2;
   float ends = clamp(vHalf - abs(vAlong) + 0.5, 0.0, 1.0);
   float hot = max(vCol.r, max(vCol.g, vCol.b));
   vec3 rgb = vCol * (core + halo) + vec3(core * core * 0.22 * hot);
-  gl_FragColor = vec4(rgb * ends * textMask(vMargin), 1.0);
+  float mask = vRidge > 0.5 ? blockMask(vMargin) : textMask(vMargin);
+  gl_FragColor = vec4(rgb * ends * mask, 0.0);
 }
 `
 
 const DOT_VERT = /* glsl */ `
 ${COMMON}
 uniform float uHead;
+uniform float uBloomT;  // ms since the playhead parked, -1 before
+uniform float uPeakX;   // CSS px
 attribute vec4 aP;      // x 0-1, y in amplitudes from the axis, size (device px), kind
 attribute vec4 aQ;      // year position, alpha, seed, peak
 varying vec3 vCol;
@@ -237,9 +291,18 @@ void main() {
     col = yearHue(aQ.x);
     if (aQ.w > 0.5) col = mix(col, uYellow, uParked) * (1.0 + 1.2 * uFlash);
     col *= aQ.y * twinkle * g;
-  } else {
+  } else if (kind < 2.5) {
     c = uPlay.xy;
     col = uYellow * uHead * (1.0 + 0.12 * sin(uHold * 1.6));
+  } else {
+    /* The bloom: aP.xy is a direction, aQ.x a speed, thrown from the peak. */
+    float t = uBloomT;
+    float out1 = 1.0 - exp(-max(t, 0.0) / 170.0);
+    c = vec2(uPeakX, uLay.z + aQ.z * uLay.w) + aP.xy * aQ.x * uLay.w * 0.85 * out1;
+    float life = step(0.0, t) * exp(-max(t, 0.0) / 230.0)
+      * (1.0 - smoothstep(${(BLOOM_MS - 220).toFixed(1)}, ${BLOOM_MS.toFixed(1)}, t));
+    col = mix(uYellow, vec3(1.0), 0.35 * aQ.y) * life * (1.0 + 1.5 * aQ.y);
+    size *= 1.0 + 0.6 * (1.0 - out1);
   }
   vec2 dev = c * uPr;
   if (kind < 0.5) dev = floor(dev) + 0.5;
@@ -317,7 +380,11 @@ const week: SceneFactory = (ctx) => {
     uPr: { value: 1 },
     uLay: { value: [0, 1, 0, 1] },
     uPlay: { value: [0, 0, 0, 0] },
-    uBox: { value: [0, 0, 0, 0] },
+    uKeep: { value: Array.from({ length: MAX_LINES }, () => new Vector4()) },
+    uKeepN: { value: 0 },
+    uBlock: { value: new Vector4() },
+    uBloomT: { value: -1 },
+    uPeakX: { value: 0 },
     uHold: { value: 0 },
     uParked: { value: 0 },
     uFlash: { value: 0 },
@@ -334,12 +401,17 @@ const week: SceneFactory = (ctx) => {
       uVP: { value: [0, 0] },
       uDepth: { value: [0.8, FAR_INV] },
       uPeakN: { value: -1 },
-      uScroll: { value: 0 }
+      uScroll: { value: 0 },
+      uNight: { value: shaderColor(hues.night) }
     },
     vertexShader: STRAND_VERT,
     fragmentShader: STRAND_FRAG,
     side: DoubleSide,
-    blending: AdditiveBlending,
+    /* Premultiplied: a line writes alpha 0 and adds light; a ridge's
+       underside writes alpha 1 and replaces what is behind it. */
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor,
     depthTest: false,
     depthWrite: false,
     transparent: true
@@ -387,8 +459,17 @@ const week: SceneFactory = (ctx) => {
     m.frustumCulled = false
     scene.add(m)
   }
+  dots.renderOrder = 1
   monthsQuad.renderOrder = 2
   peakQuad.renderOrder = 2
+
+  const measureCanvas = document.createElement('canvas').getContext('2d')
+  const widthOf = (text: string, font: string): number => {
+    if (measureCanvas === null) return NaN
+    measureCanvas.font = font
+    return measureCanvas.measureText(text).width
+  }
+  let keeps: TextRect[] = []
 
   /* Layout in CSS px, recomputed on every resize (cheap arithmetic). */
   const lay = { x0: 0, x1: 1, step: 1, axis: 0, amp: 1, dotY: 0, tailY: 0, monthY: 0 }
@@ -401,21 +482,35 @@ const week: SceneFactory = (ctx) => {
     lay.x0 = width * 0.06
     lay.x1 = width * 0.94
     lay.step = (lay.x1 - lay.x0) / Math.max(1, n)
-    const boxBottom = textBox.bottom * height
-    lay.dotY = boxBottom + 18
-    const waveTop = lay.dotY + 12
-    const floor = height - 64 - 24
-    lay.amp = Math.min(height * 0.14, Math.max(14, (floor - waveTop - 10) / 2))
-    lay.axis = waveTop + lay.amp
-    lay.tailY = lay.axis + lay.amp + 12
-    lay.monthY = lay.axis + lay.amp + 22
-    common.uLay.value = [lay.x0, lay.x1, lay.axis, lay.amp]
-    common.uBox.value = [
-      textBox.left * width,
-      textBox.top * height,
-      textBox.right * width,
-      textBox.bottom * height
+    /* The text's measured lines, or the whole text box if they cannot be. */
+    keeps = textLines(ctx.slide, width, height, widthOf) ?? [
+      {
+        l: textBox.left * width,
+        t: textBox.top * height,
+        r: textBox.right * width,
+        b: textBox.bottom * height
+      }
     ]
+    keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
+    common.uKeepN.value = keeps.length
+    const textBottom = Math.max(...keeps.map((k) => k.b))
+    /* The waveform's band runs from just under the text to above the month
+       row, about the frame's 0.2 H at its tallest. */
+    lay.monthY = height - 64 - 14
+    const bottom = lay.monthY - 20
+    const top = textBottom + 40
+    lay.amp = Math.max(14, Math.min(height * 0.1, (bottom - top) / 2))
+    lay.axis = bottom - lay.amp
+    lay.dotY = Math.max(textBottom + 14, lay.axis - lay.amp - 22)
+    lay.tailY = lay.axis + lay.amp + 10
+    // One clean edge for the ridges: the text block's right, down to the wave.
+    common.uBlock.value.set(
+      Math.min(...keeps.map((k) => k.l)) - 200,
+      Math.min(...keeps.map((k) => k.t)) - 200,
+      Math.max(...keeps.map((k) => k.r)),
+      lay.axis - lay.amp
+    )
+    common.uLay.value = [lay.x0, lay.x1, lay.axis, lay.amp]
     /* The ridges recede to the upper right. The nearest stands on a baseline
        just clear of the front trace, so the chart itself is never overdrawn. */
     const vp = [width * 0.88, height * -0.1]
@@ -423,6 +518,7 @@ const week: SceneFactory = (ctx) => {
     strandMat.uniforms.uVP.value = vp
     strandMat.uniforms.uDepth.value = [near, FAR_INV]
     strandMat.uniforms.uPeakN.value = data.peak >= 0 && n > 0 ? (data.peak + 0.5) / n : -1
+    common.uPeakX.value = data.peak >= 0 ? peakX() : 0
   }
 
   const peakX = (): number => lay.x0 + (data.peak + 0.5) * lay.step
@@ -441,6 +537,7 @@ const week: SceneFactory = (ctx) => {
       a.push(xa, ha, xb, hb)
       b.push(...b4)
     }
+    const front: [number, number, number, number, number[]][] = []
     data.envelope.forEach((env, i) => {
       const centre = (i + 0.5) * lay.step
       const t = n > 1 ? i / (n - 1) : 0.5
@@ -451,7 +548,7 @@ const week: SceneFactory = (ctx) => {
         const off = (j - (k - 1) / 2) * ((lay.step * 0.62) / k)
         const x = (centre + off) / span
         const h = env * bell * (0.82 + 0.18 * random())
-        push(x, h, x, h, [0, t, peak, random()])
+        front.push([x, h, x, h, [0, t, peak, random()]])
       }
     })
     /* The ridges: the envelope through the week centres, Catmull-Rom so a
@@ -470,13 +567,17 @@ const week: SceneFactory = (ctx) => {
       return Math.max(0, v)
     }
     const SUB = 4
-    for (let s = 0; s < (n - 1) * SUB; s++) {
-      const pa = s / SUB
-      const pb = (s + 1) / SUB
-      const t = n > 1 ? (pa + pb) / 2 / (n - 1) : 0.5
-      for (let l = 1; l <= LAYERS; l++)
-        push((pa + 0.5) / n, along(pa), (pb + 0.5) / n, along(pb), [l, t, 0, 0])
-    }
+    /* Farthest ridge first, and each ridge's underside before its line:
+       instances draw in order, so nearer ridges hide farther ones. */
+    for (let l = LAYERS; l >= 1; l--)
+      for (const fill of [1, 0])
+        for (let s = 0; s < (n - 1) * SUB; s++) {
+          const pa = s / SUB
+          const pb = (s + 1) / SUB
+          const t = n > 1 ? (pa + pb) / 2 / (n - 1) : 0.5
+          push((pa + 0.5) / n, along(pa), (pb + 0.5) / n, along(pb), [l, t, fill, 0])
+        }
+    for (const f of front) push(...f)
     if (n > 0) push(0, 0, 0, 0, [-1, 0, 0, 0])
     const geo = new InstancedBufferGeometry()
     geo.setIndex([0, 1, 2, 0, 2, 3])
@@ -519,7 +620,20 @@ const week: SceneFactory = (ctx) => {
         ])
       }
     })
-    if (data.peak >= 0) dot(0, 0, 9 * Math.max(1, pr * 0.8), 2, [0, 1, 0, 0])
+    if (data.peak >= 0) {
+      dot(0, 0, 9 * Math.max(1, pr * 0.8), 2, [0, 1, 0, 0])
+      const env = data.envelope[data.peak]
+      for (let d = 0; d < BLOOM_DOTS; d++) {
+        const a = random() * Math.PI * 2
+        // Wider than tall, like the strands' own spread.
+        dot(Math.cos(a) * 1.4, Math.sin(a), (2.2 + 2.2 * random()) * Math.max(1, pr * 0.8), 3, [
+          0.25 + Math.pow(random(), 0.7),
+          random(),
+          (random() * 2 - 1) * env,
+          0
+        ])
+      }
+    }
     const dotGeo = new BufferGeometry()
     dotGeo.setAttribute('aP', new BufferAttribute(new Float32Array(p), 4))
     dotGeo.setAttribute('aQ', new BufferAttribute(new Float32Array(q), 4))
@@ -602,6 +716,15 @@ const week: SceneFactory = (ctx) => {
 
   layout()
   build()
+  let alive = true
+  // Archivo may arrive after the first measure: measure and lay out again with it.
+  Promise.all([500, 600, 700, 900].map((w) => document.fonts?.load(`${w} 24px Archivo`)))
+    .then(() => {
+      if (!alive) return
+      layout()
+      build()
+    })
+    .catch(() => {})
 
   /* The clock: `te` is the slide's time, pushed past the intro by a skip. */
   let shift = 0
@@ -632,6 +755,7 @@ const week: SceneFactory = (ctx) => {
     common.uParked.value = parked
     common.uFlash.value = flash
     common.uHead.value = head
+    common.uBloomT.value = data.peak >= 0 && te >= PARK_MS ? te - PARK_MS : -1
     strandMat.uniforms.uScroll.value = (FLOW * hold * hold) / (hold + 1.5)
     monthsMat.uniforms.uAlpha.value = pending ? 0 : smooth(200, 900, te)
     peakMat.uniforms.uAlpha.value = pending ? 0 : parked
@@ -665,6 +789,7 @@ const week: SceneFactory = (ctx) => {
       }, RESIZE_DEBOUNCE_MS)
     },
     dispose(): void {
+      alive = false
       if (timer !== null) clearTimeout(timer)
       strands.geometry.dispose()
       dots.geometry.dispose()

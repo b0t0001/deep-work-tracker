@@ -1,7 +1,7 @@
 /**
  * npx esbuild scripts/wrapped-week-check.ts --bundle --platform=node --format=esm --outfile=out/checks/week.mjs && node out/checks/week.mjs
  */
-import { labelLeft, weekLayout } from '../src/shared/wrappedScenes/week'
+import { MAX_LINES, labelLeft, textLines, weekLayout } from '../src/shared/wrappedScenes/week'
 
 let bad = 0
 const ok = (c: boolean, m: string): void => {
@@ -57,6 +57,34 @@ ok(junk.months.length === 0 && junk.peak === 0, 'unparseable label: no month, st
 
 ok(labelLeft(100, 40, 10, 1000) === 110, 'label right of the playhead')
 ok(labelLeft(980, 40, 10, 1000) === 930, 'label flips left at the edge')
+
+// A fake measure: 0.55 em a character, read from the font's px size.
+const fake = (text: string, font: string): number =>
+  text.length * 0.55 * parseFloat(font.split(' ')[1])
+const slide = {
+  headline: '49.0 h',
+  caption: 'was your biggest week',
+  detail: 'the week of 01/12, against 21.0 h'
+}
+const lines = textLines(slide, 1600, 900, fake)
+ok(lines !== null && lines.length === 3, 'three lines measured')
+if (lines !== null) {
+  ok(
+    lines.every((k, i) => i === 0 || k.t >= lines[i - 1].t),
+    'lines run downward'
+  )
+  ok(
+    lines[0].l === 96 && lines.every((k) => k.r > k.l && k.r < 1600 * 0.66),
+    'inside the box width'
+  )
+  ok(lines[2].b < 900 * 0.71, 'bottom above the box bottom')
+}
+ok(textLines({ headline: '', caption: '' }, 1600, 900, fake) === null, 'no text: null')
+ok(textLines(slide, 1600, 900, () => NaN) === null, 'unmeasurable: null')
+const long = textLines({ headline: 'x', caption: 'word '.repeat(400).trim() }, 1600, 900, fake)
+ok(long === null, `more than ${MAX_LINES} lines: null (falls back to the box)`)
+const tiny = textLines({ headline: '1 h', caption: 'a' }, 300, 200, fake)
+ok(tiny !== null && tiny.length === 2, 'tiny window still measures')
 
 console.log(bad === 0 ? 'all passed' : `${bad} failed`)
 process.exit(bad === 0 ? 0 : 1)

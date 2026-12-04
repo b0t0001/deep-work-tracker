@@ -60,3 +60,81 @@ export function weekLayout(bars: readonly ChartBar[], year: number): WeekLayout 
 export function labelLeft(x: number, labelWidth: number, gap: number, limit: number): number {
   return x + gap + labelWidth <= limit ? x + gap : x - gap - labelWidth
 }
+
+/** A text line's rectangle in CSS px, with a margin to its right. */
+export interface TextRect {
+  l: number
+  t: number
+  r: number
+  b: number
+}
+
+/**
+ * Where the slide's text lines actually are, as main.css sets them - the same
+ * reading as the projects scene: `.wrapped__advance` pads
+ * clamp(28px, 6vw, 120px) and centres the block between the bars and the
+ * footer; headline, caption and detail take their clamp() sizes and line
+ * heights. Letter-spacing is negative and left out, so a measure errs wide.
+ * Each rect is the line plus 2.5% W to its right and 1.2% H above and below;
+ * null when anything cannot be measured, so the caller falls back to the box.
+ */
+export function textLines(
+  text: { headline: string; caption: string; detail?: string },
+  W: number,
+  H: number,
+  measure: (text: string, font: string) => number
+): TextRect[] | null {
+  const clamp = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+  const vw = W / 100
+  const pad = clamp(28, 6 * vw, 120)
+  const maxW = Math.max(1, Math.min(1100, W - 2 * pad))
+  const long = text.headline.length > 12
+  const blocks = [
+    {
+      text: text.headline,
+      weight: 900,
+      size: long ? clamp(40, 6 * vw, 104) : clamp(56, 10.5 * vw, 184),
+      lh: long ? 0.95 : 0.88,
+      gap: 0
+    },
+    { text: text.caption, weight: 600, size: clamp(19, 2.3 * vw, 40), lh: 1.15, gap: 10 },
+    { text: text.detail ?? '', weight: 500, size: clamp(13, 1.1 * vw, 18), lh: 1.3, gap: 18 }
+  ].filter((x) => x.text !== '')
+  const lines: { w: number; h: number; gap: number }[] = []
+  for (const blk of blocks) {
+    const font = `${blk.weight} ${blk.size}px Archivo, system-ui, sans-serif`
+    let line = ''
+    let first = true
+    const push = (s: string): void => {
+      lines.push({ w: measure(s, font), h: blk.size * blk.lh, gap: first ? blk.gap : 0 })
+      first = false
+    }
+    for (const word of blk.text.split(' ')) {
+      const next = line === '' ? word : `${line} ${word}`
+      if (line !== '' && measure(next, font) > maxW) {
+        push(line)
+        line = word
+      } else line = next
+    }
+    push(line)
+  }
+  if (lines.length === 0 || lines.length > MAX_LINES) return null
+  if (!lines.every((x) => Number.isFinite(x.w) && Number.isFinite(x.h))) return null
+  const total = lines.reduce((s, x) => s + x.h + x.gap, 0)
+  // Bars above about 18px, footer below about 65px.
+  let y = (18 + H - 65) / 2 - total / 2
+  return lines.map((x) => {
+    y += x.gap
+    const k = {
+      l: pad,
+      t: y - 0.012 * H,
+      r: pad + Math.min(x.w, maxW) + 0.025 * W,
+      b: y + x.h + 0.012 * H
+    }
+    y += x.h
+    return k
+  })
+}
+
+/** The most lines `textLines` reports; the shader holds this many rects. */
+export const MAX_LINES = 6
