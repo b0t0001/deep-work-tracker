@@ -30,7 +30,9 @@ import type { SceneContext, WrappedScene } from '../scene'
 const LH = 900
 const T_IN = 0.15
 const T_LOOPS = 0.75
-const LOOP_S = 0.165
+const LOOP_BASE_S = 0.165
+/** Longest the loops may take in all, so a 365-day streak is not a minute-long intro. */
+const LOOPS_MAX_S = 6
 const G = 950
 const DRAG = 0.95
 const DT = 1 / 60
@@ -97,7 +99,8 @@ function canvas2d(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCont
 export default function streakScene(context: SceneContext): WrappedScene {
   const { renderer, palette } = context
   const HOURS = streakDays(context.slide.chart)
-  const MEAN_H = HOURS.length > 0 ? HOURS.reduce((a, b) => a + b, 0) / HOURS.length : 1
+  const MEAN_H = HOURS.reduce((a, b) => a + b, 0) / HOURS.length || 1
+  const LOOP_S = Math.min(LOOP_BASE_S, LOOPS_MAX_S / Math.max(1, HOURS.length))
   const T_BURST = T_LOOPS + HOURS.length * LOOP_S + 0.05
 
   // Colours: tints and shades of the palette's orange and yellow, burning to white.
@@ -403,7 +406,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
         v,
         a0: rnd() * 6.283,
         b: 0.42 + 0.58 * Math.sqrt(h / 12),
-        sparks: Math.round(14 + (50 * h) / MEAN_H),
+        sparks: Math.max(1, Math.round((14 + (50 * h) / MEAN_H) * (LOOP_S / LOOP_BASE_S))), // same spark rate however many days
         dir: i % 3 === 2 ? -1 : 1
       }
     })
@@ -772,7 +775,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
     renderer.render(quad, camera)
   }
 
-  /** Advance the burn to `target` seconds, painting only the last step. */
+  /** Advance the burn to `target` seconds, stepping at a fixed rate, at most MAX_STEPS a frame. */
   function advance(target: number): void {
     let n = 0
     while (simT + DT <= target && n < MAX_STEPS) {
@@ -780,6 +783,33 @@ export default function streakScene(context: SceneContext): WrappedScene {
       n++
       step(DT, true)
     }
+  }
+
+  /** Step to `end` at once. Reading a pixel back every 30 steps stops the canvases queueing thousands of draws. */
+  function replay(end: number): void {
+    let n = 0
+    while (simT + DT <= end) {
+      simT += DT
+      step(DT, true)
+      if (++n % 30 === 0) {
+        ax.getImageData(0, 0, 1, 1)
+        lx.getImageData(0, 0, 1, 1)
+      }
+    }
+  }
+
+  let pending: [number, number] | null = null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function flush(): void {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (pending === null) return
+    const [width, height] = pending
+    pending = null
+    const was = simT
+    build(width, height)
+    // the same burn again, up to where it was
+    replay(was)
   }
 
   build(context.width, context.height)
@@ -794,24 +824,21 @@ export default function streakScene(context: SceneContext): WrappedScene {
       draw()
     },
     still(): void {
+      flush()
       // the finished state: the orb held, embers dropping
       const end = T_BURST + 3.4
-      while (simT < end) {
-        simT += DT
-        step(DT, true)
-      }
+      replay(end)
       draw()
     },
     resize(width: number, height: number): void {
-      const was = simT
-      build(width, height)
-      // the same burn again, up to where it was
-      while (simT + DT <= was) {
-        simT += DT
-        step(DT, true)
-      }
+      // The rebuild redraws the rock per pixel and replays the burn, so wait for a drag to settle;
+      // until then the last frame stays on screen, stretched by the quad.
+      pending = [width, height]
+      if (timer !== undefined) clearTimeout(timer)
+      timer = setTimeout(flush, 150)
     },
     dispose(): void {
+      if (timer !== undefined) clearTimeout(timer)
       texture.dispose()
       material.dispose()
       geometry.dispose()
