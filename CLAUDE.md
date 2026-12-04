@@ -2961,6 +2961,18 @@ than no spec.
   `wrapped-story-check` reports it as GROUND on every run, so it cannot be
   forgotten - and that is the only thing standing between the story check and
   a clean pass.
+- **`wrapped-story-check` reports LEAK on every run, and no GL object leaks.**
+  Over 20 Back/Next trips the JS heap rises about 1.5-2 MB while buffers,
+  textures and programs are identical before and after: 18.0 -> 19.5 MB on the
+  run that first landed the check, 18.2 -> 20.0 MB after the 12/04 fixes, with
+  8 buffers, 11 textures and 3 programs both times. Every reading is taken
+  settled and after two forced collections, so it is not a reading of a
+  different moment. The budget it breaks is `within()`'s 5%, which on an 18 MB
+  baseline is 0.9 MB - tight for a heap that grows as 14 lazily loaded chunks
+  warm up their inline caches. It is recorded rather than chased because the
+  thing a leak would show first, GL objects, is flat; if it is ever chased, the
+  question is whether 90 KB a trip is retention or V8 settling, and the answer
+  needs a heap snapshot diff, not a bigger budget.
 - **Fullscreen is still unexercised.** `wrapped-story-check` runs 1150x700,
   1900x1000 and 2560x1440; true OS fullscreen would seize the screen for
   minutes, so the largest viewport stands in for it and is reported as that.
