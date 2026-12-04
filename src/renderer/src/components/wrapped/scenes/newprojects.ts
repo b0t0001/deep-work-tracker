@@ -37,7 +37,7 @@ import {
   Vector2,
   Vector4
 } from 'three'
-import { lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
+import { hazeBand, lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
 import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
@@ -410,10 +410,12 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const gauss = (): number => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(6.2832 * rand())
   const hazeGeo = dust(HAZE + perHero, (i) =>
     i < HAZE
-      ? [
-          [rand(), rand(), 1.8 + rand() * 2.0, -1],
-          [rand(), 3 + rand() * 9, rand(), rand()]
-        ]
+      ? // aQ.w is the band: how high up the frame this mote may drift. It is
+        // thinned toward the floor, and unevenly - see `hazeBand`.
+        ((x) => [
+          [x, rand(), 1.8 + rand() * 2.0, -1],
+          [rand(), 3 + rand() * 9, rand(), hazeBand(x, rand(), rand())]
+        ])(rand())
       : [
           [rand(), Math.abs(gauss()) * 0.62, 1.3 + rand() * 1.3, owner(i - HAZE)],
           [rand(), 0.4 + rand(), rand(), rand()]

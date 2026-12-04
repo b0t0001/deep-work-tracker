@@ -87,3 +87,35 @@ export function lanternLayout(
   })
   return placed
 }
+
+/**
+ * Above this draw a haze mote is already a tall one and is left alone. The
+ * scene turns the draw into a band height with `mix(0.22, 1.0, pow(q, 2.2))`,
+ * so 0.62 is a band of about 0.49 - a mote that reaches halfway up the frame.
+ */
+export const BAND_Q = 0.62
+
+/**
+ * How high a haze mote's band reaches, given its x and its raw draw.
+ *
+ * The scene confines each mote to a band rising from the floor, and the 2.2
+ * power crushes most draws toward the shortest band - so most of the 4,000
+ * motes live in the bottom fifth of the frame and it reads as a carpet. The
+ * user, 12/04/2026: *"still too many dots towards the bottom on the lantern
+ * slide. cut the density by like 50%, but don't make it uniform."*
+ *
+ * So a mote whose band would be short is kept with a probability that depends
+ * on how short it is and on where it stands along a slow irregular wave across
+ * x. One that is not kept is given a tall band instead of being dropped, so
+ * the buffer stays one size and the counts the shader was tuned against do not
+ * change. The wave is what makes the floor keep drifts and gaps rather than
+ * thinning evenly, which is the flat halving the user ruled out.
+ *
+ * `x`, `q` and `r` are each 0-1; `r` is the draw that decides it.
+ */
+export function hazeBand(x: number, q: number, r: number): number {
+  if (q >= BAND_Q) return q
+  const clump = 0.5 + 0.5 * Math.sin(x * 11.3) * Math.cos(x * 4.7 + 1.9)
+  const depth = 1 - q / BAND_Q
+  return r <= 1 - depth * (0.65 + 0.7 * clump) ? q : BAND_Q + r * (1 - BAND_Q)
+}
