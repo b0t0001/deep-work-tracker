@@ -2911,16 +2911,19 @@ than no spec.
   `setBackupDirectory` and its `app_settings` key work; no picker calls them.
   The automatic default is what matters and it is correct, so this is a
   convenience, not a hole.
-- **`scripts/wrapped-story-check.ts` does not exist on the branch.** It is
-  Task 17 of the Wrapped rebuild, left uncommitted in its worktree when that
-  run died, so the whole-story pass - every slide at two widths and under
-  reduced motion, contrast, 20 Back/Next trips, CPU per slide, the first-visit
-  shader hitch and the contact sheet - has never run. **The night corner
-  pixel is part of it**, and its absence is why a clear that skipped the sRGB
-  conversion sat unnoticed: Stage's blank path wrote night's linear value,
-  (1,1,1) rather than (11,12,16), on any capture taken before a scene's lazy
-  chunk arrived. The clear is fixed; the assertion that would have caught it
-  is still owed.
+- **Three night slides ground at (1,1,1), not (11,12,16).** `week`, `output`
+  and `timer`, at every window size; the other six night slides are correct.
+  (1,1,1) is night's own *linear* value, so something in those three scenes
+  reaches the screen having been sRGB-converted twice. `SLIDE_LOOK` gives all
+  nine the same `ground: 'night'`, so it is scene-local, and removing
+  `output.ts`'s `scene.background = new Color(...)` does **not** fix it -
+  ruled out by capture. Both shades read as black, so nothing on screen shows
+  it; it is recorded because it is the same colour-management class as the
+  clear that turned every night slide flat grey, and that one was visible.
+  `wrapped-story-check` now fails on it, so it cannot be forgotten.
+- **Fullscreen is still unexercised.** `wrapped-story-check` runs 1150x700,
+  1900x1000 and 2560x1440; true OS fullscreen would seize the screen for
+  minutes, so the largest viewport stands in for it and is reported as that.
 - **`presets` is still an unused table.** Named in the schema for the settings
   toggle that would bring preset durations back. Nothing writes it.
 

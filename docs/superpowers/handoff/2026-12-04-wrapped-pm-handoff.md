@@ -87,7 +87,11 @@ there, not to you. Check their results on disk.
    closing each measure the slide's text lines themselves; `contrast.ts`
    already has `lineRects` / `placeRects`. Moving the others onto it is a
    cleanup that must not change any picture, so re-capture each slide.
-4. **`notes/wrapped-frames/build/` is scratch, and is gitignored** - pending:
+4. **`notes/wrapped-frames/build/` is NOT gitignored** - checked 12/04 with
+   `git check-ignore`, and 251 files under it are tracked. An earlier note
+   here said it was, and a brief repeated that; both were wrong, so a
+   deliverable written there *does* commit. The untracking is still worth
+   doing and is still pending:
    the `.gitignore` line and `git rm --cached` wait until the builders live in
    those worktrees have reported, or the untracking shows in their diffs as
    phantom deletions. Anything
