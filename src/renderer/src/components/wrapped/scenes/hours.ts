@@ -293,7 +293,7 @@ export default function hours({
      over the intro however much history sits under them. */
   const yearCount = Math.max(1, stars.filter((s) => s.row.date.startsWith(stamp)).length)
   let seen = 0
-  const spectrum = palette.spectrum.map((hex) => new Color(hex))
+  const spectrum = Object.values(palette.hues).map((hex) => new Color(hex))
   const colour = new Color()
 
   stars.forEach((star, i) => {

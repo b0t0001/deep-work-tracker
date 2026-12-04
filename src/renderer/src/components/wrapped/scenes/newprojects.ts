@@ -165,7 +165,7 @@ export default function newProjects({
   const dummy = new Object3D()
   const tint = new Color()
   const gold = new Color(HERO_GOLD)
-  const spectrum = palette.spectrum.map((hex) => new Color(hex))
+  const spectrum = Object.values(palette.hues).map((hex) => new Color(hex))
 
   let i = 0
   rows.forEach((projectRow, r) => {

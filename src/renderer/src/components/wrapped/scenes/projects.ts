@@ -482,7 +482,7 @@ const scene: SceneFactory = (ctx) => {
   const lb: number[] = []
   const cool = lin('#cfe0ff')
   const gold = lin(HERO_GOLD)
-  const accent = lin(ctx.palette.spectrum[0] ?? '#ff4d5e')
+  const accent = lin(Object.values(ctx.palette.hues)[0] ?? '#ff4d5e')
   const lampEvery = Math.max(2.2, (structural.reduce((s, b) => s + b.h * 4, 0) / MAX_LAMPS) * 1.1)
   for (const b of structural) {
     const c = b.hero ? gold : cool

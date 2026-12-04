@@ -151,7 +151,7 @@ void main() {
 const createScene: SceneFactory = (ctx) => {
   const stars = starRows(ctx.rows, [])
   const cloud = buildConstellation(stars, stars, 'sphere')
-  const accent = ctx.palette.spectrum[0] ?? '#5eead4'
+  const accent = Object.values(ctx.palette.hues)[0] ?? '#5eead4'
   const colours = armColours(cloud.wedges, accent, colourRanks(stars))
   const n = cloud.stars.length
 

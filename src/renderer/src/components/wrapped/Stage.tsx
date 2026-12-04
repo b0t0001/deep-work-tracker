@@ -37,6 +37,7 @@ import {
 import type { Texture } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
+import { slideLook } from '@shared/wrappedPalette'
 import { FINISH, HAZE } from './look'
 import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
@@ -451,7 +452,10 @@ export default function Stage({
       hostRef.current?.classList.toggle('has-scene', state.current !== null)
       hostRef.current
         ?.closest('.wrapped')
-        ?.classList.toggle('has-paper', state.current !== null && module?.paper === true)
+        ?.classList.toggle(
+          'has-paper',
+          state.current !== null && slideLook(slide.id).ground === 'paper'
+        )
       state.startedAt = performance.now()
       state.wake?.()
       const wanted = reduced || state.skipAsked ? 0 : (state.current?.introMs ?? 0)

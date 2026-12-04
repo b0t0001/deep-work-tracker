@@ -3581,124 +3581,6 @@ select:focus-visible {
 }
 
 /*
- * The colour field.
- *
- * Measured off the reference rather than invented: between 2:15.0 and 2:16.5
- * the bands are concentric arcs that **expand outward** from a source above
- * the top edge, each spreading and thinning as it goes, with a new one behind
- * it - an emission, not a drift. A radial-gradient ring on a wide ellipse is
- * that arc, and scaling the ellipse is that expansion, so the whole thing is
- * one transform per element and composites.
- *
- * It is allowed to be vivid - 0.55 against the 0.13 the old shapes were held
- * to - because `.wrapped__plate` below puts the type on solid near-black. That
- * is the trick the reference turns and the reason this replaced faint tints:
- * contrast is guaranteed by the plate, so the colour never has to be quiet.
- */
-.wrapped__arc {
-  position: absolute;
-  left: 50%;
-  top: -30vmin;
-  width: 150vmax;
-  height: 96vmin;
-  margin-left: -75vmax;
-  border-radius: 50%;
-  pointer-events: none;
-  will-change: transform, opacity;
-  /*
-   * A resting composition, which the animation overrides while it runs. It is
-   * what `prefers-reduced-motion` leaves behind, and without it three arcs
-   * with no animation sit at scale 1 and full opacity - exactly on top of each
-   * other, which is one hard ring rather than a field. It is also what every
-   * screenshot of this panel shows, since the harness shoots with motion off.
-   */
-  opacity: 0.78;
-  transform: scale(0.78);
-  animation: wrapped-emit 9s linear infinite;
-}
-
-.wrapped__arc--a {
-  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
-}
-
-.wrapped__arc--b {
-  background: radial-gradient(closest-side, transparent 40%, var(--w-trail) 54%, transparent 70%);
-  opacity: 0.6;
-  transform: scale(1.14);
-  animation-delay: -3s;
-}
-
-.wrapped__arc--c {
-  background: radial-gradient(closest-side, transparent 40%, var(--w-lead) 54%, transparent 70%);
-  opacity: 0.4;
-  transform: scale(1.5);
-  animation-delay: -6s;
-}
-
-/*
- * A still wash in the far corners, so the bottom of the slide is not bare
- * between one arc and the next. Two ellipses, no animation: the arcs carry the
- * motion and a second moving layer only muddies them.
- */
-.wrapped__wash {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.75;
-  background:
-    radial-gradient(60vmax 40vmin at 18% 104%, var(--w-trail), transparent 70%),
-    radial-gradient(44vmax 30vmin at 96% 92%, var(--w-lead), transparent 72%);
-}
-
-/*
- * The scrim the type sits on.
- *
- * **It must never read as a rectangle.** It was a full-width band fading at
- * top and bottom only, which over a flat colour field read as calm and over a
- * scene read as exactly what the user called it: *"a black rectangle... it's
- * kinda cutting off a lot of the fireworks"*. A band with two soft edges and
- * two hard ones is still a box; the eye finds the straight sides.
- *
- * So it is one wide ellipse centred on the text, feathered to nothing in every
- * direction before it reaches the right of the window - which is where
- * `textBox` sends every scene's subject. The type keeps its ground and the
- * scene keeps its light.
- *
- * It is no longer stood down when a scene is live. A feathered scrim is not a
- * second colour field (the arcs and the wash are, and they still go), and over
- * a busy scene it is the only thing guaranteeing the headline's contrast -
- * with the text shadow below as the belt to its braces.
- */
-.wrapped__plate {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    125% 88% at 32% 52%,
-    rgba(10, 11, 14, 0.93) 0%,
-    rgba(10, 11, 14, 0.84) 30%,
-    rgba(10, 11, 14, 0.48) 58%,
-    rgba(10, 11, 14, 0.16) 72%,
-    rgba(10, 11, 14, 0) 84%
-  );
-}
-
-/*
- * Film grain, which is most of what stops a flat fill reading as a flat fill.
- * One SVG noise tile, rasterised once and repeated; `%23` because a literal
- * `#` would end the data URI. The noise is dark, so it very slightly darkens
- * the fill - the safe direction, since every tone here carries light text or
- * near-black text on a light fill.
- */
-.wrapped__grain {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.055;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
-}
-
-/*
  * `width: 100%` is load-bearing, not tidiness: the slide is a flex item of
  * `.wrapped__advance`, so without it the box is shrink-to-fit and every chart
  * inside gets its *intrinsic* width rather than the slide's. That is what drew
@@ -3739,14 +3621,6 @@ select:focus-visible {
   height: 100%;
 }
 
-.wrapped__stage.has-scene ~ .wrapped__arc,
-.wrapped__stage.has-scene ~ .wrapped__wash,
-/* The finish pass grains every frame, so the DOM's grain would be a second
-   one over the top of it. */
-.wrapped__stage.has-scene ~ .wrapped__grain {
-  display: none;
-}
-
 /*
  * A scene replaces its slide's flat chart rather than sitting behind it. The
  * Sun Stone is the twelve months, the Golden Record is the fifty-two weeks and
@@ -3779,19 +3653,6 @@ select:focus-visible {
   font-size: clamp(40px, 6vw, 104px);
   line-height: 0.95;
 }
-/*
- * One shadow for all three lines of type, so contrast does not depend on the
- * scrim alone. Two offsets: a wide soft one that separates the glyph from a
- * lit scene behind it, and a tight one that keeps the edge crisp.
- */
-.wrapped__headline,
-.wrapped__caption,
-.wrapped__detail {
-  text-shadow:
-    0 2px 26px rgba(0, 0, 0, 0.72),
-    0 1px 3px rgba(0, 0, 0, 0.55);
-}
-
 .wrapped__headline {
   margin: 0;
   font-size: clamp(56px, 10.5vw, 184px);
@@ -3928,45 +3789,6 @@ select:focus-visible {
   font-weight: 600;
   opacity: 0.6;
   font-variant-numeric: tabular-nums;
-}
-
-/*
- * A paper scene (the shan shui, grey ink on white) is light, so everything on
- * it goes to ink: headline, caption, bars, Back/Next and Close. Light type on
- * that paper measured 1.1:1. `!important` because the root's text and the
- * headline's accent are set inline. The scrim and shadow turn to paper, so
- * they still lift the type off a dark ridge without a grey smudge.
- */
-.wrapped.has-paper,
-.wrapped.has-paper .wrapped__headline {
-  color: #16181c !important;
-}
-
-/* The bars and footer sit outside the canvas, on the root's own fill. */
-.wrapped.has-paper {
-  background: #e9e8e4;
-}
-
-/* Close sits on the finish's darkened corner, and the count is dimmed: at their
-   usual opacity both measured 4.4:1 on paper. */
-.wrapped.has-paper .wrapped__close,
-.wrapped.has-paper .wrapped__count {
-  opacity: 1;
-}
-
-.wrapped.has-paper .wrapped__plate {
-  background: radial-gradient(
-    125% 88% at 32% 52%,
-    rgba(247, 246, 243, 0.7) 0%,
-    rgba(247, 246, 243, 0.5) 40%,
-    rgba(247, 246, 243, 0) 80%
-  );
-}
-
-.wrapped.has-paper .wrapped__headline,
-.wrapped.has-paper .wrapped__caption,
-.wrapped.has-paper .wrapped__detail {
-  text-shadow: 0 1px 18px rgba(247, 246, 243, 0.8);
 }
 
 /* Sideways, so forward and back are told apart. */
@@ -4216,35 +4038,12 @@ select:focus-visible {
 }
 
 /*
- * One arc's life: born small and dim behind the top edge, spreading outward
- * and fading as it widens. Linear rather than eased, because three of these
- * are phase-offset on one cycle and any easing makes them bunch.
- */
-@keyframes wrapped-emit {
-  0% {
-    transform: scale(0.35);
-    opacity: 0;
-  }
-  18% {
-    opacity: 0.8;
-  }
-  75% {
-    opacity: 0.45;
-  }
-  100% {
-    transform: scale(1.75);
-    opacity: 0;
-  }
-}
-
-/*
  * The motion is the only thing that goes; the layout, the colour and the grain
  * stay. The counting headline is turned off in the hook rather than here - a
  * `none` would stop the tween and still leave the number starting at zero.
  */
 @media (prefers-reduced-motion: reduce) {
   .wrapped__slide,
-  .wrapped__arc,
   .wrapped__headline,
   .wrapped__caption,
   .wrapped__detail,

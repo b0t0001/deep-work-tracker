@@ -113,8 +113,8 @@ export default function output({
   const tiles = new InstancedMesh(geometry, material, count)
   const dummy = new Object3D()
   const tint = new Color()
-  const lead = new Color(palette.spectrum[0] ?? '#ff2e88')
-  const trail = new Color(palette.spectrum[1] ?? '#19d3ff')
+  const lead = new Color(Object.values(palette.hues)[0] ?? '#ff2e88')
+  const trail = new Color(Object.values(palette.hues)[1] ?? '#19d3ff')
 
   /* Where each tile lands, where it starts, and when it sets off. */
   const land = new Float32Array(count * 3)

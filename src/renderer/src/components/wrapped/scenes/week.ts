@@ -172,7 +172,10 @@ export default function week({
       uHero: { value: heroAt },
       uTime: { value: 0 },
       uLacquer: {
-        value: new Color('#2b2419').lerp(new Color(palette.spectrum[0] ?? '#ff2e88'), 0.12)
+        value: new Color('#2b2419').lerp(
+          new Color(Object.values(palette.hues)[0] ?? '#ff2e88'),
+          0.12
+        )
       },
       uGold: { value: new Color(HERO_GOLD) },
       uGlow: { value: new Color(HERO_GLOW) }

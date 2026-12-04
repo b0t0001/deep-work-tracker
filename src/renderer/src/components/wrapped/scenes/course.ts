@@ -29,8 +29,6 @@ import type { SceneFactory } from '../scene'
 import { GLSL_NOISE, backdrop, calmUniforms, disposeAll, drift, freeArea } from '../kitC'
 
 export const transitionIn = 'ink'
-/** This scene is light paper: the slide's text should be dark on it. */
-export const paper = true
 
 const MAX_PEAKS = 6
 /** The top course's height above the far shore, as a fraction of the frame. */

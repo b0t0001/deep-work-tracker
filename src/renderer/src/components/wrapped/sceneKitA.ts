@@ -61,7 +61,7 @@ export function tones(p: ScenePalette): Tones {
   const bg = new Color(HAZE)
   const ink = new Color(p.text)
   const goldHue = hueOf(new Color(HERO_GOLD))
-  const all = (p.spectrum.length > 0 ? p.spectrum : [p.headline]).map((c) => new Color(c))
+  const all = Object.values(p.hues).map((c) => new Color(c))
   const hues = all.filter((c) => Math.abs(((hueOf(c) - goldHue + 540) % 360) - 180) > GOLD_GUARD)
   return { dark: true, bg, ink, hues: hues.length > 0 ? hues : [new Color('#22d3ee')] }
 }
@@ -112,7 +112,7 @@ export function nearestHue(p: ScenePalette, degrees: number, fallback: string): 
   let best: Color | null = null
   let gap = Infinity
   const hsl = { h: 0, s: 0, l: 0 }
-  for (const c of p.spectrum) {
+  for (const c of Object.values(p.hues)) {
     const col = new Color(c)
     col.getHSL(hsl)
     if (hsl.s < 0.25) continue

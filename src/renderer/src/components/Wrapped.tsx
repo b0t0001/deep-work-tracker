@@ -34,9 +34,8 @@
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SessionRow } from '@shared/analytics'
-import { GROUND, slideColours, SPECTRUM } from '@shared/wrappedPalette'
+import { PALETTE, slideLook } from '@shared/wrappedPalette'
 import type { Slide } from '@shared/wrapped'
-import { SlideChartView } from './WrappedCharts'
 import type { StageHandle } from './wrapped/Stage'
 
 /*
@@ -228,9 +227,8 @@ export function WrappedStory({
   }, [advance, retreat, onClose])
 
   const slide = slides[Math.min(at, slides.length - 1)]
-  /* The slide's own colour out of the spectrum, and the next one behind it -
-     see `shared/wrappedPalette.ts` for why the ground stays dark. */
-  const { lead, trail, text } = slideColours(at)
+  /* Ground, headline and text colours come from the fixed palette. */
+  const { ground, background, headline, text } = slideLook(slide.id)
   const reduced = reducedMotion()
   /* The year's own sessions, for a scene that draws them. The whole history
      goes through as `allRows` for anything that needs what came before. */
@@ -244,7 +242,7 @@ export function WrappedStory({
   return (
     <div
       className="wrapped"
-      style={{ '--w-lead': lead, '--w-trail': trail, color: text } as React.CSSProperties}
+      style={{ background, color: text }}
       role="dialog"
       aria-label="Your year in review"
     >
@@ -264,17 +262,6 @@ export function WrappedStory({
         aria-label="Next"
       >
         {/*
-         * The colour field: arcs radiating outward from beyond the top edge,
-         * which is the motion measured in the reference - rings emitted from
-         * a source and expanding, not shapes drifting about. Three of them on
-         * one cycle at a third-phase each, so one is always arriving as
-         * another leaves.
-         *
-         * Then the plate the type sits on, then the grain over everything.
-         * Declared in that order and before the content, which has to be
-         * last for the drag-region rule.
-         */}
-        {/*
          * The 3D stage, first so every other layer sits over it. It fills the
          * slide and takes no pointer events, so the click-to-advance surface
          * above is unaffected.
@@ -287,18 +274,12 @@ export function WrappedStory({
             allRows={sessionRows}
             year={year}
             unitKey={slide.unitKey}
-            palette={{ background: GROUND, headline: lead, text, spectrum: SPECTRUM }}
+            palette={{ ground, background, headline, text, hues: PALETTE }}
             textBox={TEXT_BOX}
             reduced={reduced}
             onTextShow={onTextShow}
           />
         </Suspense>
-        <span className="wrapped__arc wrapped__arc--a" />
-        <span className="wrapped__arc wrapped__arc--b" />
-        <span className="wrapped__arc wrapped__arc--c" />
-        <span className="wrapped__wash" />
-        <span className="wrapped__plate" />
-        <span className="wrapped__grain" />
 
         {/*
          * The text, held back while a scene's intro runs. It is *not rendered*
@@ -310,30 +291,11 @@ export function WrappedStory({
           <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
             <p
               className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
-              style={{ color: lead }}
+              style={{ color: headline }}
             >
               {figure}
             </p>
             <p className="wrapped__caption">{slide.caption}</p>
-            {slide.rows && (
-              <ul className="wrapped__rows">
-                {slide.rows.map((row, i) => (
-                  <li key={row.label} style={{ animationDelay: `${260 + i * 70}ms` }}>
-                    <span
-                      className="wrapped__rowbar"
-                      style={{ width: `${row.share * 100}%`, animationDelay: `${300 + i * 70}ms` }}
-                    />
-                    <span className="wrapped__rowlabel">{row.label}</span>
-                    <span className="wrapped__rowvalue">{row.value}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {slide.chart && (
-              <div className="wrapped__chart">
-                <SlideChartView chart={slide.chart} lead={lead} />
-              </div>
-            )}
             {slide.detail && <p className="wrapped__detail">{slide.detail}</p>}
           </div>
         )}

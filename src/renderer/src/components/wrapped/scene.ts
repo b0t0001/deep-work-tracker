@@ -23,16 +23,18 @@
 import type { Texture, WebGLRenderer } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
+import type { Ground, PALETTE } from '@shared/wrappedPalette'
 
 export interface ScenePalette {
-  /** The slide's fill. */
+  ground: Ground
+  /** The ground's hex. */
   background: string
-  /** The headline colour on that fill. */
+  /** The headline colour on that ground. */
   headline: string
-  /** Body text colour on that fill (onAccent of the background). */
+  /** Body text colour on that ground. */
   text: string
-  /** The story's spectrum, for anything the scene colours. */
-  spectrum: readonly string[]
+  /** The fixed palette, for anything the scene colours. */
+  hues: typeof PALETTE
 }
 
 export interface SceneContext {
@@ -101,8 +103,6 @@ export type TransitionFactory = (context: {
 export interface SceneModule {
   default: SceneFactory
   transitionIn?: string
-  /** The scene is light paper: the whole Wrapped view's text and controls go dark. */
-  paper?: boolean
 }
 
 const sceneModules = import.meta.glob<SceneModule>('./scenes/*.ts')
