@@ -91,6 +91,13 @@ export interface StageProps {
  * because grain is the texture every scene shares - a still frame without it
  * looks like a different piece.
  */
+/**
+ * A hex as the value a target must hold to show that hex. The finish pass copies
+ * targets to the screen without encoding, so a target holds display (sRGB)
+ * values; `new Color(hex)` is linear, which drew night (#0b0c10) as pure black.
+ */
+const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
+
 const FINISH_FRAG = `
 precision highp float;
 varying vec2 vUv;
@@ -271,7 +278,7 @@ export default function Stage({
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO))
     renderer.toneMapping = NoToneMapping
-    renderer.setClearColor(new Color(PALETTE.night), 1)
+    renderer.setClearColor(display(PALETTE.night), 1)
     const width = host.clientWidth || 1
     const height = host.clientHeight || 1
     renderer.setSize(width, height, false)
@@ -295,7 +302,7 @@ export default function Stage({
       uThreshold: { value: 1 },
       uGlow: { value: 0 }
     })
-    const fill = makePass(FILL_FRAG, { uColour: { value: new Color(PALETTE.night) } })
+    const fill = makePass(FILL_FRAG, { uColour: { value: display(PALETTE.night) } })
 
     gl.current = {
       renderer,
@@ -426,8 +433,8 @@ export default function Stage({
 
       // Clear to the slide's own ground, so a paper slide is never a dark canvas.
       const ground = slideLook(slide.id).background
-      state.renderer.setClearColor(new Color(ground), 1)
-      ;(state.fill.material.uniforms.uColour.value as Color).set(ground)
+      state.renderer.setClearColor(display(ground), 1)
+      ;(state.fill.material.uniforms.uColour.value as Color).copy(display(ground))
 
       if (module !== null) {
         /*
