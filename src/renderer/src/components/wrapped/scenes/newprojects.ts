@@ -1,263 +1,626 @@
 /**
- * `newprojects`: a drone flight over the year's projects as a field of tiles.
+ * `newprojects`: a sky lantern release at night, after Pingxi. One lit paper
+ * lantern for each new project, sized by its hours (the biggest near and
+ * orange), named underneath; behind them hundreds of far lanterns rising as
+ * specks, and a warm haze of lit dust coming up from below.
  *
- * The user's own idea, and the reason this slide has a scene at all: *"it's
- * kinda like a drone flyby and the 'heatmap' becomes this grid that it flies
- * over, and then only then does the number pop up"*. So the slide opens on the
- * grid from a few feet above it, the camera climbs and pulls back over about
- * two seconds, and the headline arrives only once the whole field is in view -
- * `introMs` is what holds it.
+ * Everything is drawn in screen pixels by three shaders, so the paper's ribs,
+ * fibres and the flame in the open bottom are real detail at the renderer's
+ * resolution, never a stretched raster:
+ * - one `Points` of dust: the haze, and each hero lantern's glow, as dots lit
+ *   by the lanterns near them - light is dots, never a smooth wash;
+ * - one instanced draw for every lantern, far to near, premultiplied so the
+ *   paper occludes what is behind it while its tight glow adds;
+ * - the labels, from a canvas atlas drawn 1:1.
  *
- * **The grid is the slide's own chart, in three dimensions.** It reads
- * `slide.chart`, the same rows and cells the flat heatmap was drawn from, so
- * the scene cannot disagree with the figures beside it and there is no second
- * query to keep in step. A row is a project, a column a month, and a tile's
- * height and brightness are that month's hours.
- *
- * The one gold tile is the busiest month of the busiest project - the thing
- * the headline is about - and nothing else in the scene uses gold, which is
- * the house rule.
- *
- * Cheap on purpose, because the panel's budget is the one to beat: one
- * `InstancedMesh` for every tile (a single draw call), `MeshBasicMaterial`
- * rather than a lit one, so there are no lights to shade against, and fog
- * doing the depth. Nothing is rebuilt per frame; the camera is the only thing
- * that moves.
+ * The hero lanterns' motion is computed on the CPU (at most forty) and handed
+ * to all three shaders as uniforms, so the dust round a lantern cannot drift
+ * away from it. Behind each line of the slide's text, every fragment's
+ * luminance is capped at what 4.5:1 allows, measured on the text's own extent,
+ * so nothing but the light directly under the words is touched.
  */
 import {
-  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  CanvasTexture,
   Color,
-  Fog,
-  InstancedMesh,
-  MeshBasicMaterial,
-  Object3D,
-  PerspectiveCamera,
+  CustomBlending,
+  AdditiveBlending,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  LinearFilter,
+  Mesh,
+  NoColorSpace,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  OrthographicCamera,
+  Points,
   Scene,
-  Vector3
+  ShaderMaterial,
+  Vector2,
+  Vector4
 } from 'three'
-import { DRIFT, FOG, HAZE, HERO_GOLD, LENS } from '../look'
+import { lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
 import type { SceneContext, WrappedScene } from '../scene'
 
-/** One tile per month per project, in world units. */
-const TILE = 2
-const GAP = 0.55
-/** The tallest a tile stands, for the busiest month in the year. */
-const RISE = 4.2
-/** A month with no work is a plate on the floor, not a gap: the grid reads. */
-const FLOOR = 0.12
+const INTRO_MS = 2600
+const STILL_MS = 9000
+const FAR = 260
+const MID = 22
+const HAZE = 16000
+const LABEL_PX = 15
+/** The slide's text lines, measured each frame so the cap hugs the words. */
+const SELECTORS = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
 
-const INTRO_MS = 2200
+/** A hex as the value a render target must hold to show it (targets hold display values). */
+const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
 
-/** Smoothstep, so the flight eases out of its start and into its end. */
-function ease(t: number): number {
-  const x = Math.min(1, Math.max(0, t))
-  return x * x * (3 - 2 * x)
+const rgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+}
+const lin = (v: number): number => {
+  v /= 255
+  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+}
+const lum = (c: number[]): number => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+/** The brightest grey a line of this colour can sit on and still reach 4.5:1, less a margin. */
+function capFor(hex: string, opacity: number): number {
+  const fg = rgb(hex)
+  let lo = 0
+  let hi = 255
+  for (let i = 0; i < 20; i++) {
+    const g = (lo + hi) / 2
+    const tx = fg.map((v) => v * opacity + g * (1 - opacity))
+    if (contrast(lum(tx), lum([g, g, g])) >= 4.5) lo = g
+    else hi = g
+  }
+  return lum([lo, lo, lo]) * 0.8
 }
 
-export default function newProjects({
-  renderer,
-  width,
-  height,
-  slide,
-  palette
-}: SceneContext): WrappedScene {
-  const chart = slide.chart
-  const rows = chart !== undefined && chart.kind === 'grid' ? chart.rows : []
-  const columns = chart !== undefined && chart.kind === 'grid' ? chart.columns.length : 12
+const COMMON = /* glsl */ `
+  uniform float uT, uPR, uScale, uN;
+  uniform vec2 uSize;
+  uniform vec4 uHero[${MAX_LANTERNS}];
+  uniform vec4 uHeroB[${MAX_LANTERNS}];
+  uniform vec3 uHues[3];
+  uniform vec3 uLight, uCobalt;
+`
+const CAP = /* glsl */ `
+  uniform vec4 uRects[3]; uniform float uCaps[3];
+  vec3 capText(vec3 c, float share){
+    float L = dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
+    float k = 1.0;
+    for (int i = 0; i < 3; i++) {
+      vec4 r = uRects[i];
+      vec2 q = max(max(r.xy - gl_FragCoord.xy, gl_FragCoord.xy - r.zw), 0.0);
+      float w = 1.0 - smoothstep(3.0 * uPR, 18.0 * uPR, length(q));
+      float cap = uCaps[i] * share;
+      float ki = L > cap ? pow(cap / L, 1.0 / 2.2) : 1.0;
+      k = min(k, mix(1.0, ki, w));
+    }
+    return c * k;
+  }
+`
+const NOISE = /* glsl */ `
+  float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float vn(vec2 p){
+    vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+`
+
+const LANTERN_VERT = /* glsl */ `
+  ${COMMON}
+  attribute vec4 aA; // x, y (fractions), height (px at 900), hero index or -1
+  attribute vec4 aB; // rise px/s, seed, depth 0 near - 1 far, hue
+  varying vec2 vBody, vQuad; varying float vHpx; varying vec3 vHue; varying float vSeed, vFlick, vSpin, vDepth, vElev, vAlpha, vSmall;
+  void main(){
+    float seed = aB.y;
+    vec2 P; float H; float tilt; float spin; float flick; float alpha = 1.0;
+    if (aA.w >= 0.0) {
+      int hi = int(aA.w + 0.5);
+      vec4 h = uHero[hi]; vec4 b = uHeroB[hi];
+      P = h.xy; H = h.z; tilt = b.x; spin = b.y; flick = b.z; alpha = b.w;
+    } else {
+      H = aA.z * uScale;
+      float span = uSize.y + 3.0 * H + 40.0;
+      P = vec2(aA.x * uSize.x + sin(uT * 0.37 + seed * 40.0) * 0.15 * H,
+               mod(aA.y * span + uT * aB.x * uScale, span) - 1.5 * H - 20.0);
+      tilt = 0.05 * sin(uT * 0.5 + seed * 17.0);
+      spin = uT * 0.2 * (fract(seed * 7.0) - 0.5) + seed * 20.0;
+      flick = 0.93 + 0.05 * sin(uT * 8.3 + seed * 61.0) + 0.03 * sin(uT * 17.1 + seed * 13.0);
+    }
+    float small = 1.0 - smoothstep(6.0, 34.0, H);
+    float qs = mix(1.0, 2.6, small);
+    vec2 local = vec2(position.x * 0.62 * qs, 0.45 + position.y * 0.8 * qs);
+    vec2 off = local * H;
+    float c = cos(tilt), s = sin(tilt);
+    off = vec2(c * off.x - s * off.y, s * off.x + c * off.y);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(P + off, 0.0, 1.0);
+    vQuad = position.xy; vBody = local; vHpx = H * uPR; vHue = uHues[int(aB.w + 0.5)]; vSeed = seed; vFlick = flick;
+    vSpin = spin; vDepth = aB.z; vElev = clamp(P.y / uSize.y, 0.0, 1.0); vAlpha = alpha; vSmall = small;
+  }
+`
+
+const LANTERN_FRAG = /* glsl */ `
+  ${COMMON}
+  ${CAP}
+  ${NOISE}
+  varying vec2 vBody, vQuad; varying float vHpx; varying vec3 vHue; varying float vSeed, vFlick, vSpin, vDepth, vElev, vAlpha, vSmall;
+  void main(){
+    vec2 p = vBody;
+    float aa = 1.0 / vHpx;
+    // The paper body: wider at the top, a little bowed, a domed crown.
+    float hw = mix(0.33, 0.41, smoothstep(-0.05, 1.0, p.y)) + 0.012 * sin(clamp(p.y, 0.0, 1.0) * 3.1416);
+    float sx = clamp(p.x / hw, -1.0, 1.0);
+    float cz = sqrt(max(0.0, 1.0 - sx * sx));
+    // Seen from below: the higher a lantern, the more of its open bottom shows.
+    float ry = mix(0.05, 0.085, vElev);
+    float dSide = hw - abs(p.x);
+    float dTop = 1.0 + 0.045 * cz * cz - p.y;
+    float dBot = p.y + ry * cz;
+    float r = 0.1;
+    float sd = min(r - length(max(vec2(r) - vec2(dSide, dTop), 0.0)), dBot);
+    vec2 eq = vec2(p.x / 0.33, p.y / ry);
+    float e = dot(eq, eq);
+    float sdE = (1.0 - sqrt(e)) * ry;
+    float sil = max(sd, sdE);
+    float cov = clamp(sil / aa + 0.5, 0.0, 1.0);
+    float inOpen = clamp(sdE / aa + 0.5, 0.0, 1.0);
+    float detail = smoothstep(16.0, 70.0, vHpx);
+
+    vec3 hue = vHue;
+    vec3 hot = mix(hue, uLight, 0.72);
+    vec3 deep = hue * vec3(0.62, 0.36, 0.34);
+
+    // Light through the paper, from the flame low inside: hottest just above the rim.
+    vec2 f = vec2(0.0, 0.06);
+    float dist = length((p - f) * vec2(1.25, 1.0));
+    float I = (0.34 + 1.5 * exp(-dist * 2.1)) * vFlick;
+    I *= mix(0.58, 1.0, cz);
+    // Paper: mottled pulp and long fibres.
+    float theta = asin(sx);
+    float mot = vn(vec2(theta * 7.0 + vSeed * 31.0, p.y * 5.0));
+    float fib = vn(vec2(theta * 60.0 + vSeed * 17.0, p.y * 3.0 + theta * 9.0)) * vn(vec2(theta * 22.0, p.y * 40.0 + vSeed));
+    I *= mix(1.0, 0.86 + 0.2 * mot + 0.12 * fib, detail);
+    // Ribs: eight paper panels round the frame, turning slowly with the lantern.
+    float panel = 6.2832 / 8.0;
+    float dp = abs(fract((theta + vSpin) / panel + 0.5) - 0.5) * panel;
+    float px = dp * hw * vHpx * max(cz, 0.05);
+    I *= 1.0 - 0.42 * (1.0 - smoothstep(0.35, 1.3, px)) * detail * cz;
+    // The sheet join across the middle and the doubled crown.
+    I *= 1.0 - 0.25 * (1.0 - smoothstep(0.3, 1.2, abs(p.y - 0.6) * vHpx)) * detail;
+    I *= mix(1.0, 0.78, smoothstep(0.88, 0.95, p.y) * detail);
+
+    vec3 col = mix(deep, hue, smoothstep(0.22, 0.75, I));
+    col = mix(col, hot, smoothstep(0.8, 1.45, I));
+
+    // The open bottom: the lit inside, the flame on its wire cross, the bamboo hoop.
+    vec3 inner = mix(hot, uLight, 0.35) * (0.92 + 0.08 * vFlick);
+    float fl = 0.9 + 0.25 * (vFlick - 0.93) * 6.0;
+    vec2 fq = (p - vec2(0.0, 0.005)) / (vec2(0.07, 0.05) * fl);
+    float flame = exp(-dot(fq, fq) * 1.4);
+    inner = mix(inner, vec3(1.0), flame);
+    float wire = (1.0 - smoothstep(0.3, 1.0, abs(p.y) * vHpx)) * (1.0 - flame) * detail;
+    inner = mix(inner, hue * 0.55, wire * 0.6);
+    float rim = (1.0 - smoothstep(0.4, 1.4, abs(sdE) * vHpx)) * detail;
+    col = mix(col, inner, inOpen);
+    col = mix(col, deep * 0.7, rim * 0.8);
+
+    // A tight glow of the lantern's own light; the wide one is the lit dust.
+    float o = max(-sil, 0.0);
+    vec3 halo = hue * exp(-o * mix(18.0, 5.0, vSmall)) * mix(0.32, 0.8, vSmall)
+              + hot * exp(-length(p * vec2(1.0, 1.4)) * mix(10.0, 3.5, vSmall)) * mix(0.18, 0.5, vSmall);
+    halo *= (1.0 - smoothstep(0.55, 1.0, abs(vQuad.x))) * (1.0 - smoothstep(0.55, 1.0, abs(vQuad.y)));
+    float fade = mix(1.0, 0.42, vDepth) * vAlpha;
+    vec3 rgb = (col * cov + halo * vFlick * (1.0 - cov)) * fade;
+    gl_FragColor = vec4(capText(rgb, 1.0), cov * vAlpha * 0.96);
+  }
+`
+
+const DUST_VERT = /* glsl */ `
+  ${COMMON}
+  attribute vec4 aP; // a, b, size px, hero index, or -1 for the haze
+  attribute vec4 aQ; // seed, speed, mix, phase
+  varying vec3 vCol;
+  void main(){
+    float seed = aQ.x;
+    vec2 pos; vec3 col; float size = aP.z;
+    float tw = 0.75 + 0.25 * sin(uT * (1.0 + seed * 3.0) + seed * 50.0);
+    if (aP.w >= 0.0) {
+      // Dust round one lantern, drifting up through its light.
+      int hi = int(aP.w + 0.5);
+      vec4 h = uHero[hi]; vec4 b = uHeroB[hi];
+      float ang = aP.x * 6.2832 + uT * 0.04 * (seed - 0.5);
+      float lift = fract(aQ.w + uT * aQ.y * 0.012);
+      vec2 rel = vec2(cos(ang) * aP.y * 1.1, sin(ang) * aP.y * 0.9 + 0.45 + (lift - 0.5) * 0.5);
+      pos = h.xy + rel * h.z;
+      float d = length((rel - vec2(0.0, 0.4)) * vec2(1.0, 0.9));
+      float edge = smoothstep(0.0, 0.15, lift) * smoothstep(1.0, 0.85, lift);
+      col = mix(uHues[int(h.w + 0.5)], mix(uHues[1], uLight, 0.4), 0.45 * aQ.z);
+      col *= 0.9 * exp(-d * d * 2.2) * b.z * b.w * tw * edge;
+    } else {
+      // The haze: warm from below, fading up into the night.
+      float band = mix(0.25, 1.0, aQ.w * aQ.w);
+      float yy = fract(aP.y + uT * aQ.y * uScale / (uSize.y * band)) * band;
+      pos = vec2(aP.x * uSize.x + sin(uT * 0.2 + seed * 30.0) * 6.0, yy * uSize.y);
+      col = mix(uHues[0], uHues[2], smoothstep(0.05, 0.55, yy));
+      col = mix(col, uCobalt, smoothstep(0.5, 1.0, yy) * 0.6);
+      col *= (0.04 + 0.46 * pow(1.0 - yy, 2.4)) * tw;
+      // Lit by every hero lantern near it.
+      for (int i = 0; i < ${MAX_LANTERNS}; i++) {
+        if (float(i) >= uN) break;
+        vec4 h = uHero[i];
+        vec2 d = (pos - h.xy - vec2(0.0, 0.45 * h.z)) / (h.z * 1.9);
+        col += uHues[int(h.w + 0.5)] * exp(-dot(d, d)) * 0.55 * uHeroB[i].w * tw;
+      }
+      col *= smoothstep(0.0, 0.03, yy) * smoothstep(band, band - 0.1, yy);
+    }
+    vCol = col;
+    gl_PointSize = size * uPR;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 0.0, 1.0);
+  }
+`
+
+const DUST_FRAG = /* glsl */ `
+  ${COMMON}
+  ${CAP}
+  varying vec3 vCol;
+  void main(){
+    float a = 1.0 - smoothstep(0.25, 1.0, length(gl_PointCoord * 2.0 - 1.0));
+    if (a < 0.003) discard;
+    gl_FragColor = vec4(capText(vCol * a, 0.5), 1.0);
+  }
+`
+
+const LABEL_VERT = /* glsl */ `
+  ${COMMON}
+  attribute vec4 aUv; // atlas rect
+  attribute vec3 aS;  // width px, height px, hero index
+  uniform float uLabelA;
+  varying vec2 vUv; varying float vA;
+  void main(){
+    int hi = int(aS.z + 0.5);
+    vec4 h = uHero[hi];
+    // Under the lantern's open bottom, snapped to whole device pixels so it stays crisp.
+    float left = floor((h.x - aS.x * 0.5) * uPR + 0.5) / uPR;
+    float top = floor((h.y - 0.09 * h.z - 10.0) * uPR + 0.5) / uPR;
+    vec2 q = position.xy * 0.5 + 0.5;
+    vec2 pos = vec2(left + q.x * aS.x, top - (1.0 - q.y) * aS.y);
+    vUv = vec2(mix(aUv.x, aUv.z, q.x), mix(aUv.w, aUv.y, q.y));
+    vA = uLabelA * uHeroB[hi].w * smoothstep(52.0, 64.0, h.z);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 0.0, 1.0);
+  }
+`
+const LABEL_FRAG = /* glsl */ `
+  ${COMMON}
+  uniform sampler2D uAtlas;
+  varying vec2 vUv; varying float vA;
+  void main(){
+    float a = texture2D(uAtlas, vUv).a * vA * 0.88;
+    if (a < 0.003) discard;
+    gl_FragColor = vec4(uLight * a, a);
+  }
+`
+
+function rng(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const quadGeometry = (geo: BufferGeometry): void => {
+  geo.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)
+  )
+  geo.setIndex([0, 1, 2, 0, 2, 3])
+}
+
+export default function newProjects(ctx: SceneContext): WrappedScene {
+  const { renderer, palette, slide } = ctx
+  let width = ctx.width
+  let height = ctx.height
+  const hues = palette.hues
+  const rows = slide.chart?.kind === 'grid' ? slide.chart.rows : []
+  const count = parseInt(slide.headline.replace(/[^0-9]/g, ''), 10)
+  let lanterns: Lantern[] = lanternLayout(rows, count, width / height, ctx.textBox)
+  const n = lanterns.length
+  const rand = rng(7)
+
+  // ---- uniforms shared by every material
+  const hero = Array.from({ length: MAX_LANTERNS }, () => new Vector4(-1e4, -1e4, 1, 0))
+  const heroB = Array.from({ length: MAX_LANTERNS }, () => new Vector4(0, 0, 1, 0))
+  const rects = SELECTORS.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
+  const caps = [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
+  const size = new Vector2(width, height)
+  const shared = {
+    uT: { value: 0 },
+    uPR: { value: renderer.getPixelRatio() },
+    uScale: { value: height / 900 },
+    uN: { value: n },
+    uSize: { value: size },
+    uHero: { value: hero },
+    uHeroB: { value: heroB },
+    uHues: { value: [display(hues.orange), display(hues.yellow), display(hues.pink)] },
+    uLight: { value: display(hues.light) },
+    uCobalt: { value: display(hues.cobalt) },
+    uRects: { value: rects },
+    uCaps: { value: caps }
+  }
+
+  // ---- per-hero motion constants
+  const motion = lanterns.map((_, i) => ({
+    delay: 0.08 * i + rand() * 0.35,
+    dur: 1.7 + rand() * 0.5,
+    rise: 1.5 + rand() * 2 + i * 0.2,
+    ph: rand() * 6.28,
+    dir: rand() < 0.5 ? -1 : 1
+  }))
+
+  // ---- the lanterns: far, then mid, then the heroes, drawn back to front
+  type Inst = { a: number[]; b: number[] }
+  const insts: Inst[] = []
+  const pickHue = (): number => {
+    const r = rand()
+    return r < 0.62 ? 0 : r < 0.84 ? 1 : 2
+  }
+  for (let i = 0; i < FAR; i++) {
+    const h = 3 + Math.pow(rand(), 1.6) * 10
+    insts.push({
+      a: [rand(), rand(), h, -1],
+      b: [4 + h * 0.5 + rand() * 3, rand(), 1 - h / 30, pickHue()]
+    })
+  }
+  for (let i = 0; i < MID; i++) {
+    const h = 15 + rand() * 30
+    const x = rand() < 0.55 ? 0.28 + rand() * 0.34 : rand()
+    insts.push({
+      a: [x, rand(), h, -1],
+      b: [8 + h * 0.3 + rand() * 6, rand(), 0.62 - h / 100, pickHue()]
+    })
+  }
+  insts.sort((p, q) => p.a[2] - q.a[2])
+  for (let i = n - 1; i >= 0; i--)
+    insts.push({ a: [0, 0, 0, i], b: [0, rand(), 0, lanterns[i].hue] })
+  const lGeo = new InstancedBufferGeometry()
+  quadGeometry(lGeo)
+  lGeo.setAttribute(
+    'aA',
+    new InstancedBufferAttribute(new Float32Array(insts.flatMap((p) => p.a)), 4)
+  )
+  lGeo.setAttribute(
+    'aB',
+    new InstancedBufferAttribute(new Float32Array(insts.flatMap((p) => p.b)), 4)
+  )
+  lGeo.instanceCount = insts.length
+  const lMat = new ShaderMaterial({
+    uniforms: shared,
+    vertexShader: LANTERN_VERT,
+    fragmentShader: LANTERN_FRAG,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor
+  })
+  const lMesh = new Mesh(lGeo, lMat)
+  lMesh.frustumCulled = false
+  lMesh.renderOrder = 1
+
+  // ---- dust: the haze, and each hero's lit cloud
+  const dust = (count: number, fill: (i: number) => [number[], number[]]): BufferGeometry => {
+    const p = new Float32Array(count * 4)
+    const q = new Float32Array(count * 4)
+    for (let i = 0; i < count; i++) {
+      const [a, b] = fill(i)
+      p.set(a, i * 4)
+      q.set(b, i * 4)
+    }
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(count * 3), 3))
+    geo.setAttribute('aP', new BufferAttribute(p, 4))
+    geo.setAttribute('aQ', new BufferAttribute(q, 4))
+    return geo
+  }
+  const weights = lanterns.map((l) => l.h * l.h)
+  const wsum = weights.reduce((s, w) => s + w, 0)
+  const perHero = n > 0 ? 7000 : 0
+  const owner = (i: number): number => {
+    let x = (i / perHero) * wsum
+    for (let k = 0; k < n; k++) if ((x -= weights[k]) < 0) return k
+    return n - 1
+  }
+  const gauss = (): number => Math.sqrt(-2 * Math.log(1 - rand())) * Math.cos(6.2832 * rand())
+  const hazeGeo = dust(HAZE + perHero, (i) =>
+    i < HAZE
+      ? [
+          [rand(), rand(), 1.4 + rand() * 1.4, -1],
+          [rand(), 3 + rand() * 9, rand(), rand()]
+        ]
+      : [
+          [rand(), Math.abs(gauss()) * 0.62, 1.3 + rand() * 1.3, owner(i - HAZE)],
+          [rand(), 0.4 + rand(), rand(), rand()]
+        ]
+  )
+  const dMat = new ShaderMaterial({
+    uniforms: shared,
+    vertexShader: DUST_VERT,
+    fragmentShader: DUST_FRAG,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: AdditiveBlending
+  })
+  const haze = new Points(hazeGeo, dMat)
+  haze.frustumCulled = false
+  haze.renderOrder = 0
+
+  // ---- labels, from a canvas atlas drawn at the device's resolution
+  const labelled = lanterns.map((l, i) => ({ l, i })).filter(({ l }) => l.label !== '')
+  const ac = document.createElement('canvas')
+  const atlas = new CanvasTexture(ac)
+  atlas.minFilter = LinearFilter
+  atlas.magFilter = LinearFilter
+  atlas.generateMipmaps = false
+  atlas.colorSpace = NoColorSpace
+  const uvs = new Float32Array(Math.max(1, labelled.length) * 4)
+  const sizes = new Float32Array(Math.max(1, labelled.length) * 3)
+  const paintAtlas = (): void => {
+    const pr = renderer.getPixelRatio()
+    const font = `600 ${Math.round(LABEL_PX * pr)}px Archivo, system-ui, sans-serif`
+    const ax0 = ac.getContext('2d')
+    if (ax0 === null) return
+    ax0.font = font
+    const lineH = Math.ceil(LABEL_PX * 1.4 * pr)
+    const widths = labelled.map(({ l }) => Math.ceil(ax0.measureText(l.label).width) + 4)
+    ac.width = Math.max(4, ...widths)
+    ac.height = Math.max(4, lineH * labelled.length)
+    const ax = ac.getContext('2d')
+    if (ax === null) return
+    ax.font = font
+    ax.fillStyle = '#fff'
+    ax.textBaseline = 'middle'
+    labelled.forEach(({ l, i }, k) => {
+      ax.fillText(l.label, 2, k * lineH + lineH / 2)
+      uvs.set(
+        [0, 1 - (k * lineH) / ac.height, widths[k] / ac.width, 1 - ((k + 1) * lineH) / ac.height],
+        k * 4
+      )
+      sizes.set([widths[k] / pr, lineH / pr, i], k * 3)
+    })
+    atlas.needsUpdate = true
+    labelGeo.attributes.aUv.needsUpdate = true
+    labelGeo.attributes.aS.needsUpdate = true
+  }
+  const labelGeo = new InstancedBufferGeometry()
+  quadGeometry(labelGeo)
+  labelGeo.setAttribute('aUv', new InstancedBufferAttribute(uvs, 4))
+  labelGeo.setAttribute('aS', new InstancedBufferAttribute(sizes, 3))
+  labelGeo.instanceCount = labelled.length
+  const labelMat = new ShaderMaterial({
+    uniforms: { ...shared, uAtlas: { value: atlas }, uLabelA: { value: 0 } },
+    vertexShader: LABEL_VERT,
+    fragmentShader: LABEL_FRAG,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendSrc: OneFactor,
+    blendDst: OneMinusSrcAlphaFactor
+  })
+  const labels = new Mesh(labelGeo, labelMat)
+  labels.frustumCulled = false
+  labels.renderOrder = 3
+  let alive = true
+  paintAtlas()
+  document.fonts
+    ?.load(`600 ${LABEL_PX}px Archivo`)
+    .then(() => {
+      if (alive) paintAtlas()
+    })
+    .catch(() => {})
 
   const scene = new Scene()
-  /* One fog, mutated per frame. A new one each frame is an allocation and a
-     material recompile flag on every tick. */
-  const fog = new Fog(new Color(HAZE), 1, 2)
-  scene.fog = fog
-  const camera = new PerspectiveCamera(LENS.fov, width / height, LENS.near, LENS.far)
+  scene.add(haze, lMesh)
+  if (labelled.length > 0) scene.add(labels)
+  const camera = new OrthographicCamera(0, width, height, 0, -1, 1)
 
-  const spanX = columns * (TILE + GAP)
-  const spanZ = Math.max(1, rows.length) * (TILE + GAP)
-  /*
-   * Where the camera settles: far enough back that the whole field is in frame
-   * and high enough to read it as a map, tipped so the tall tiles still have a
-   * profile. Derived from the field's own size rather than typed, because the
-   * number of projects changes with the year.
-   */
-  /* Looking down at about fifty degrees: enough to read the grid as a map,
-     shallow enough that the tall tiles keep a profile. */
-  const ELEVATION = { y: 0.77, z: 0.64 }
-  /*
-   * **The rest distance is measured, not computed from a radius.**
-   *
-   * A bounding sphere is the obvious way and it is badly wrong here: the field
-   * is a flat plate seen at a slant, so its diagonal is half again what it
-   * actually covers on screen, and fitting the sphere drew it at 45% of the
-   * height it had room for. Angling the camera also means the projected shape
-   * is not centred, so there is no formula to invert.
-   *
-   * So the corners are projected and the distance adjusted until they sit
-   * inside the frame - six passes, which converges because each pass
-   * overshoots by less than the last. Re-run on resize, since the aspect is
-   * half the answer.
-   */
-  const corners: Array<[number, number, number]> = []
-  for (const x of [-spanX / 2, spanX / 2])
-    for (const z of [-spanZ / 2, spanZ / 2]) for (const y of [0, RISE]) corners.push([x, y, z])
-  const probe = new Vector3()
-
-  function fitDistance(): number {
-    let distance = Math.hypot(spanX, spanZ)
-    for (let pass = 0; pass < 6; pass += 1) {
-      camera.position.set(0, distance * ELEVATION.y, distance * ELEVATION.z)
-      camera.lookAt(aimAt, 0, 0)
-      camera.updateMatrixWorld()
-      camera.updateProjectionMatrix()
-      let worst = 0
-      for (const [x, y, z] of corners) {
-        probe.set(x, y, z).project(camera)
-        worst = Math.max(worst, Math.abs(probe.x) / 0.97, Math.abs(probe.y) / 0.93)
+  // ---- the text's own extent, so only the light right under the words is capped
+  const range = document.createRange()
+  const measure = (): void => {
+    const pr = renderer.getPixelRatio()
+    const c = renderer.domElement.getBoundingClientRect()
+    SELECTORS.forEach((sel, i) => {
+      const el = document.querySelector(sel)
+      if (el === null || c.width === 0) {
+        rects[i].set(-1e4, -1e4, -1e4, -1e4)
+        return
       }
-      distance *= worst
-    }
-    return distance
-  }
-
-  const restAt = { x: 0, y: 0, z: 0 }
-  function refit(): void {
-    const fit = fitDistance()
-    restAt.y = fit * ELEVATION.y
-    restAt.z = fit * ELEVATION.z
-  }
-  /*
-   * The field sits right of centre, because the headline sits left: `textBox`
-   * says the type owns the left two thirds of the middle band. Done by aiming
-   * the camera left of the field rather than by moving the field, so the idle
-   * orbit still turns about the field's own centre.
-   */
-  const aimAt = -spanX * 0.22
-  refit()
-
-  const peak = Math.max(
-    0.0001,
-    ...rows.flatMap((r) => r.cells),
-    0.0001 // a year with an empty grid still needs a divisor
-  )
-  /* The hero: the busiest month of the busiest project. `rows` is already in
-     hours order, so the first row's biggest cell is it. */
-  let heroRow = -1
-  let heroCell = -1
-  if (rows.length > 0) {
-    heroRow = 0
-    heroCell = rows[0].cells.reduce((best, v, i) => (v > rows[0].cells[best] ? i : best), 0)
-  }
-
-  const geometry = new BoxGeometry(TILE, 1, TILE)
-  // The box is built standing on the origin, so scaling its height grows it
-  // upward out of the floor rather than through it.
-  geometry.translate(0, 0.5, 0)
-  /*
-   * **No `vertexColors`.** `setColorAt` puts an `instanceColor` attribute on the
-   * mesh and three.js multiplies the material's colour by it; `vertexColors`
-   * instead asks for a `color` attribute on the *geometry*, which a `BoxGeometry`
-   * has none of - so the shader reads nothing and every tile renders black.
-   * That failure looks exactly like a camera pointing the wrong way.
-   */
-  const material = new MeshBasicMaterial({ color: 0xffffff, fog: true })
-  const count = Math.max(1, rows.length * columns)
-  const tiles = new InstancedMesh(geometry, material, count)
-  const dummy = new Object3D()
-  const tint = new Color()
-  const gold = new Color(HERO_GOLD)
-  const spectrum = Object.values(palette.hues).map((hex) => new Color(hex))
-
-  let i = 0
-  rows.forEach((projectRow, r) => {
-    for (let c = 0; c < columns; c += 1) {
-      const value = projectRow.cells[c] ?? 0
-      const share = value / peak
-      dummy.position.set(
-        (c - (columns - 1) / 2) * (TILE + GAP),
-        0,
-        (r - (rows.length - 1) / 2) * (TILE + GAP)
+      range.selectNodeContents(el)
+      const r = range.getBoundingClientRect()
+      const sx = (width / c.width) * pr
+      const sy = (height / c.height) * pr
+      rects[i].set(
+        (r.left - c.left) * sx,
+        (c.bottom - r.bottom) * sy,
+        (r.right - c.left) * sx,
+        (c.bottom - r.top) * sy
       )
-      dummy.scale.set(1, FLOOR + share * RISE, 1)
-      dummy.updateMatrix()
-      tiles.setMatrixAt(i, dummy.matrix)
-      /*
-       * A project keeps one hue down its whole row, out of the spectrum, so the
-       * field reads as rows of projects rather than as a wash; a month's hours
-       * show as how bright that hue is. An empty month is nearly black, which
-       * is what makes a busy stretch legible from the air.
-       */
-      if (r === heroRow && c === heroCell) tint.copy(gold)
-      else
-        tint.copy(spectrum[r % spectrum.length]).multiplyScalar(0.28 + 0.72 * Math.pow(share, 0.5))
-      tiles.setColorAt(i, tint)
-      i += 1
-    }
-  })
-  tiles.instanceMatrix.needsUpdate = true
-  if (tiles.instanceColor !== null) tiles.instanceColor.needsUpdate = true
-  scene.add(tiles)
+    })
+  }
 
   let skipped = false
-
-  const place = (progress: number, t: number): void => {
-    const p = ease(progress)
-    /*
-     * The flight: in low over the near corner and travelling along the rows,
-     * climbing and pulling back as it goes. Diagonal rather than straight on,
-     * because a camera square to a grid reads as a diagram; off the corner it
-     * reads as a place.
-     */
-    const startAt = { x: -spanX * 0.42, y: TILE * 1.5, z: spanZ * 0.52 }
-    camera.position.set(
-      startAt.x + (restAt.x - startAt.x) * p,
-      startAt.y + (restAt.y - startAt.y) * p,
-      startAt.z + (restAt.z - startAt.z) * p
-    )
-    /* Once it has arrived, the shared idle drift takes over, so the scene
-       breathes rather than freezing the moment the headline lands. */
-    if (progress >= 1) {
-      const angle = Math.max(0, t - INTRO_MS) * 0.001 * DRIFT.orbit
-      const radius = Math.hypot(restAt.x, restAt.z)
-      camera.position.x = Math.sin(angle) * radius
-      camera.position.z = Math.cos(angle) * radius
-      camera.position.y = restAt.y + Math.sin(angle * 2.3) * restAt.y * DRIFT.bob
-    }
-    camera.lookAt(aimAt, 0, 0)
-    /*
-     * Fog measured from the camera's own distance, so it reads the same at any
-     * field size. `FOG.near` alone put the near rows into haze - the field is
-     * as deep as the camera is far - so the near plane starts past the front
-     * row and the far plane sits beyond the back one.
-     */
-    const depth = camera.position.length() + spanZ
-    fog.near = depth * (FOG.near + 0.25)
-    fog.far = depth * (FOG.far + 0.45)
+  const place = (ms: number): void => {
+    const t = ms / 1000
+    shared.uT.value = t
+    shared.uScale.value = height / 900
+    lanterns.forEach((l, i) => {
+      const m = motion[i]
+      const H = l.h * height
+      const prog = skipped ? 1 : Math.min(1, Math.max(0, (t - m.delay) / m.dur))
+      const e = 1 - Math.pow(1 - prog, 3)
+      const hold = Math.max(0, t - INTRO_MS / 1000)
+      const rise = m.rise * (height / 900) * 40 * (1 - Math.exp(-hold / 40))
+      hero[i].set(
+        l.x * width + 0.03 * H * Math.sin(t * 0.45 + m.ph) + 3 * Math.sin(t * 0.23 + m.ph * 2),
+        l.y * height - (1 - e) * (0.42 * height + H) + rise,
+        H,
+        l.hue
+      )
+      const flick =
+        0.93 +
+        0.04 * Math.sin(t * 9.1 + m.ph) +
+        0.03 * Math.sin(t * 15.7 + m.ph * 2.3) +
+        0.02 * Math.sin(t * 27.3 + m.ph * 5.1)
+      heroB[i].set(
+        0.035 * Math.sin(t * 0.5 + m.ph),
+        t * 0.08 * m.dir + m.ph,
+        flick,
+        Math.min(1, prog / 0.25)
+      )
+    })
+    labelMat.uniforms.uLabelA.value = skipped ? 1 : Math.min(1, Math.max(0, (t - 2.0) / 0.8))
+    measure()
+    renderer.render(scene, camera)
   }
-
-  const render = (): void => renderer.render(scene, camera)
 
   return {
     introMs: INTRO_MS,
-    frame(t: number): void {
-      place(skipped ? 1 : Math.min(1, t / INTRO_MS), t)
-      render()
+    frame: place,
+    still: () => {
+      skipped = true
+      place(STILL_MS)
     },
-    still(): void {
-      place(1, INTRO_MS)
-      render()
+    resize(w, h) {
+      width = w
+      height = h
+      size.set(w, h)
+      camera.right = w
+      camera.top = h
+      camera.updateProjectionMatrix()
+      shared.uPR.value = renderer.getPixelRatio()
+      // same seed, same order: the sky keeps its shape, refitted to the new aspect
+      lanterns = lanternLayout(rows, count, w / h, ctx.textBox)
     },
-    skipIntro(): void {
+    skipIntro() {
       skipped = true
     },
-    resize(w: number, h: number): void {
-      camera.aspect = w / h
-      camera.updateProjectionMatrix()
-      refit()
-    },
-    dispose(): void {
-      geometry.dispose()
-      material.dispose()
-      tiles.dispose()
+    dispose() {
+      alive = false
+      lGeo.dispose()
+      lMat.dispose()
+      hazeGeo.dispose()
+      dMat.dispose()
+      labelGeo.dispose()
+      labelMat.dispose()
+      atlas.dispose()
     }
   }
 }
