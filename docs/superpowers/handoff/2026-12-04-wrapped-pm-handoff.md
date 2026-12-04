@@ -28,97 +28,41 @@ in flight and how the work was being run.
   and `builder-common.md` / `frame-builder.md`, which are the instructions
   every scene builder was given. Reuse them for any new scene work.
 
-## In flight when this session ended
+## Since that session (12/04, later)
 
-These two agents belonged to the old session, so their completion notices go
-there, not to you. Check their results on disk.
+Everything above under "In flight" and "What is left" is done except the final
+review and the merge to `main`:
 
-1. **Lantern slide (`newprojects`): merged** into `followups` (ad3eb50) after
-   this note was first written. There are a quarter of the dots, and the labels
-   are now DOM text, which fixed the blur. **One open bug:** on this slide alone,
-   empty sky captures as (1,1,1) instead of night (11,12,16). The stage is not
-   the cause. With the same build, the fireworks slide reads (11,12,16), and
-   changing the stage's clear made every other slide grey (tried and reverted).
-   The value is exactly night's *linear* value written out unconverted, so
-   something on this slide reaches the screen without the finish pass's
-   conversion. Nothing obvious in `scenes/newprojects.ts` paints the sky: the
-   lanterns' alpha is only their coverage, and the haze is additive. Find it
-   with the shoot harness (`--wrapped-at 3` is this slide; the index is
-   0-based). It is barely visible, so it can wait behind Task 17.
-2. **Task 17, the whole-story check.** Worktree
-   `C:\Users\jamwa\Documents\dwt-wt\story`, branch `wr-story`, brief
-   `task-17-brief.md`, report `task-17-report.md`.
-   - **What it does:** writes `scripts/wrapped-story-check.ts`, then:
-     - captures every slide at 1900x1000, at 1150x700 and with reduced motion;
-     - checks text contrast of at least 4.5 and no console errors;
-     - runs 20 Back/Next trips, with geometry and heap within 5%;
-     - records CPU p95 per slide, budget 4 ms;
-     - measures the first-visit shader hitch per slide;
-     - builds `notes/wrapped-frames/build/sheet.png`;
-     - does one read-only sanity pass in the real preview.
-   - **Before it finished, it was told to:**
-     - merge `followups` and redo every capture, because its first captures
-       all had the grey-ground bug;
-     - add an assertion that a night slide's corner pixel reads (11,12,16)
-       within 3.
-   - **It did not finish.** It died at 12/04 on an API connection error,
-     mid-way through its 1900 pass. In its worktree, `scripts/wrapped-story-check.ts`
-     and the changes to `scripts/shoot.ts` are **uncommitted**, and
-     `notes/wrapped-frames/build/story/` holds partial captures. Read
-     `task-17-report.md` if it exists, then either resume from those files with
-     a fresh builder (same brief, plus "the previous attempt left these
-     uncommitted files; continue from them") or start over. Merge `followups`
-     first: it now has the lantern fix too.
+- **The lantern slide's (1,1,1) sky** was the stage's blank path clearing the
+  screen directly instead of going through the target and the finish pass. Fixed.
+  Three night slides (`week`, `output`, `timer`) still ground at (1,1,1) for a
+  scene-local reason; that is now a recorded known gap in CLAUDE.md and the one
+  thing `wrapped-story-check` still reports.
+- **Task 17 landed.** `scripts/wrapped-story-check.ts` and `--story` in
+  `scripts/shoot.ts` are merged and are the whole-story check. It refuted the
+  parked "bigday shader hitch" (bigday's longest draw is 11.3 ms; the real
+  blocking compile is `course`, 525-598 ms in one draw) and found `streak` to be
+  the one performance outlier.
+- **`streak`** now draws its exposure at one device pixel a layout unit
+  (`MAX_PX_PER_UNIT`), which took a GPU-synced frame at 2560x1440 from 1,360 ms
+  to under 13.
+- **The `years` slide** was redrawn twice: off space entirely to tree rings,
+  then abstract - line boundaries and radial strands in flat palette C, after
+  the user said the realistic version looked like a photograph of a stump. That
+  is now a general rule in CLAUDE.md ("Abstract, never photoreal").
+- **The reduced-motion contrast hole**, found while chasing streak's headline:
+  the still was drawn before the text reached the DOM, so every scene that dims
+  under the type drew its one frame with the capping off. See CLAUDE.md.
+- **The worktrees under `dwt-wt/` are gone** and `notes/wrapped-frames/build/`
+  is gitignored and untracked (259 files, 234 MB; the files stay on disk and the
+  history still holds them).
+- **`scripts/wrapped-check.ts` needs `--alias:@shared=./src/shared`** to bundle,
+  because it imports a scene. Its header says so. A stale bundle in `out/` will
+  otherwise run and report an older pass count, which is how this cost a turn.
 
-## What is left after those
-
-1. **Act on Task 17's findings.** These were parked for it in the ledger:
-   - the first-visit shader-compile hitch, about 550-700 ms on bigday; the
-     fix to consider is a host prewarm that compiles the next slide's scene
-     during the current one;
-   - GPU frame time, never measured;
-   - CPU after the week ridges' occlusion fills;
-   - fullscreen at 1900;
-   - the closing intro being mostly hidden under the slide transition.
-2. **The final whole-branch review**, on the most capable model, of
-   `followups` against `main`. The skill's process is in
-   `superpowers:subagent-driven-development` -> `references/final-review.md`.
-3. **Unify text measurement.** Parked, not urgent. projects, month, week and
-   closing each measure the slide's text lines themselves; `contrast.ts`
-   already has `lineRects` / `placeRects`. Moving the others onto it is a
-   cleanup that must not change any picture, so re-capture each slide.
-4. **`notes/wrapped-frames/build/` is NOT gitignored** - checked 12/04 with
-   `git check-ignore`, and 251 files under it are tracked. An earlier note
-   here said it was, and a brief repeated that; both were wrong, so a
-   deliverable written there *does* commit. The untracking is still worth
-   doing and is still pending:
-   the `.gitignore` line and `git rm --cached` wait until the builders live in
-   those worktrees have reported, or the untracking shows in their diffs as
-   phantom deletions. Anything
-   meant to survive goes in `notes/wrapped-frames/` proper, beside the
-   `NN-<id>.png` spec frames, `proto/` and `refs/`.
-
-   This needs saying because `build/` is the documented output path for the
-   shoot harness, so it is where a builder naturally puts a deliverable — and
-   there it would silently never be committed. Task 17's contact sheet is the
-   first case: it goes to `notes/wrapped-frames/sheet.png`, not
-   `build/sheet.png` as the plan's step 326 says.
-
-   It was not ignored until 12/04, by which point 95 throwaway captures
-   (132 MB) were committed. PNGs do not delta-compress, so every re-committed
-   capture is stored whole forever — that is most of `.git`'s 455 MB. A
-   `filter-repo` would reclaim it and rewrite every hash on a repo with a
-   pushed `main`; not worth it while `followups` is still moving, worth
-   revisiting once it lands.
-
-5. **Remove the worktrees** under `C:\Users\jamwa\Documents\dwt-wt\` once
-   their branches are merged. Use
-   `git worktree remove ../dwt-wt/<id>`. Each `node_modules` is a junction:
-   remove it with `[System.IO.Directory]::Delete(path, $false)` first, never
-   recursively, or it deletes the real `node_modules`.
-6. ~~**Stop the static server.**~~ Done 12/04: no python process is running.
-7. **Notify the user once, when it is ready to test** (see the rules below).
-   Rebuild and refresh `npm run preview` for them. Do not install.
+Still to do: verify every intro in the preview (the harness cannot photograph
+one), the final whole-branch review, and then **ask the user** before merging
+`followups` into `main`.
 
 ## How the build was run (reuse this)
 
