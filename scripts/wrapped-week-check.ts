@@ -1,7 +1,15 @@
 /**
  * npx esbuild scripts/wrapped-week-check.ts --bundle --platform=node --format=esm --outfile=out/checks/week.mjs && node out/checks/week.mjs
  */
-import { MAX_LINES, labelLeft, textLines, weekLayout } from '../src/shared/wrappedScenes/week'
+import {
+  MAX_LINES,
+  labelLeft,
+  ridgeCurve,
+  ridgeHeight,
+  textLines,
+  weekRidges
+} from '../src/shared/wrappedScenes/week'
+import type { SessionRow } from '../src/shared/analytics'
 
 let bad = 0
 const ok = (c: boolean, m: string): void => {
@@ -9,53 +17,119 @@ const ok = (c: boolean, m: string): void => {
   console.log(`${c ? 'ok  ' : 'FAIL'} ${m}`)
 }
 
-// A 2026-shaped year: Mondays from 12/29/2025, 53 of them.
-const mondays: string[] = []
-for (let d = Date.UTC(2025, 11, 29); mondays.length < 53; d += 7 * 86400000) {
-  const t = new Date(d)
-  mondays.push(
-    `${String(t.getUTCMonth() + 1).padStart(2, '0')}/${String(t.getUTCDate()).padStart(2, '0')}`
-  )
-}
-const year = mondays.map((label, i) => ({ label, value: i === 2 ? 49 : 10, peak: i === 2 }))
-const full = weekLayout(year, 2026)
-ok(full.envelope.length === 53 && full.envelope[2] === 1, 'peak envelope is 1')
-ok(Math.abs(full.envelope[0] - 10 / 49) < 1e-9, 'others are a share of the peak')
-ok(full.peak === 2 && full.peakLabel === '01/12', 'peak 01/12')
-ok(full.months.length === 12, `twelve months (${full.months.map((m) => m.name).join(' ')})`)
-ok(full.months[0].name === 'Jan' && full.months[0].from === 0, 'week of 12/29 is January')
-ok(full.months[11].name === 'Dec' && full.months[11].to === 52, 'last week is December')
+const row = (date: string, hours: number): SessionRow =>
+  ({
+    date,
+    project: 'HW',
+    task: 'x',
+    plannedS: 3600,
+    runningS: hours * 3600,
+    laps: 1,
+    source: 'app',
+    hour: 9,
+    unit: null,
+    quantity: null
+  }) as SessionRow
+
+// 2026: Mondays from 12/29/2025 to 12/28/2026, 53 of them.
+const empty = weekRidges([], 2026)
+ok(empty.weeks.length === 53, `an empty year still has every week (${empty.weeks.length})`)
+ok(empty.peak === -1 && empty.peakLabel === '' && empty.topHours === 0, 'empty: no peak')
 ok(
-  full.months.every((m, i) => i === 0 || m.from === full.months[i - 1].to + 1),
-  'months tile the weeks'
+  empty.weeks.every((w) => w.hours === 0 && w.days.length === 7),
+  'empty: 53 flat weeks of seven days'
 )
+ok(empty.weeks[0].label === '12/29' && empty.weeks[52].label === '12/28', 'first and last Monday')
+ok(
+  empty.months.length === 12 && empty.months[0].name === 'Jan' && empty.months[0].from === 0,
+  `twelve months, the week of 12/29 is January (${empty.months.map((m) => m.name).join(' ')})`
+)
+ok(empty.months[11].name === 'Dec' && empty.months[11].from === 48, 'December starts at week 48')
 
-const empty = weekLayout([], 2026)
-ok(empty.envelope.length === 0 && empty.peak === -1 && empty.months.length === 0, 'empty')
-
-const zeros = weekLayout(
-  mondays.map((label) => ({ label, value: 0 })),
+// One week of work: 01/12 through 01/18, the biggest day on the Saturday.
+const oneWeek = weekRidges(
+  [row('2026-01-12', 6), row('2026-01-14', 3), row('2026-01-17', 15)],
   2026
 )
-ok(zeros.peak === -1 && zeros.peakLabel === '', 'all zeros: no peak')
+ok(oneWeek.peak === 2 && oneWeek.peakLabel === '01/12', 'one week of work: peak is 01/12')
+ok(Math.abs(oneWeek.weeks[2].hours - 24) < 1e-9, 'its hours are the week total')
 ok(
-  zeros.envelope.every((e) => e === 0),
-  'all zeros: flat envelope'
+  oneWeek.weeks[2].days.map((h) => Math.round(h)).join(',') === '6,0,3,0,0,15,0',
+  `Monday first (${oneWeek.weeks[2].days.join(',')})`
+)
+ok(oneWeek.topHours === 24, 'the biggest week sets the scale')
+ok(
+  oneWeek.weeks.filter((w) => w.hours > 0).length === 1,
+  'every other week stays in the sequence at zero'
 )
 
-const one = weekLayout([{ label: '03/02', value: 4, peak: true }], 2026)
-ok(one.peak === 0 && one.envelope[0] === 1 && one.months[0].name === 'Mar', 'one week')
-
-const last = weekLayout(
-  year.map((b, i) => ({ ...b, peak: i === 52, value: i === 52 ? 60 : 5 })),
+// Two sessions on one day add up; a date outside the year is ignored.
+const addsUp = weekRidges(
+  [row('2026-03-02', 2), row('2026-03-02', 1.5), row('2024-05-05', 9)],
   2026
 )
+ok(
+  Math.abs(addsUp.topHours - 3.5) < 1e-9,
+  'two sessions on one day add up, other years are not in it'
+)
+
+// A peak at either end.
+const first = weekRidges([row('2025-12-30', 9), row('2026-06-02', 2)], 2026)
+ok(first.peak === 0 && first.peakLabel === '12/29', 'peak at the start, in the week of 12/29')
+const last = weekRidges([row('2026-12-30', 9), row('2026-06-02', 2)], 2026)
 ok(last.peak === 52 && last.peakLabel === '12/28', 'peak at the end')
 
-const junk = weekLayout([{ label: 'x', value: 2, peak: true }], 2026)
-ok(junk.months.length === 0 && junk.peak === 0, 'unparseable label: no month, still a peak')
+// A week whose hours all fall on one day: one spike, zero at both ends.
+const spike = ridgeCurve([0, 0, 0, 10, 0, 0, 0], 48)
+ok(spike.length === 49, '49 samples across the week')
+ok(spike[0] === 0 && spike[48] === 0, 'the curve closes on its baseline')
+ok(
+  Math.abs(Math.max(...spike) - 1) < 0.02,
+  `the one day reaches full height (${Math.max(...spike)})`
+)
+ok(
+  spike.every((v) => v >= 0 && v < 1.2),
+  'never below zero, never far above the biggest day of the week'
+)
+ok(
+  spike.filter((v) => v > 0.5).length < 12,
+  `a single day is a narrow spike (${spike.filter((v) => v > 0.5).length} samples over half)`
+)
 
-ok(labelLeft(100, 40, 10, 1000) === 110, 'label right of the playhead')
+// All zeros is a flat line, not a NaN.
+const flat = ridgeCurve([0, 0, 0, 0, 0, 0, 0], 48)
+ok(flat.length === 49 && flat.every((v) => v === 0), 'all zeros: a flat line')
+ok(
+  ridgeCurve([], 1).every((v) => v === 0),
+  'no days: still a curve'
+)
+ok(ridgeCurve([1, 2, 3, 4, 5, 6, 7], 0).length === 2, 'zero samples does not divide by zero')
+
+// The shape is the week's own: the same hours on two days is not the same ridge.
+const spread = ridgeCurve([2, 2, 2, 2, 2, 2, 2], 48)
+const stacked = ridgeCurve([7, 7, 0, 0, 0, 0, 0], 48)
+ok(
+  stacked.filter((v) => v > 0.5).length < spread.filter((v) => v > 0.5).length,
+  'two heavy days make a narrower ridge than the same hours spread'
+)
+
+// Amplification: a quiet week flattens far below the biggest one.
+ok(ridgeHeight(45.5, 45.5, 1.25) === 1, 'the biggest week is full height')
+ok(
+  ridgeHeight(21, 45.5, 1.25) < 0.4,
+  `an average week stands under 40% of it (${ridgeHeight(21, 45.5, 1.25).toFixed(3)})`
+)
+ok(
+  ridgeHeight(2, 45.5, 1.25) < 0.025,
+  `a two-hour week is nearly a line (${ridgeHeight(2, 45.5, 1.25).toFixed(4)})`
+)
+ok(ridgeHeight(0, 45.5, 1.25) === 0, 'a dead week is flat')
+ok(
+  ridgeHeight(5, 0, 1.25) === 0 && ridgeHeight(9, 4, 1.25) === 1,
+  'no divide by zero, never past 1'
+)
+
+ok(labelLeft(100, 40, 10, 1000) === 110, 'label right of the crest')
 ok(labelLeft(980, 40, 10, 1000) === 930, 'label flips left at the edge')
 
 // A fake measure: 0.55 em a character, read from the font's px size.

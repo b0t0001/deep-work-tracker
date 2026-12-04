@@ -1,61 +1,128 @@
 /**
- * The `week` scene's figures: the weekly bars as a waveform's envelope, the
- * peak the playhead parks on, and which weeks each month label sits under.
+ * The `week` scene's figures: the year as one ridge per week, each ridge that
+ * week's own seven days, the biggest week, and which week each month label
+ * sits under.
  *
- * Pure, so `scripts/wrapped-week-check.ts` can feed it an empty year, one
- * week, all zeros and a peak at either end.
+ * Pure, so `scripts/wrapped-week-check.ts` can feed it an empty year, a year
+ * with one week of work, all zeros, a peak at either end, and a week whose
+ * hours all fall on one day.
  */
-import type { ChartBar } from '../wrapped'
+import type { SessionRow } from '../analytics'
+import { dateOf, dayNumber, weekOf } from '../insightKit'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export interface WeekMonth {
-  name: string
-  /** First and last bar index of the weeks this month holds. */
-  from: number
-  to: number
+export interface WeekRidge {
+  /** Hours worked, Monday through Sunday. */
+  days: number[]
+  hours: number
+  /** The week's Monday, `MM/DD`. */
+  label: string
+  /** 0-11: the month the week's Thursday falls in, so a split week has one. */
+  month: number
 }
 
-export interface WeekLayout {
-  /** 0-1 per bar, the bar's hours against the biggest; zeros stay zero. */
-  envelope: number[]
-  /** The marked bar, or -1 when nothing is (an empty or all-zero year). */
+export interface Waterfall {
+  /** Every week the year touches, zeros included - a dead week is a flat line. */
+  weeks: WeekRidge[]
+  /** The biggest week, or -1 when nothing was worked. */
   peak: number
-  /** The peak bar's own label (`01/12`), or '' with no peak. */
+  /** The biggest week's own label (`01/12`), or '' with no peak. */
   peakLabel: string
-  months: WeekMonth[]
+  /** The biggest week's hours: what the ridge heights are scaled against. */
+  topHours: number
+  /** Each month present, and the week its label sits under. */
+  months: { name: string; from: number }[]
 }
 
 /**
- * A week belongs to the month its Thursday falls in, so the week of Monday
- * 12/29 that holds 1 January is January's. Labels are `MM/DD` with no year: a
- * December label on the first bar is the year before.
+ * The weeks from the Monday of 1 January to the Monday of 31 December, the
+ * same span the slide's own bars cover, so the peak here is the peak the
+ * slide's text names.
  */
-function monthOf(label: string, index: number, year: number): number {
-  const [m, d] = label.split('/').map(Number)
-  if (!Number.isFinite(m) || !Number.isFinite(d)) return -1
-  const y = index === 0 && m === 12 ? year - 1 : year
-  return new Date(Date.UTC(y, m - 1, d + 3)).getUTCMonth()
-}
-
-export function weekLayout(bars: readonly ChartBar[], year: number): WeekLayout {
-  const top = Math.max(0, ...bars.map((b) => b.value))
-  const envelope = bars.map((b) => (top > 0 ? Math.max(0, b.value) / top : 0))
-  const peak = bars.findIndex((b) => b.peak === true && b.value > 0)
-  const months: WeekMonth[] = []
-  bars.forEach((b, i) => {
-    const m = monthOf(b.label, i, year)
-    if (m < 0) return
-    const last = months[months.length - 1]
-    if (last !== undefined && last.name === MONTHS[m]) last.to = i
-    else months.push({ name: MONTHS[m], from: i, to: i })
+export function weekRidges(rows: readonly SessionRow[], year: number): Waterfall {
+  const byDay = new Map<string, number>()
+  for (const r of rows) {
+    if (typeof r.date !== 'string' || r.date.length < 10) continue
+    byDay.set(r.date, (byDay.get(r.date) ?? 0) + Math.max(0, r.runningS) / 3600)
+  }
+  const weeks: WeekRidge[] = []
+  const last = dayNumber(weekOf(`${year}-12-31`))
+  for (let d = dayNumber(weekOf(`${year}-01-01`)); d <= last; d += 7) {
+    const days: number[] = []
+    for (let i = 0; i < 7; i++) days.push(byDay.get(dateOf(d + i)) ?? 0)
+    const monday = dateOf(d)
+    weeks.push({
+      days,
+      hours: days.reduce((a, b) => a + b, 0),
+      label: `${monday.slice(5, 7)}/${monday.slice(8, 10)}`,
+      month: Number(dateOf(d + 3).slice(5, 7)) - 1
+    })
+  }
+  let peak = -1
+  weeks.forEach((w, i) => {
+    if (w.hours > 0 && (peak < 0 || w.hours > weeks[peak].hours)) peak = i
   })
-  return { envelope, peak, peakLabel: peak >= 0 ? bars[peak].label : '', months }
+  const months: { name: string; from: number }[] = []
+  for (const [i, w] of weeks.entries()) {
+    const name = MONTHS[w.month]
+    if (name !== undefined && months[months.length - 1]?.name !== name)
+      months.push({ name, from: i })
+  }
+  return {
+    weeks,
+    peak,
+    peakLabel: peak >= 0 ? weeks[peak].label : '',
+    topHours: peak >= 0 ? weeks[peak].hours : 0,
+    months
+  }
 }
 
 /**
- * Where the peak's label goes beside its playhead: to the right unless that
- * would run past `limit`, then to the left. Returns the label's left edge.
+ * How tall a week's ridge stands, 0-1 against the biggest week.
+ *
+ * It is the week's **total** hours, not its biggest day: the slide's headline
+ * is the biggest week, so the biggest week has to be the tallest ridge. The
+ * shape within it comes from `ridgeCurve`. `gamma` above 1 exaggerates, which
+ * is the point - a quiet week should read as nearly a line beside the biggest
+ * one, not as a slightly shorter hill.
+ */
+export function ridgeHeight(hours: number, topHours: number, gamma: number): number {
+  if (!(topHours > 0) || !(hours > 0)) return 0
+  return Math.pow(Math.min(1, hours / topHours), gamma)
+}
+
+/**
+ * A week's seven days as one curve, zero at both ends so the ridge closes on
+ * its own baseline, Catmull-Rom'd so two days of work read as two peaks rather
+ * than a sawtooth. `samples + 1` heights, 0-1 against the week's own biggest
+ * day: this is the ridge's shape, and `ridgeHeight` is its size.
+ */
+export function ridgeCurve(days: readonly number[], samples: number): number[] {
+  const top = Math.max(0, ...days)
+  const p = [0, ...days.map((h) => (top > 0 ? Math.max(0, h) / top : 0)), 0]
+  const at = (i: number): number => p[Math.min(p.length - 1, Math.max(0, i))]
+  const spans = p.length - 1
+  const out: number[] = []
+  for (let s = 0; s <= Math.max(1, samples); s++) {
+    const u = (s / Math.max(1, samples)) * spans
+    const i = Math.min(spans - 1, Math.floor(u))
+    const f = u - i
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)]
+    const v =
+      0.5 *
+      (2 * p1 +
+        (p2 - p0) * f +
+        (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f +
+        (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
+    out.push(Math.max(0, v))
+  }
+  return out
+}
+
+/**
+ * Where the peak's label goes beside its crest: to the right unless that would
+ * run past `limit`, then to the left. Returns the label's left edge.
  */
 export function labelLeft(x: number, labelWidth: number, gap: number, limit: number): number {
   return x + gap + labelWidth <= limit ? x + gap : x - gap - labelWidth
