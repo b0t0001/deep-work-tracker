@@ -1,540 +1,899 @@
 /**
- * Projects: a two-drum risograph print. The year's top projects are pink
- * halftone pills, each over a cobalt pass printed a little off-register so the
- * two overprint to violet; a yellow halftone sun sits behind the first; each
- * label is printed in ink. Everything is on paper.
+ * `projects`: five trails of light racing along one ribbon through space, the
+ * leader's speed set by the hours the project took.
  *
- * The whole print is one fullscreen fragment shader, so every halftone dot is
- * computed per device pixel - a real dot at native resolution, never a
- * stretched raster - and the inks multiply the way translucent riso inks do.
- * The labels are drawn once into a canvas the size of the drawing buffer and
- * read back pixel for pixel.
+ * *"maybe show like a few trails of light racing or something, and HW taking
+ * the lead, where the speed is proportional to the time spent. the light in
+ * this case should like warp around and stuff, it's an arbitrary path."*
  *
- * The shader writes display (sRGB) values: the host copies targets to the
- * screen without encoding, so colours are passed converted and there is no
- * colorspace include.
+ * Reference: long-exposure light-trail photography, not glowing tubes. In a
+ * real frame (highway trails; steel-wool spin) a trail is a **bundle of sharp
+ * hairlines** with dark between them - headlights, running lights, sparks -
+ * blazing white at the source and thinning and cooling behind it. So every
+ * strand here is a dense run of 1-2 pixel dots, never a soft sausage, and the
+ * only wide light is the head's own halo and spikes.
  *
- * Motion: the yellow drum stamps the sun, then each pill prints cobalt then
- * pink, each pass landing with a small registration wobble that settles.
- * Then the print holds, the cobalt drum breathing by under a pixel.
+ * The race: trail `i` advances at `pace` x the leader's speed, so after three
+ * seconds the field is strung out in the true order of hours. Then the speeds
+ * ease to one cruise (the integral of the blend is exact, so there is no kink)
+ * and the standing is frozen: the pack keeps flowing along the warping ribbon
+ * without the composition drifting apart for as long as the slide is held.
  *
- * Draw calls: 1.
+ * The ribbon and the label layout read the same `pathAt` - one table of sine
+ * terms in `@shared/wrappedScenes/race`, which also generates the GLSL.
+ *
+ * Text margin: a strand's own light is capped over the measured text lines.
+ * No plate, no scrim.
+ *
+ * Draw calls: 5 (strands, heads, dust, label connectors, labels).
  */
 import {
+  AdditiveBlending,
+  BufferGeometry,
   CanvasTexture,
-  Color,
+  DoubleSide,
+  DynamicDrawUsage,
+  Float32BufferAttribute,
   LinearFilter,
+  LineBasicMaterial,
+  LineSegments,
   Mesh,
   NoColorSpace,
   OrthographicCamera,
-  PlaneGeometry,
+  PerspectiveCamera,
+  Points,
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector4
+  Vector3,
+  Vector4,
+  WebGLRenderTarget
 } from 'three'
-import type { SceneFactory } from '../scene'
+import { PATH_GLSL, pathAt, pathVel, racers } from '@shared/wrappedScenes/race'
+import { capFor, lineRects, rgb } from '../contrast'
+import type { SceneContext, WrappedScene } from '../scene'
 
-const MAX_PILLS = 5
-/** The most text lines held clear; more than this falls back to the whole text box. */
-const MAX_KEEP = 8
-/** The most of the window's width one label may take from the bars' scale. */
-const LABEL_CLAIM = 0.12
-// The warp in lasts 1.1 s; the print starts as it clears, so the stamps are seen.
-const SUN_AT = 900
-const FIRST_PASS_AT = 1150
-const PILL_EVERY = 320
-const PINK_AFTER = 160
-const SETTLE_MS = 380
-const INTRO_MS = FIRST_PASS_AT + (MAX_PILLS - 1) * PILL_EVERY + PINK_AFTER + SETTLE_MS
+const MAX_TRAILS = 5
+/** Seconds of trail behind each head: the exposure. */
+const EXPOSURE = 4.0
+/** How fast light falls off behind the head, in seconds. */
+const TAU = 1.45
+/** Ribbon units a second at pace 1. */
+const V_LEAD = 2.4
+/** The race: speeds blend to one cruise between these, so the standing freezes. */
+const RACE_T0 = 2.4
+const RACE_T1 = 3.0
+const INTRO_MS = 3000
+/** The hold the still frame shows. */
+const STILL_AT = (INTRO_MS + 2600) / 1000
+const FOV = 42
+/** How far a trail's own filaments twist per unit of the ribbon's length. */
+const TWIST = 0.22
+/**
+ * The gap between two lanes, in ribbon units.
+ *
+ * The lanes are a flat stack, highest-ranked at the top, and they do **not**
+ * turn with `TWIST`. They did at first, spread around the ribbon's axis, and
+ * that put two trails a dead heat apart in hours more than a lane's diameter
+ * apart on screen - so the standing read as an order the hours do not give.
+ * A stack only ever separates the lanes across the direction of travel.
+ */
+const LANE_GAP = 0.72
 
-const QUAD_VERT = /* glsl */ `
-void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
-`
+type Rgb = [number, number, number]
+/** sRGB 0..1: these shaders write straight to a target the host copies out. */
+const srgb = (hex: string): Rgb => rgb(hex).map((v) => v / 255) as Rgb
+const mix3 = (a: Rgb, b: Rgb, t: number): Rgb => a.map((v, i) => v + (b[i] - v) * t) as Rgb
+const WHITE: Rgb = [1, 1, 1]
 
-const PRINT_FRAG = /* glsl */ `
-precision highp float;
-uniform vec2 uRes;
-uniform float uPr;
-uniform float uStep;
-uniform vec3 uPaper;
-uniform vec3 uInk;
-uniform vec3 uPink;
-uniform vec3 uCobalt;
-uniform vec3 uYellow;
-uniform int uCount;
-uniform vec4 uPill[${MAX_PILLS}];
-uniform vec4 uPinkS[${MAX_PILLS}];
-uniform vec4 uCobS[${MAX_PILLS}];
-uniform float uLabelA[${MAX_PILLS}];
-uniform vec4 uSun;
-uniform vec2 uSunOff;
-uniform vec4 uKeep[${MAX_KEEP}];
-uniform int uKeepN;
-uniform sampler2D uLabels;
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+let seed = 20262012
+const rnd = (): number => {
+  seed |= 0
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
-// Uneven ink: a riso drum starves in soft patches and in bands along its travel.
-float inkFlow(vec2 p, float seed) {
-  return 0.84 + 0.22 * vnoise(p / 85.0 + seed) + 0.1 * vnoise(vec2(p.x / 700.0, p.y / 9.0) + seed);
+
+/**
+ * How far along the ribbon a trail of this pace is after `u` seconds.
+ * `J` is the exact integral of the smoothstep that blends each pace into the
+ * common cruise, so position stays smooth where speed changes.
+ */
+function jInt(u: number): number {
+  if (u <= RACE_T0) return 0
+  if (u >= RACE_T1) return u - 0.5 * (RACE_T0 + RACE_T1)
+  const x = (u - RACE_T0) / (RACE_T1 - RACE_T0)
+  return (RACE_T1 - RACE_T0) * (x * x * x - 0.5 * x * x * x * x)
 }
-// One drum's dot screen at angle a: coverage of the four nearest dots, each
-// as big as sqrt(density) and jittered the way a real screen never is.
-float screen(vec2 p, float a, float dens, float seed) {
-  float c = cos(a), s = sin(a);
-  vec2 q = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / uStep;
-  vec2 base = floor(q - 0.5);
-  float flow = inkFlow(p, seed);
-  float cov = 0.0;
-  for (int i = 0; i < 2; i++) {
-    for (int j = 0; j < 2; j++) {
-      vec2 cell = base + vec2(float(i), float(j));
-      float d = length(q - cell - 0.5) * uStep;
-      float r = uStep * 0.52 * sqrt(dens) * (0.9 + 0.2 * hash(cell + seed)) * flow;
-      cov = max(cov, clamp((r - d) * uPr + 0.5, 0.0, 1.0));
-    }
-  }
-  return cov;
-}
-// The sun is a halftone ball: dots full at the middle, thinning to the rim,
-// each sized by where its own centre sits.
-float sunScreen(vec2 p) {
-  float a = 0.7;
-  float c = cos(a), s = sin(a);
-  vec2 q = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / uStep;
-  vec2 base = floor(q - 0.5);
-  float flow = inkFlow(p, 7.0);
-  float cov = 0.0;
-  for (int i = 0; i < 2; i++) {
-    for (int j = 0; j < 2; j++) {
-      vec2 cell = base + vec2(float(i), float(j));
-      vec2 cq = (cell + 0.5) * uStep;
-      vec2 centre = vec2(c * cq.x - s * cq.y, s * cq.x + c * cq.y);
-      float k = length(centre - uSun.xy) / uSun.z;
-      float dens = mix(1.15, 0.45, smoothstep(0.35, 1.0, k));
-      float d = length(q - cell - 0.5) * uStep;
-      float r = uStep * 0.52 * sqrt(dens) * (0.9 + 0.2 * hash(cell + 7.0)) * flow;
-      cov = max(cov, clamp((r - d) * uPr + 0.5, 0.0, 1.0));
-    }
-  }
-  return cov;
-}
-// A pill: x0, top, length, height. Signed distance, CSS px.
-float pillSd(vec2 p, vec4 b) {
-  float r = b.w * 0.5;
-  vec2 a = vec2(b.x + r, b.y + r);
-  vec2 e = vec2(b.x + b.z - r, b.y + r);
-  vec2 pa = p - a, ba = e - a;
-  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
-  return length(pa - ba * h) - r;
-}
-float edge(float sd) { return clamp(0.5 - sd * uPr, 0.0, 1.0); }
 
-void main() {
-  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uPr;
-
-  // Keep the drums off the slide's text, with a soft margin.
-  float keep = 1.0;
-  for (int i = 0; i < ${MAX_KEEP}; i++) {
-    if (i >= uKeepN) break;
-    vec2 kd = max(uKeep[i].xy - p, p - uKeep[i].zw);
-    keep = min(keep, smoothstep(0.0, 14.0, max(kd.x, kd.y)));
-  }
-
-  // Each drum takes the pill nearest it (pills never overlap), so a pixel
-  // pays for one screen per drum rather than one per pill.
-  float pinkSd = 1e5, cobSd = 1e5, pinkInk = 0.0, cobInk = 0.0, pinkDens = 0.7, cobDens = 0.42;
-  float label = 0.0, rowD = 1e5;
-  for (int i = 0; i < ${MAX_PILLS}; i++) {
-    if (i >= uCount) break;
-    float sp = pillSd(p - uPinkS[i].xy, uPill[i]);
-    if (sp < pinkSd) { pinkSd = sp; pinkInk = uPinkS[i].z; pinkDens = uPinkS[i].w; }
-    float sc = pillSd(p - uCobS[i].xy, uPill[i]);
-    if (sc < cobSd) { cobSd = sc; cobInk = uCobS[i].z; cobDens = uCobS[i].w; }
-    float dy = abs(p.y - uPill[i].y - uPill[i].w * 0.5);
-    if (dy < rowD) { rowD = dy; label = uLabelA[i]; }
-  }
-
-  float cp = 0.0, cc = 0.0, cy = 0.0;
-  if (pinkInk > 0.0 && pinkSd < 2.0)
-    cp = edge(pinkSd) * pinkInk * screen(p, 0.26, pinkDens * (0.6 + 0.4 * pinkInk), 3.0);
-  if (cobInk > 0.0 && cobSd < 2.0)
-    cc = edge(cobSd) * cobInk * screen(p, 1.31, cobDens * (0.6 + 0.4 * cobInk), 5.0);
-  vec2 ps = p - uSunOff;
-  float sunSd = length(ps - uSun.xy) - uSun.z;
-  if (uSun.w > 0.0 && sunSd < 2.0) cy = edge(sunSd) * uSun.w * sunScreen(ps);
-
-  // Paper: a faint tooth and the odd dark fleck of pulp.
-  vec3 col = uPaper * (1.0 + (hash(floor(p * 1.5)) - 0.5) * 0.035);
-  vec2 fc = floor(p / 19.0);
-  float fleck = step(0.965, hash(fc + 11.0));
-  vec2 fp = (fc + 0.2 + 0.6 * vec2(hash(fc + 3.0), hash(fc + 5.0))) * 19.0;
-  col *= 1.0 - fleck * 0.16 * clamp((0.7 - length(p - fp)) * uPr + 0.5, 0.0, 1.0);
-
-  // The inks are translucent: each one filters what is under it.
-  col *= mix(vec3(1.0), uYellow, cy * keep);
-  col *= mix(vec3(1.0), uCobalt, cc * keep);
-  col *= mix(vec3(1.0), uPink, cp * keep);
-
-  float lab = texture2D(uLabels, gl_FragCoord.xy / uRes).a * label;
-  col = mix(col, uInk, lab);
-  gl_FragColor = vec4(col, 1.0);
+const J_GLSL = /* glsl */ `
+float jInt(float u){
+  if (u <= ${RACE_T0.toFixed(3)}) return 0.0;
+  if (u >= ${RACE_T1.toFixed(3)}) return u - ${(0.5 * (RACE_T0 + RACE_T1)).toFixed(4)};
+  float x = (u - ${RACE_T0.toFixed(3)}) / ${(RACE_T1 - RACE_T0).toFixed(4)};
+  return ${(RACE_T1 - RACE_T0).toFixed(4)} * (x*x*x - 0.5*x*x*x*x);
 }
 `
 
-/** A hex as the display value the target must hold (no encoding on the way out). */
-const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
-
-/** A seeded random, so the misregistration is the same print every time. */
-function rng(seed: number): () => number {
-  let s = seed
-  return () => {
-    s = (s * 16807) % 2147483647
-    return (s - 1) / 2147483646
+/**
+ * Cap a strand's own light behind type: the slide's measured text lines, and
+ * the scene's own project labels. Nothing is darkened and nothing is drawn
+ * behind the words - the light is only held down, in a soft margin that hugs
+ * them. The labels need it because a trail curls back in front of its own
+ * head often enough, and the leader's label is the one that matters most.
+ */
+const KEEP_GLSL = /* glsl */ `
+uniform vec2 uRes; uniform vec4 uLine[3]; uniform vec4 uTag[${MAX_TRAILS}];
+uniform float uCap; uniform float uMargin; uniform float uTagMargin;
+vec3 keepOffText(vec3 c, vec4 clip){
+  vec2 sp = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
+  float over = 0.0;
+  for (int i = 0; i < 3; i++) {
+    vec2 d = max(uLine[i].xy - sp, sp - uLine[i].zw);
+    over = max(over, 1.0 - smoothstep(0.0, uMargin, max(d.x, d.y)));
   }
+  for (int i = 0; i < ${MAX_TRAILS}; i++) {
+    vec2 d = max(uTag[i].xy - sp, sp - uTag[i].zw);
+    over = max(over, 1.0 - smoothstep(0.0, uTagMargin, max(d.x, d.y)));
+  }
+  return mix(c, min(c, vec3(uCap)), over);
 }
+`
 
-interface Pill {
-  x0: number
-  top: number
-  len: number
-  h: number
-  label: string
-  value: string
-  /** The label's type size against the usual, when a long name had to shrink. */
-  scale: number
+const STRAND_VERT = /* glsl */ `
+attribute float aSpeed, aBright, aSize, aHot, aFly, aHead;
+attribute vec2 aLane;
+attribute vec3 aHue;
+uniform float uT, uCruise, uRoll, uPr, uBoost;
+varying vec3 vC;
+varying float vHead;
+${PATH_GLSL}
+${J_GLSL}
+${KEEP_GLSL}
+void main(){
+  float age = position.x;
+  float u = uT - age;
+  vHead = aHead;
+  if (u < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vC = vec3(0.0); return; }
+  float v = aSpeed;
+  float s = v * u + (uCruise - v) * jInt(u);
+  vec3 P = pathAt(s);
+  vec3 T = normalize(pathVel(s));
+  vec3 N = normalize(cross(T, vec3(0.0, 1.0, 0.0)));
+  vec3 B = cross(N, T);
+  float a = TWIST_K * s + uRoll;
+  float c = cos(a), sn = sin(a);
+  vec2 o =
+    aLane + vec2(position.y * c - position.z * sn, position.y * sn + position.z * c) * (1.0 + aFly * age);
+  vec4 mv = modelViewMatrix * vec4(P + N * o.x + B * o.y, 1.0);
+  float depth = max(-mv.z, 0.4);
+  gl_Position = projectionMatrix * mv;
+  float hot = clamp(aHot * exp(-age * 5.5) + uBoost * exp(-age * 9.0), 0.0, 1.0);
+  float fade = exp(-age / ${TAU.toFixed(3)}) * aBright * clamp(7.0 / depth, 0.45, 1.5);
+  vC = keepOffText(mix(aHue, vec3(1.0), hot) * fade, gl_Position);
+  gl_PointSize = max(1.0, aSize * uPr * clamp(6.5 / depth, 0.7, 1.6));
 }
+`.replace('TWIST_K', TWIST.toFixed(3))
 
-/** How far a stamp has landed `u` ms after it began, and its wobble. */
-function stamp(u: number, dir: Vector2, amp: number): { ink: number; dx: number; dy: number } {
-  if (u < 0) return { ink: 0, dx: 0, dy: 0 }
-  const w = amp * Math.exp(-u / 110) * Math.cos(u / 38)
-  return { ink: Math.min(1, u / 70), dx: dir.x * w, dy: dir.y * w }
+/**
+ * A strand dot is a tight pinpoint, so a run of them reads as a hairline; a
+ * head is the source itself - a blazing core, a tight halo and the four spikes
+ * a bright point gets through a lens.
+ *
+ * Both are in one shader because they share the vertex shader, and that is the
+ * expensive one to compile: as two materials it was built twice and the slide's
+ * first frame cost 247 ms. One program, one geometry, one draw call.
+ */
+const STRAND_FRAG = /* glsl */ `
+varying vec3 vC;
+varying float vHead;
+void main(){
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d2 = dot(p, p);
+  if (d2 > 1.0) discard;
+  if (vHead < 0.5) {
+    gl_FragColor = vec4(vC * exp(-d2 * 5.0), 1.0);
+    return;
+  }
+  float d = sqrt(d2);
+  float core = 1.0 - smoothstep(0.0, 0.14, d);
+  float halo = exp(-d2 * 11.0) * 0.45;
+  vec2 q = vec2(p.x + p.y, p.x - p.y) * 0.70711;
+  float spike =
+    exp(-abs(p.x) * 24.0) * exp(-p.y * p.y * 26.0) +
+    exp(-abs(p.y) * 24.0) * exp(-p.x * p.x * 26.0) +
+    0.5 * (exp(-abs(q.x) * 30.0) * exp(-q.y * q.y * 34.0) +
+           exp(-abs(q.y) * 30.0) * exp(-q.x * q.x * 34.0));
+  gl_FragColor = vec4(vC * (core * 2.2 + halo + spike * 0.6) * (1.0 - smoothstep(0.82, 1.0, d)), 1.0);
 }
+`
 
-const scene: SceneFactory = (ctx) => {
+const DUST_VERT = /* glsl */ `
+attribute float aSize;
+attribute vec3 aHue;
+uniform float uCamX, uPr, uSpan;
+varying vec3 vC;
+${KEEP_GLSL}
+void main(){
+  // The pack runs forever, so the dust wraps around the camera rather than running out.
+  vec3 w = position;
+  w.x = mod(w.x - uCamX + uSpan * 0.5, uSpan) + uCamX - uSpan * 0.5;
+  vec4 mv = modelViewMatrix * vec4(w, 1.0);
+  float depth = max(-mv.z, 0.4);
+  gl_Position = projectionMatrix * mv;
+  vC = keepOffText(aHue * clamp(9.0 / depth, 0.2, 1.0), gl_Position);
+  gl_PointSize = max(1.0, aSize * uPr);
+}
+`
+const DUST_FRAG = /* glsl */ `
+varying vec3 vC;
+void main(){
+  vec2 p = gl_PointCoord * 2.0 - 1.0;
+  float d2 = dot(p, p);
+  if (d2 > 1.0) discard;
+  gl_FragColor = vec4(vC * exp(-d2 * 6.0), 1.0);
+}
+`
+
+const LABEL_VERT = /* glsl */ `
+attribute vec2 aUv;
+attribute vec3 aHue;
+attribute float aAlpha;
+varying vec2 vUv; varying vec3 vC;
+void main(){ vUv = aUv; vC = aHue * aAlpha; gl_Position = vec4(position.xy, 0.0, 1.0); }
+`
+const LABEL_FRAG = /* glsl */ `
+uniform sampler2D uAtlas;
+varying vec2 vUv; varying vec3 vC;
+void main(){ gl_FragColor = vec4(vC * texture2D(uAtlas, vUv).a, 1.0); }
+`
+
+interface Box {
+  l: number
+  t: number
+  r: number
+  b: number
+}
+const hits = (a: Box, b: Box, pad = 0): boolean =>
+  a.l < b.r + pad && a.r > b.l - pad && a.t < b.b + pad && a.b > b.t - pad
+
+export default function projects(ctx: SceneContext): WrappedScene {
   const { renderer, palette } = ctx
-  const hues = palette.hues
-  const rows = (ctx.slide.rows ?? []).slice(0, MAX_PILLS)
-  const n = rows.length
-  const rand = rng(31)
-  // Every stamp lands from its own direction.
-  const dirs = Array.from({ length: MAX_PILLS * 2 + 1 }, () => {
-    const a = rand() * Math.PI * 2
-    return new Vector2(Math.cos(a), Math.sin(a))
+  let width = Math.max(1, ctx.width)
+  let height = Math.max(1, ctx.height)
+  const { cyan, pink, cobalt, light } = palette.hues
+
+  const field = racers(ctx.slide.rows, MAX_TRAILS)
+  const n = field.length
+  // The leader cools into cyan, the field behind it into pink and cobalt, each
+  // dimmer than the one ahead. Cobalt is lifted toward the light: unmixed it
+  // sits too close to the ground to read as a trail at the back of the field.
+  const HUES: Rgb[] = [
+    mix3(srgb(cyan), WHITE, 0.2),
+    mix3(srgb(pink), WHITE, 0.12),
+    mix3(srgb(cobalt), WHITE, 0.3),
+    mix3(srgb(pink), WHITE, 0.05),
+    mix3(srgb(cobalt), WHITE, 0.22)
+  ]
+  const BRIGHT = [1.9, 1.5, 1.24, 1.06, 0.98]
+  const HOT = [0.92, 0.6, 0.46, 0.38, 0.34]
+  const speeds = field.map((r) => V_LEAD * r.pace)
+  const cruise = n > 0 ? speeds.reduce((a, v) => a + v, 0) / n : V_LEAD
+
+  // ---- the strands: one run of dots per filament, per trail
+  seed = 20262012
+  const P: number[] = []
+  const A: Record<'speed' | 'bright' | 'size' | 'hot' | 'fly', number[]> = {
+    speed: [],
+    bright: [],
+    size: [],
+    hot: [],
+    fly: []
+  }
+  const HU: number[] = []
+  const LANE: number[] = []
+  const HEAD: number[] = []
+  /** Lane `i`: across the ribbon, ranked from the top. */
+  const laneY = (i: number): number => ((n - 1) / 2 - i) * LANE_GAP
+  const push = (
+    age: number,
+    ox: number,
+    oy: number,
+    i: number,
+    bright: number,
+    size: number,
+    fly: number,
+    head = 0
+  ): void => {
+    P.push(age, ox, oy)
+    LANE.push(0, laneY(i))
+    A.speed.push(speeds[i])
+    A.bright.push(bright * BRIGHT[i])
+    A.size.push(size)
+    A.hot.push(head > 0 ? 1 : HOT[i])
+    A.fly.push(fly)
+    HEAD.push(head)
+    const c = head > 0 ? mix3(HUES[i], WHITE, 0.45) : HUES[i]
+    HU.push(c[0], c[1], c[2])
+  }
+
+  // The heads share the strands' buffer and program: the vertex shader is the
+  // costly one to compile, and as a second material it was built twice.
+  for (let i = 0; i < n; i++)
+    push(0, 0, 0, i, (i === 0 ? 1.0 : 0.85) / BRIGHT[i], i === 0 ? 36 : 26, 0, 1)
+  for (let i = 0; i < n; i++) {
+    // Each trail keeps its own lane around the ribbon's axis; the lanes twist
+    // together with `TWIST`, so the five braid rather than run in parallel.
+    const samples = Math.max(460, Math.round(900 * EXPOSURE * field[i].pace))
+    // A real trail is several hairlines: a hot core, a braid around it, and
+    // two strays wandering wider.
+    const filaments: { r: number; a: number; bright: number; size: number }[] = [
+      { r: 0, a: 0, bright: 1.1, size: 2.9 }
+    ]
+    for (let f = 0; f < 6; f++)
+      filaments.push({
+        r: 0.022 + 0.04 * rnd(),
+        a: (f * Math.PI) / 3 + rnd() * 0.5,
+        bright: 0.6 + 0.35 * rnd(),
+        size: 2.1
+      })
+    for (let f = 0; f < 4; f++)
+      filaments.push({
+        r: 0.08 + 0.075 * rnd(),
+        a: rnd() * 6.2832,
+        bright: 0.3 + 0.2 * rnd(),
+        size: 1.7
+      })
+    for (const fl of filaments) {
+      for (let k = 0; k < samples; k++) {
+        const age = (k / (samples - 1)) * EXPOSURE
+        // The braid rolls slowly around the lane as well, so the hairlines cross.
+        const a = fl.a + age * 0.45
+        push(age, fl.r * Math.cos(a), fl.r * Math.sin(a), i, fl.bright, fl.size, 0)
+      }
+    }
+    // Sparks: a short spray thrown off the head, as steel wool throws them.
+    for (let f = 0; f < 6; f++) {
+      const a = rnd() * 6.2832
+      const r = 0.05 + 0.03 * rnd()
+      const fly = 3.5 + 5 * rnd()
+      for (let k = 0; k < 120; k++) {
+        const age = (k / 119) * 0.38
+        push(age, r * Math.cos(a), r * Math.sin(a), i, 0.5, 1.6, fly)
+      }
+    }
+  }
+
+  const disposables: { dispose(): void }[] = []
+  const U = {
+    uT: { value: 0 },
+    uCruise: { value: cruise },
+    uRoll: { value: 0 },
+    uPr: { value: renderer.getPixelRatio() },
+    uBoost: { value: 0 },
+    uRes: { value: new Vector2(1, 1) },
+    uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
+    uTag: { value: Array.from({ length: MAX_TRAILS }, () => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
+    uTagMargin: { value: 12 },
+    uCap: { value: Math.min(capFor(palette.text, 1), capFor(palette.headline, 1)) },
+    uMargin: { value: 26 },
+    uCamX: { value: 0 },
+    uSpan: { value: 44 }
+  }
+
+  const strandGeom = new BufferGeometry()
+  strandGeom.setAttribute('position', new Float32BufferAttribute(P, 3))
+  strandGeom.setAttribute('aHue', new Float32BufferAttribute(HU, 3))
+  strandGeom.setAttribute('aLane', new Float32BufferAttribute(LANE, 2))
+  strandGeom.setAttribute('aHead', new Float32BufferAttribute(HEAD, 1))
+  for (const k of ['speed', 'bright', 'size', 'hot', 'fly'] as const)
+    strandGeom.setAttribute(
+      `a${k[0].toUpperCase()}${k.slice(1)}`,
+      new Float32BufferAttribute(A[k], 1)
+    )
+  const strandMat = new ShaderMaterial({
+    uniforms: U,
+    vertexShader: STRAND_VERT,
+    fragmentShader: STRAND_FRAG,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
   })
-  const jitter = Array.from({ length: MAX_PILLS }, () => new Vector2(rand() - 0.5, rand() - 0.5))
+  const strands = new Points(strandGeom, strandMat)
+  strands.frustumCulled = false
+  disposables.push(strandGeom, strandMat)
 
-  let W = Math.max(1, ctx.width)
-  let H = Math.max(1, ctx.height)
-  let pills: Pill[] = []
-  const sun = new Vector4()
-  let bh = 1
+  // ---- dust: a far, faint field so the night has depth to move through
+  const dustGeom = new BufferGeometry()
+  {
+    const p: number[] = []
+    const hu: number[] = []
+    const sz: number[] = []
+    const tints: Rgb[] = [srgb(light), mix3(srgb(cyan), WHITE, 0.6), mix3(srgb(pink), WHITE, 0.7)]
+    for (let k = 0; k < 1500; k++) {
+      const a = rnd() * 6.2832
+      const r = 1.6 + 9 * Math.pow(rnd(), 0.7)
+      p.push(rnd() * U.uSpan.value, Math.sin(a) * r, Math.cos(a) * r)
+      const m = Math.pow(rnd(), 3)
+      hu.push(...tints[Math.floor(rnd() * 3)].map((v) => v * (0.12 + 0.55 * m)))
+      sz.push(1 + 2.6 * m)
+    }
+    dustGeom.setAttribute('position', new Float32BufferAttribute(p, 3))
+    dustGeom.setAttribute('aHue', new Float32BufferAttribute(hu, 3))
+    dustGeom.setAttribute('aSize', new Float32BufferAttribute(sz, 1))
+  }
+  const dustMat = new ShaderMaterial({
+    uniforms: U,
+    vertexShader: DUST_VERT,
+    fragmentShader: DUST_FRAG,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  })
+  const dust = new Points(dustGeom, dustMat)
+  dust.frustumCulled = false
+  disposables.push(dustGeom, dustMat)
 
-  // The label canvas, also used to measure the labels before the layout.
+  const world = new Scene()
+  world.add(dust, strands)
+  const camera = new PerspectiveCamera(FOV, width / height, 0.1, 90)
+
+  // ---- labels: the project's name and hours, at its head
   const canvas = document.createElement('canvas')
-  const measure = canvas.getContext('2d')
-  const LABEL_FONT = (px: number): string => `600 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
-  const VALUE_FONT = (px: number): string => `800 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
-  const widthOf = (text: string, font: string): number => {
-    if (measure === null) return text.length * 0.6 * parseFloat(font.split(' ')[1])
-    measure.font = font
-    return measure.measureText(text).width
-  }
+  const g2d = canvas.getContext('2d')
+  const atlas = new CanvasTexture(canvas)
+  atlas.colorSpace = NoColorSpace
+  atlas.generateMipmaps = false
+  atlas.minFilter = LinearFilter
+  atlas.magFilter = LinearFilter
+  disposables.push(atlas)
+  /** Each label's drawn size in CSS px, and where it sits in the atlas. */
+  let cells: { w: number; h: number; u0: number; u1: number; v0: number; v1: number }[] = []
+  let rowH = 1
 
-  /**
-   * Where the slide's text lines actually are, as main.css sets them:
-   * `.wrapped__advance` pads clamp(28px, 6vw, 120px) and centres the slide
-   * (max 1100px) between the bars and the footer; headline, caption and
-   * detail take their clamp() sizes and line heights. Letter-spacing is
-   * negative and left out, so a measure errs wide. Each rect is the line plus
-   * 2.5% W to its right; null if anything could not be measured.
-   */
-  type Keep = { l: number; t: number; r: number; b: number }
-  let keeps: Keep[] = []
-  const measuredLines = (): Keep[] | null => {
-    if (measure === null) return null
-    const clamp = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-    const vw = W / 100
-    const pad = clamp(28, 6 * vw, 120)
-    const maxW = Math.max(1, Math.min(1100, W - 2 * pad))
-    const head = ctx.slide.headline ?? ''
-    const long = head.length > 12
-    const hs = long ? clamp(40, 6 * vw, 104) : clamp(56, 10.5 * vw, 184)
-    const cs = clamp(19, 2.3 * vw, 40)
-    const ds = clamp(13, 1.1 * vw, 18)
-    const blocks = [
-      { text: head, weight: 900, size: hs, lh: long ? 0.95 : 0.88, gap: 0 },
-      { text: ctx.slide.caption ?? '', weight: 600, size: cs, lh: 1.15, gap: 10 },
-      { text: ctx.slide.detail ?? '', weight: 500, size: ds, lh: 1.3, gap: 18 }
-    ].filter((x) => x.text !== '')
-    const lines: { w: number; h: number; gap: number }[] = []
-    for (const blk of blocks) {
-      measure.font = `${blk.weight} ${blk.size}px Archivo, system-ui, sans-serif`
-      let line = ''
-      let first = true
-      const push = (text: string): void => {
-        lines.push({
-          w: measure.measureText(text).width,
-          h: blk.size * blk.lh,
-          gap: first ? blk.gap : 0
-        })
-        first = false
-      }
-      for (const word of blk.text.split(' ')) {
-        const next = line === '' ? word : `${line} ${word}`
-        if (line !== '' && measure.measureText(next).width > maxW) {
-          push(line)
-          line = word
-        } else line = next
-      }
-      push(line)
-    }
-    if (lines.length === 0 || lines.length > MAX_KEEP) return null
-    if (!lines.every((x) => Number.isFinite(x.w) && Number.isFinite(x.h))) return null
-    const total = lines.reduce((s, x) => s + x.h + x.gap, 0)
-    // Bars above about 18px, footer below about 65px.
-    let y = (18 + H - 65) / 2 - total / 2
-    return lines.map((x) => {
-      y += x.gap
-      const k = {
-        l: pad,
-        t: y - 0.012 * H,
-        r: pad + Math.min(x.w, maxW) + 0.025 * W,
-        b: y + x.h + 0.012 * H
-      }
-      y += x.h
-      return k
-    })
-  }
-  /** The measured lines, or the whole text box when measuring fails. */
-  const textKeeps = (): Keep[] => {
-    const b = ctx.textBox
-    return (
-      measuredLines() ?? [
-        { l: b.left * W, t: b.top * H, r: b.right * W + 0.012 * W, b: b.bottom * H }
-      ]
-    )
-  }
-
-  const layout = (): void => {
-    const right = 0.965 * W
-    bh = Math.min(0.115 * H, (0.15 * W) / 1.6)
-    const gap = 0.3 * bh
-    const labelGap = 0.22 * bh
-    const minLen = 1.7 * bh
-    // Anchored at the top, so the first (longest) pill clears the text.
-    const top0 = 0.1375 * H
-    const margin = 0.04 * W
-    const shares = rows.map((r) =>
-      Number.isFinite(r.share) ? Math.min(1, Math.max(0, r.share)) : 0
-    )
-    keeps = textKeeps()
-    // A row level with a text line keeps clear of that line's right edge;
-    // a row with no line beside it only keeps off the window edge.
-    const bounds = rows.map((_, i) => {
-      const y = top0 + i * (bh + gap)
-      return keeps.reduce((m, k) => (y + bh > k.t && y < k.b ? Math.max(m, k.r) : m), margin)
-    })
-    const widest = (label: string, value: string, q: number): number =>
-      Math.max(widthOf(label, LABEL_FONT(0.21 * bh * q)), widthOf(value, VALUE_FONT(0.25 * bh * q)))
-    // One scale for every pill, as long as it can be while every label still
-    // fits inside its bound: the bars stay proportional and the art spreads.
-    // A label claims at most LABEL_CLAIM of the width here, so one long name
-    // shrinks its own type rather than every bar on the slide.
-    let maxL = 0.52 * W
-    shares.forEach((sh, i) => {
-      const claim = Math.min(widest(rows[i].label, rows[i].value, 1), LABEL_CLAIM * W)
-      if (sh > 0) maxL = Math.min(maxL, (right - bounds[i] - labelGap - claim) / sh)
-    })
-    maxL = Math.max(minLen, maxL)
-    pills = rows.map((r, i) => {
-      const len = Math.max(minLen, shares[i] * maxL)
-      const x0 = right - len
-      // Measured against the room left of its pill: set smaller down to a
-      // floor, then cut short.
-      const room = Math.max(0, x0 - labelGap - bounds[i])
-      let k = 1
-      while (k > 0.62 && widest(r.label, r.value, k) > room) k -= 0.04
-      let label = r.label
-      if (widest(label, r.value, k) > room) {
-        const font = LABEL_FONT(0.21 * bh * k)
-        while (label.length > 1 && widthOf(label + '…', font) > room) label = label.slice(0, -1)
-        label = label.trimEnd() + '…'
-      }
-      return { x0, top: top0 + i * (bh + gap), len, h: bh, label, value: r.value, scale: k }
-    })
-    const first = pills[0] ?? { x0: right - maxL, top: top0, len: maxL, h: bh }
-    const cy = first.top + first.h * 0.5
-    const r = 1.3 * bh
-    // Behind the first pill, pushed right only as far as clearing every text
-    // line takes.
-    let cx = first.x0 + 0.4 * first.len
-    for (const k of keeps) {
-      const dy = Math.max(0, k.t - cy, cy - k.b)
-      if (dy < r) cx = Math.max(cx, k.r + Math.sqrt(r * r - dy * dy))
-    }
-    sun.set(cx, cy, r, 0)
-  }
-  layout()
-
-  // ---- labels, printed in ink, at the drawing buffer's own resolution
-  const labels = new CanvasTexture(canvas)
-  labels.colorSpace = NoColorSpace
-  labels.generateMipmaps = false
-  labels.minFilter = LinearFilter
-  labels.magFilter = LinearFilter
-  const paintLabels = (): void => {
+  const paintAtlas = (): void => {
     const pr = renderer.getPixelRatio()
-    const cw = Math.max(1, Math.round(W * pr))
-    const ch = Math.max(1, Math.round(H * pr))
+    const name = Math.max(13, 0.0235 * height)
+    const val = Math.max(11, 0.0178 * height)
+    const pad = 3
+    rowH = name * 1.12 + val * 1.32 + pad
+    const nameFont = (px: number): string => `600 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
+    const valFont = (px: number): string => `500 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
+    const c = g2d
+    if (c === null) {
+      cells = field.map(() => ({ w: 0, h: 0, u0: 0, u1: 0, v0: 0, v1: 0 }))
+      return
+    }
+    const maxW = 0.26 * width
+    const texts = field.map((r) => {
+      c.font = nameFont(name)
+      let label = r.label
+      if (c.measureText(label).width > maxW) {
+        while (label.length > 1 && c.measureText(`${label}…`).width > maxW)
+          label = label.slice(0, -1)
+        label = `${label.trimEnd()}…`
+      }
+      c.font = valFont(val)
+      return { label, value: r.value, w: Math.max(c.measureText(r.value).width, 0) }
+    })
+    const widths = texts.map((t) => {
+      c.font = nameFont(name)
+      return Math.ceil(Math.max(c.measureText(t.label).width, t.w)) + 2
+    })
+    const cw = Math.max(1, Math.round(Math.max(1, ...widths) * pr))
+    const ch = Math.max(1, Math.round(rowH * Math.max(1, n) * pr))
     if (canvas.width !== cw || canvas.height !== ch) {
-      labels.dispose()
+      atlas.dispose()
       canvas.width = cw
       canvas.height = ch
     }
-    const c = measure
-    if (c === null) return
     c.setTransform(pr, 0, 0, pr, 0, 0)
-    c.clearRect(0, 0, W, H)
-    c.fillStyle = '#000'
-    c.textAlign = 'right'
-    c.textBaseline = 'middle'
-    for (const p of pills) {
-      const x = p.x0 - 0.22 * bh
-      const y = p.top + p.h / 2
-      c.font = LABEL_FONT(0.21 * bh * p.scale)
-      c.fillText(p.label, x, y - 0.146 * bh * p.scale)
-      c.font = VALUE_FONT(0.25 * bh * p.scale)
-      c.fillText(p.value, x, y + 0.146 * bh * p.scale)
-    }
-    labels.needsUpdate = true
+    c.clearRect(0, 0, cw / pr, ch / pr)
+    c.textAlign = 'left'
+    c.textBaseline = 'alphabetic'
+    c.fillStyle = '#fff'
+    const total = ch / pr
+    cells = texts.map((t, i) => {
+      const y = i * rowH
+      c.font = nameFont(name)
+      c.fillText(t.label, 1, y + name * 0.92)
+      c.globalAlpha = 0.82
+      c.font = valFont(val)
+      c.fillText(t.value, 1, y + name * 1.12 + val * 0.95)
+      c.globalAlpha = 1
+      return {
+        w: widths[i],
+        h: rowH,
+        u0: 0,
+        u1: widths[i] / (cw / pr),
+        v0: 1 - (y + rowH) / total,
+        v1: 1 - y / total
+      }
+    })
+    atlas.needsUpdate = true
   }
-  paintLabels()
-  let alive = true
+  paintAtlas()
 
-  const pillU = Array.from({ length: MAX_PILLS }, () => new Vector4())
-  const pinkS = Array.from({ length: MAX_PILLS }, () => new Vector4())
-  const cobS = Array.from({ length: MAX_PILLS }, () => new Vector4())
-  const labelA = new Array<number>(MAX_PILLS).fill(0)
-  const sunOff = new Vector2()
-  const res = new Vector2()
-  const keepU = Array.from({ length: MAX_KEEP }, () => new Vector4())
-
-  const material = new ShaderMaterial({
-    vertexShader: QUAD_VERT,
-    fragmentShader: PRINT_FRAG,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      uRes: { value: res },
-      uPr: { value: 1 },
-      uStep: { value: 1 },
-      uPaper: { value: display(palette.background) },
-      uInk: { value: display(hues.ink) },
-      uPink: { value: display(hues.pink) },
-      uCobalt: { value: display(hues.cobalt) },
-      uYellow: { value: display(hues.yellow) },
-      uCount: { value: n },
-      uPill: { value: pillU },
-      uPinkS: { value: pinkS },
-      uCobS: { value: cobS },
-      uLabelA: { value: labelA },
-      uSun: { value: sun },
-      uSunOff: { value: sunOff },
-      uKeep: { value: keepU },
-      uKeepN: { value: 0 },
-      uLabels: { value: labels }
+  const labelGeom = new BufferGeometry()
+  const labelPos = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 12), 3)
+  const labelUv = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 8), 2)
+  const labelHue = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 12), 3)
+  const labelAlpha = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 4), 1)
+  for (const a of [labelPos, labelUv, labelHue, labelAlpha]) a.setUsage(DynamicDrawUsage)
+  labelGeom.setAttribute('position', labelPos)
+  labelGeom.setAttribute('aUv', labelUv)
+  labelGeom.setAttribute('aHue', labelHue)
+  labelGeom.setAttribute('aAlpha', labelAlpha)
+  {
+    const idx: number[] = []
+    for (let i = 0; i < MAX_TRAILS; i++)
+      idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3)
+    labelGeom.setIndex(idx)
+    for (let i = 0; i < MAX_TRAILS; i++) {
+      const c = mix3(HUES[Math.min(i, HUES.length - 1)], WHITE, i === 0 ? 0.68 : 0.5)
+      for (let v = 0; v < 4; v++) labelHue.setXYZ(i * 4 + v, c[0], c[1], c[2])
     }
+  }
+  const labelMat = new ShaderMaterial({
+    uniforms: { uAtlas: { value: atlas } },
+    vertexShader: LABEL_VERT,
+    fragmentShader: LABEL_FRAG,
+    // The quads are written straight in NDC, where y is up, so the natural
+    // reading order of their corners is clockwise - back-facing, and silently
+    // culled. Nothing in a screenshot says "your labels are facing away".
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
   })
-  const quad = new Mesh(new PlaneGeometry(2, 2), material)
-  quad.frustumCulled = false
-  const world = new Scene()
-  world.add(quad)
-  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  const labels = new Mesh(labelGeom, labelMat)
+  labelGeom.drawRange.count = 0
+  disposables.push(labelGeom, labelMat)
 
+  const tieGeom = new BufferGeometry()
+  const tiePos = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 6), 3)
+  const tieCol = new Float32BufferAttribute(new Float32Array(MAX_TRAILS * 6), 3)
+  tiePos.setUsage(DynamicDrawUsage)
+  tieCol.setUsage(DynamicDrawUsage)
+  tieGeom.setAttribute('position', tiePos)
+  tieGeom.setAttribute('color', tieCol)
+  const tieMat = new LineBasicMaterial({
+    vertexColors: true,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false
+  })
+  const ties = new LineSegments(tieGeom, tieMat)
+  tieGeom.drawRange.count = 0
+  disposables.push(tieGeom, tieMat)
+
+  const overlay = new Scene()
+  overlay.add(ties)
+  overlay.add(labels)
+  const flat = new OrthographicCamera(-1, 1, 1, -1, -1, 1)
+  ties.frustumCulled = false
+  labels.frustumCulled = false
+
+  // ---- camera
+  const at = [0, 0, 0]
+  const vel = [0, 0, 0]
+  const target = new Vector3()
+  const head = new Vector3()
+  const ahead = new Vector3()
+  const poses = Array.from({ length: MAX_TRAILS }, () => new Vector3())
+  const tan = new Vector3()
+  const nrm = new Vector3()
+  const bin = new Vector3()
+  const up = new Vector3(0, 1, 0)
+
+  const sAt = (i: number, u: number): number => speeds[i] * u + (cruise - speeds[i]) * jInt(u)
   const sizeUniforms = (): void => {
     const pr = renderer.getPixelRatio()
-    res.set(Math.round(W * pr), Math.round(H * pr))
-    material.uniforms.uPr.value = pr
-    material.uniforms.uStep.value = 0.0072 * H
-    keeps.forEach((k, i) => keepU[i].set(k.l, k.t, k.r, k.b))
-    material.uniforms.uKeepN.value = keeps.length
-    pills.forEach((p, i) => pillU[i].set(p.x0, p.top, p.len, p.h))
+    U.uPr.value = pr
+    U.uRes.value.set(Math.round(width * pr), Math.round(height * pr))
+    U.uMargin.value = 26 * pr
+    U.uTagMargin.value = 11 * pr
+    camera.aspect = width / height
+    // The pack sits right of centre; the tails run back behind the type.
+    camera.setViewOffset(width, height, -0.02 * width, -0.02 * height, width, height)
+    camera.updateProjectionMatrix()
   }
   sizeUniforms()
-  // Archivo may arrive after the first measure: lay out and print again with it.
-  // Every weight measured here: the text's 500, 600 and 900, and the labels' 600 and 800.
-  Promise.all([500, 600, 800, 900].map((w) => document.fonts?.load(`${w} 24px Archivo`)))
-    .then(() => {
-      if (!alive) return
-      layout()
-      sizeUniforms()
-      paintLabels()
-    })
-    .catch(() => {})
 
-  const pose = (t: number): void => {
-    // Registration: cobalt rests down and right of pink, as the frame prints it.
-    const cobRest = new Vector2(0.17 * bh, 0.125 * bh)
-    const breathe = new Vector2(
-      0.8 * Math.sin(Math.max(0, t - INTRO_MS) / 1600),
-      0.6 * Math.cos(Math.max(0, t - INTRO_MS) / 2300)
-    ).multiplyScalar(Math.min(1, Math.max(0, t - INTRO_MS) / 1500))
-    const amp = 0.07 * bh
-    const s = stamp(t - SUN_AT, dirs[MAX_PILLS * 2], amp)
-    sun.w = s.ink
-    sunOff.set(s.dx, s.dy)
-    for (let i = 0; i < n; i++) {
-      const at = FIRST_PASS_AT + i * PILL_EVERY
-      const c = stamp(t - at, dirs[i * 2], amp)
-      cobS[i].set(cobRest.x + c.dx + breathe.x, cobRest.y + c.dy + breathe.y, c.ink, 0.42)
-      const k = stamp(t - at - PINK_AFTER, dirs[i * 2 + 1], amp)
-      pinkS[i].set(jitter[i].x * 2 + k.dx, jitter[i].y * 2 + k.dy, k.ink, i === 0 ? 1.1 : 0.72)
-      labelA[i] = Math.min(1, Math.max(0, (t - at - PINK_AFTER - 60) / 120))
+  /**
+   * The slide's text lines in this canvas's CSS pixels, y down - and where
+   * nothing can be measured, the whole text box instead.
+   *
+   * The fallback is not belt and braces. `still()` draws **once**: under
+   * reduced motion a measurement that was not ready that frame is frozen into
+   * the only picture there is, and a label landed across the caption.
+   */
+  const textBoxes = (): Box[] => {
+    const c = renderer.domElement.getBoundingClientRect()
+    const out: Box[] = []
+    if (c.width > 0 && c.height > 0) {
+      const sx = width / c.width
+      const sy = height / c.height
+      for (const r of lineRects()) {
+        if (r === null) continue
+        out.push({
+          l: (r.left - c.left) * sx,
+          t: (r.top - c.top) * sy,
+          r: (r.right - c.left) * sx,
+          b: (r.bottom - c.top) * sy
+        })
+      }
     }
+    if (out.length === 0) {
+      const b = ctx.textBox
+      out.push({ l: b.left * width, t: b.top * height, r: b.right * width, b: b.bottom * height })
+    }
+    return out
+  }
+
+  const place = (t: number): void => {
+    // The camera frames the heads themselves rather than a point on the ribbon.
+    // Following `pathAt` instead left the pack sliding off frame wherever the
+    // ribbon happened to climb: the shape of the path is not the shape of the
+    // race, and only the heads say where the race is.
+    let extent = 0
+    if (n === 0) {
+      pathAt(cruise * t, at)
+      target.set(at[0], at[1] * 0.55, at[2] * 0.45)
+    } else {
+      target.set(0, 0, 0)
+      for (let i = 0; i < n; i++) {
+        headAt(i, t, head)
+        poses[i].copy(head)
+        target.add(head)
+      }
+      target.multiplyScalar(1 / n)
+      for (let i = 0; i < n; i++) extent = Math.max(extent, poses[i].distanceTo(target))
+    }
+    // One smooth move, and it needs no easing curve: the field opens out
+    // smoothly, so a distance read off how far apart it is pulls back smoothly
+    // with it - close on the start line, wide once the standing is settled.
+    const dist = 2.45 + 1.5 * extent
+    camera.position.set(
+      target.x - 0.26 * dist + 0.3 * Math.sin(0.085 * t),
+      target.y + 0.17 * dist + 0.19 * Math.sin(0.061 * t + 1.2),
+      target.z + dist + 0.3 * Math.sin(0.047 * t + 2.1)
+    )
+    camera.up.set(0, 1, 0)
+    camera.lookAt(target)
+    // A slow bank, so the ribbon is not always level.
+    camera.rotateZ(0.1 * Math.sin(0.052 * t + 0.6))
+    // `project` reads matrixWorldInverse, which only `render` refreshes - and the
+    // labels are laid out before the render. Stale by a frame is a label that
+    // trails its head; on the first frame it is identity, and every head reads
+    // as behind the camera, which is a slide with no labels at all.
+    camera.updateMatrixWorld()
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
+    U.uCamX.value = target.x
+  }
+
+  /** Trail `i`'s head in world space, or a point `ds` further along its lane. */
+  const headAt = (i: number, t: number, out: Vector3, ds = 0): void => {
+    const s = sAt(i, t) + ds
+    pathAt(s, at)
+    pathVel(s, vel)
+    tan.set(vel[0], vel[1], vel[2]).normalize()
+    nrm.copy(tan).cross(up).normalize()
+    bin.copy(nrm).cross(tan)
+    out.set(at[0], at[1], at[2]).addScaledVector(bin, laneY(i))
+  }
+
+  const boxes: (Box | null)[] = []
+  const layoutLabels = (t: number, lines: readonly Box[]): void => {
+    const alpha = Math.min(1, Math.max(0, (t - 0.9) / 0.7))
+    const mT = 26
+    const mB = 78
+    const mL = 12
+    const mR = 12
+    boxes.length = 0
+    let quads = 0
+    let tieN = 0
+    for (let i = 0; i < n; i++) {
+      headAt(i, t, head)
+      head.project(camera)
+      const cell = cells[i]
+      const behind = head.z > 1 || !Number.isFinite(head.x) || cell === undefined || cell.w === 0
+      if (behind || alpha <= 0) {
+        boxes.push(null)
+        continue
+      }
+      const hx = (head.x * 0.5 + 0.5) * width
+      const hy = (1 - (head.y * 0.5 + 0.5)) * height
+      // The label goes *ahead* of the head, along the way it is travelling.
+      // Everything behind a head is its own trail, and a label over a bundle of
+      // white hairlines cannot be read; the road in front is always empty. It
+      // is also never stacked above its head: the field bunches at the back
+      // (90.2 h against 85.5 h is a real dead heat) and a label above another
+      // would read as a standing the hours do not give.
+      headAt(i, t, ahead, 0.4)
+      ahead.project(camera)
+      let dx = (ahead.x * 0.5 + 0.5) * width - hx
+      let dy = (1 - (ahead.y * 0.5 + 0.5)) * height - hy
+      const len = Math.hypot(dx, dy)
+      if (!(len > 1) || ahead.z > 1) {
+        dx = 1
+        dy = 0
+      } else {
+        dx /= len
+        dy /= len
+      }
+      const gap = Math.max(34, 0.021 * width)
+      let l = dx >= 0 ? hx + dx * gap : hx + dx * gap - cell.w
+      let top = hy + dy * gap - cell.h * 0.5
+      const fit = (): void => {
+        l = Math.min(Math.max(l, mL), Math.max(mL, width - mR - cell.w))
+        top = Math.min(Math.max(top, mT), Math.max(mT, height - mB - cell.h))
+      }
+      fit()
+      // Off the slide's own text: to its right if there is room, below it if not.
+      for (let pass = 0; pass < 2; pass++) {
+        for (const ln of lines) {
+          const box = { l, t: top, r: l + cell.w, b: top + cell.h }
+          if (!hits(box, ln, 10)) continue
+          if (ln.r + 14 + cell.w <= width - mR) l = ln.r + 14
+          else top = ln.b + 10
+          fit()
+        }
+      }
+      // And off each other. The leader is placed first and keeps its spot;
+      // everyone behind it moves *down*, never up, so the stack never implies
+      // a standing the hours do not support.
+      for (let pass = 0; pass < 4; pass++) {
+        let moved = false
+        for (const other of boxes) {
+          if (other === null) continue
+          const box = { l, t: top, r: l + cell.w, b: top + cell.h }
+          if (!hits(box, other, 5)) continue
+          // Down by default; up when down would run off the bottom, or the two
+          // simply pile up on the last pixel the clamp allows.
+          const down = other.b + 8
+          top = down + cell.h <= height - mB ? down : other.t - cell.h - 8
+          fit()
+          moved = true
+        }
+        if (!moved) break
+      }
+      const box = { l, t: top, r: l + cell.w, b: top + cell.h }
+      boxes.push(box)
+
+      const x0 = (box.l / width) * 2 - 1
+      const x1 = (box.r / width) * 2 - 1
+      const y0 = 1 - (box.t / height) * 2
+      const y1 = 1 - (box.b / height) * 2
+      const v = quads * 4
+      labelPos.setXYZ(v, x0, y0, 0)
+      labelPos.setXYZ(v + 1, x1, y0, 0)
+      labelPos.setXYZ(v + 2, x1, y1, 0)
+      labelPos.setXYZ(v + 3, x0, y1, 0)
+      labelUv.setXY(v, cell.u0, cell.v1)
+      labelUv.setXY(v + 1, cell.u1, cell.v1)
+      labelUv.setXY(v + 2, cell.u1, cell.v0)
+      labelUv.setXY(v + 3, cell.u0, cell.v0)
+      const c = mix3(HUES[i], WHITE, i === 0 ? 0.68 : 0.5)
+      for (let k = 0; k < 4; k++) {
+        labelHue.setXYZ(v + k, c[0], c[1], c[2])
+        labelAlpha.setX(v + k, alpha)
+      }
+      quads++
+
+      // A hairline from the head to the label, so a nudged label still pairs.
+      const nx = Math.min(Math.max(hx, box.l), box.r)
+      const ny = Math.min(Math.max(hy, box.t), box.b)
+      if (Math.hypot(nx - hx, ny - hy) > 9) {
+        const p = tieN * 2
+        tiePos.setXYZ(p, (hx / width) * 2 - 1, 1 - (hy / height) * 2, 0)
+        tiePos.setXYZ(p + 1, (nx / width) * 2 - 1, 1 - (ny / height) * 2, 0)
+        tieCol.setXYZ(p, c[0] * 0.5 * alpha, c[1] * 0.5 * alpha, c[2] * 0.5 * alpha)
+        tieCol.setXYZ(p + 1, c[0] * 0.2 * alpha, c[1] * 0.2 * alpha, c[2] * 0.2 * alpha)
+        tieN++
+      }
+    }
+    // The labels' own boxes, in the device pixels the shader works in, so a
+    // trail passing in front of one is held down the way it is behind the slide's
+    // own type. Set here because the boxes are only known once they are laid out.
+    const pr = renderer.getPixelRatio()
+    for (let i = 0; i < MAX_TRAILS; i++) {
+      const b = boxes[i]
+      if (b === undefined || b === null) U.uTag.value[i].set(-1e4, -1e4, -1e4, -1e4)
+      else U.uTag.value[i].set(b.l * pr, (height - b.b) * pr, b.r * pr, (height - b.t) * pr)
+    }
+    labelGeom.drawRange.count = quads * 6
+    tieGeom.drawRange.count = tieN * 2
+    labelPos.needsUpdate = true
+    labelUv.needsUpdate = true
+    labelHue.needsUpdate = true
+    labelAlpha.needsUpdate = true
+    tiePos.needsUpdate = true
+    tieCol.needsUpdate = true
+  }
+
+  /*
+   * The three programs and ~87k vertices cost 183 ms to put together on the
+   * first render - a visible hitch on a slide that has just arrived. Compiled
+   * ahead, that lands off the frame budget instead. Until it resolves the
+   * scene draws nothing, over the ground the host has already cleared to and
+   * under the transition coming in; the deadline is the guarantee that a
+   * driver without parallel compile, or a lost context, shows the race late
+   * rather than never.
+   */
+  let ready = false
+  const readyBy = performance.now() + 1500
+  const compiled = (): void => {
+    ready = true
+  }
+  const warm = new WebGLRenderTarget(1, 1)
+  const was = renderer.getRenderTarget()
+  renderer.setRenderTarget(warm)
+  const compiling = Promise.all([
+    renderer.compileAsync(world, camera),
+    renderer.compileAsync(overlay, flat)
+  ])
+  renderer.setRenderTarget(was)
+  compiling.then(compiled, compiled)
+  disposables.push(warm)
+
+  const draw = (t: number): void => {
+    if (!ready && performance.now() < readyBy) return
+    const roll = 0.09 * t
+    U.uT.value = t
+    U.uRoll.value = roll
+    U.uBoost.value = 1.6 * Math.exp(-t * 4.5)
+    // One measurement feeds both the cap and the label layout, so the shader
+    // and the labels can never disagree about where the words are.
+    const lines = textBoxes()
+    const pr = renderer.getPixelRatio()
+    for (let i = 0; i < 3; i++) {
+      const b = lines[i]
+      if (b === undefined) U.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
+      else U.uLine.value[i].set(b.l * pr, (height - b.b) * pr, b.r * pr, (height - b.t) * pr)
+    }
+    place(t)
+    layoutLabels(t, lines)
+    renderer.autoClear = false
+    renderer.render(world, camera)
+    renderer.render(overlay, flat)
+    renderer.autoClear = true
   }
 
   let offset = 0
   let last = 0
-  const draw = (t: number): void => {
-    pose(t)
-    renderer.render(world, camera)
-  }
-
+  let pending = 0
   return {
     introMs: INTRO_MS,
-    frame(t) {
+    frame(t: number): void {
       last = t
-      draw(t + offset)
+      draw((t + offset) / 1000)
     },
-    still() {
-      draw(INTRO_MS)
+    still(): void {
+      // One frame is all there is under reduced motion: it cannot be skipped
+      // while the compile is in flight, so it pays for the compile itself.
+      ready = true
+      draw(STILL_AT)
     },
-    skipIntro() {
-      offset = Math.max(offset, INTRO_MS - last)
+    skipIntro(): void {
+      offset = Math.max(offset, INTRO_MS + 700 - last)
     },
-    resize(width, height) {
-      W = Math.max(1, width)
-      H = Math.max(1, height)
-      layout()
+    resize(w: number, h: number): void {
+      width = Math.max(1, w)
+      height = Math.max(1, h)
       sizeUniforms()
-      paintLabels()
+      // Repainting the atlas is the only costly part; it waits for the drag to stop.
+      window.clearTimeout(pending)
+      pending = window.setTimeout(paintAtlas, 150)
     },
-    dispose() {
-      alive = false
-      quad.geometry.dispose()
-      material.dispose()
-      labels.dispose()
+    dispose(): void {
+      window.clearTimeout(pending)
+      for (const d of disposables) d.dispose()
     }
   }
 }
-
-export default scene
