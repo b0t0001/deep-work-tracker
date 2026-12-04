@@ -36,7 +36,7 @@ import {
 import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
-const INTRO_MS = 2900
+const INTRO_MS = 3000
 const STILL_AT = INTRO_MS + 4000
 
 /** A palette hex as the display value a target must hold (the finish copies without encoding). */
@@ -81,6 +81,17 @@ uniform vec3 uPink;
 // the sweep is a property of the screen, not of the point being sampled.
 float gGrow;
 float gInk;
+/*
+ * How the ray widths are divided while the camera is in close.
+ *
+ * Magnifying the picture alone magnifies its strands with it, and a strand
+ * tens of pixels wide is a band of satin, not a strand. Real curtains have
+ * striation at every scale, so the widths are divided as the camera closes in
+ * and the frame keeps roughly the number of strands it has at rest. It is a
+ * power below one, so the finest structure still coarsens a little as you
+ * approach, and it is exactly 1 at rest - the finished picture is untouched.
+ */
+float gFine;
 
 float hash(vec2 q) {
   return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);
@@ -152,10 +163,10 @@ vec3 curtain(vec2 p, float hemBase, float len, float gain, float pink, float sal
   vec2 fine = vec2(0.0);
   vec2 mid = vec2(0.0);
   for (int k = 0; k < 2; k++) {
-    vec2 one = rays(rx, k == 0 ? 3.2 : 11.0, salt + (k == 0 ? 0.0 : 1319.0), k == 0 ? 0.9 : 0.45);
+    vec2 one = rays(rx, (k == 0 ? 3.2 : 11.0) / gFine, salt + (k == 0 ? 0.0 : 1319.0), k == 0 ? 0.9 : 0.45);
     if (k == 0) fine = one; else mid = one;
   }
-  float broad = 0.25 + 0.75 * smoothstep(0.25, 0.75, fbm(rx / 110.0 + salt * 3.0 + drift * 6.0));
+  float broad = 0.25 + 0.75 * smoothstep(0.25, 0.75, fbm(rx * gFine / 110.0 + salt * 3.0 + drift * 6.0));
   broad *= broad;
   float v = d / (L * mid.y * (0.7 + 0.3 * fine.y) * gGrow + 1.0);
   // Sharp lower edge, a hot hem, then a long fade up the ray.
@@ -264,6 +275,7 @@ void main() {
    */
   vec2 focus = vec2(0.35 * W, uPeak.y - 0.12 * H);
   vec2 p = focus + (screen - focus) / uZoom;
+  gFine = pow(uZoom, 0.62);
 
   /*
    * The curtain is written in rather than faded up: an edge sweeps across the
@@ -274,7 +286,7 @@ void main() {
   float ahead = edge - screen.x / W;
   float drawn = clamp(ahead / 0.17, 0.0, 1.0);
   gGrow = drawn;
-  gInk = drawn * (1.0 + 1.7 * exp(-pow(ahead / 0.085, 2.0)));
+  gInk = drawn * (1.0 + 2.2 * exp(-pow((ahead - 0.085) / 0.07, 2.0)));
 
   vec2 crest = crestY(p.x);
   // Sky above the crest, with a soft two-pixel edge; the mountain below is unlit.
@@ -466,8 +478,12 @@ export default function closing(ctx: SceneContext): WrappedScene {
     .catch(() => {})
 
   const SKIP_MS = 350
-  /** How far in the flight starts: the writing has nearly crossed the frame. */
-  const FLY_FROM = 0.42
+  /** How far in the writing starts: as the move's burnout begins to thin. */
+  const DRAW_FROM = 0.1
+  /** How far in the writing is finished; the flight overlaps its last part. */
+  const DRAW_TO = 0.7
+  /** How far in the flight starts: the writing is most of the way across. */
+  const FLY_FROM = 0.55
   /** The magnification the intro opens at: a few dozen strands fill the frame. */
   const ZOOM = 10
 
@@ -482,13 +498,19 @@ export default function closing(ctx: SceneContext): WrappedScene {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
     const q = Math.min(1, Math.max(0, grow / INTRO_MS))
-    uniforms.uDraw.value = ease(span(q, 0, 0.5))
+    /*
+     * The writing starts a beat in rather than at zero. The move that brings
+     * you here burns the frame out to white for its middle half, so a sweep
+     * begun at zero would be over before there was anything to see it against;
+     * started here, the burnout thins away onto a curtain being written.
+     */
+    uniforms.uDraw.value = ease(span(q, DRAW_FROM, DRAW_TO))
     // The pull-back is even in magnification rather than in scale, so it reads
     // as one steady flight instead of a lunge and a crawl, and eases to rest.
     const fly = ease(span(q, FLY_FROM, 1))
     uniforms.uZoom.value = Math.exp(Math.log(ZOOM) * (1 - fly))
     // Nothing is dimmed for type that is not on screen yet.
-    uniforms.uDim.value = ease(span(q, 0.82, 1))
+    uniforms.uDim.value = ease(span(q, 0.85, 1))
     uniforms.uT.value = t / 1000
     renderer.render(scene, camera)
   }
