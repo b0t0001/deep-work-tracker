@@ -96,6 +96,10 @@ function canvas2d(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCont
   return [c, g]
 }
 
+/** Finished stills by size and hours, so a second reduced-motion visit costs a blit. */
+const STILLS = new Map<string, HTMLCanvasElement>()
+const STILLS_MAX = 3
+
 export default function streakScene(context: SceneContext): WrappedScene {
   const { renderer, palette } = context
   const HOURS = streakDays(context.slide.chart)
@@ -332,11 +336,15 @@ export default function streakScene(context: SceneContext): WrappedScene {
   }
 
   /** (Re)allocate every canvas for a drawing size and lay the composition out. */
-  function build(width: number, height: number): void {
+  function build(width: number, height: number, carry = false): void {
+    const oldLW = LW
+    const oldAcc = carry ? acc : undefined
+    const oldGlight = carry ? glight : undefined
     for (const c of [view, acc, bloom, rock, glight, gcomp] as Array<
       HTMLCanvasElement | undefined
     >) {
-      if (c !== undefined) c.width = c.height = 0 // release the backing store now
+      // release the backing store now, except the exposure being carried over
+      if (c !== undefined && c !== oldAcc && c !== oldGlight) c.width = c.height = 0
     }
     W = Math.max(2, width)
     H = Math.max(2, height)
@@ -362,7 +370,28 @@ export default function streakScene(context: SceneContext): WrappedScene {
     texture.minFilter = LinearFilter
     texture.generateMipmaps = false
     material.uniforms.uTex.value = texture
-    reset()
+    if (oldAcc === undefined || oldGlight === undefined) {
+      reset()
+      return
+    }
+    // Carry the exposure over, scaled: soft for a moment, and new light paints at full resolution.
+    const keep = seed
+    seed = 7
+    buildRock() // the same rock at the new size
+    seed = keep
+    ax.drawImage(oldAcc, 0, 0, acc.width, acc.height)
+    lx.drawImage(oldGlight, 0, 0, LW, GH)
+    ax.setTransform(DPR * S, 0, 0, DPR * S, 0, 0)
+    oldAcc.width = oldAcc.height = oldGlight.width = oldGlight.height = 0
+    const k = LW / oldLW
+    for (let i = 0; i < N; i++) Sx[i] *= k
+    for (const e of embers) {
+      e.x *= k
+      e.trail = e.trail.map((v, j) => (j % 2 === 0 ? v * k : v))
+    }
+    smearX *= k
+    groundDirty = true
+    bloomDirty = true
   }
 
   function reset(): void {
@@ -807,6 +836,11 @@ export default function streakScene(context: SceneContext): WrappedScene {
     const [width, height] = pending
     pending = null
     const was = simT
+    if (was > T_BURST + 1.5) {
+      // the shower and the smear are over: nothing left to replay
+      build(width, height, true)
+      return
+    }
     build(width, height)
     // the same burn again, up to where it was
     replay(was)
@@ -825,10 +859,24 @@ export default function streakScene(context: SceneContext): WrappedScene {
     },
     still(): void {
       flush()
+      const key = `${view.width}x${view.height}|${HOURS.join(',')}`
+      const cached = STILLS.get(key)
+      if (cached !== undefined) {
+        vx2.setTransform(1, 0, 0, 1, 0, 0)
+        vx2.globalCompositeOperation = 'source-over'
+        vx2.drawImage(cached, 0, 0)
+        texture.needsUpdate = true
+        renderer.render(quad, camera)
+        return
+      }
       // the finished state: the orb held, embers dropping
       const end = T_BURST + 3.4
       replay(end)
       draw()
+      const [copy, cg] = canvas2d(view.width, view.height)
+      cg.drawImage(view, 0, 0)
+      if (STILLS.size >= STILLS_MAX) STILLS.delete(STILLS.keys().next().value as string)
+      STILLS.set(key, copy)
     },
     resize(width: number, height: number): void {
       // The rebuild redraws the rock per pixel and replays the burn, so wait for a drag to settle;
