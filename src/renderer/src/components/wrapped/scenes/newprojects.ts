@@ -41,58 +41,42 @@ import {
   Vector4
 } from 'three'
 import { lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
+import { capFor } from '../contrast'
+import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 2600
 const STILL_MS = 9000
+/** An intro cut short eases to rest over this long rather than snapping. */
+const SKIP_S = 0.35
 const FAR = 260
 const MID = 22
-const HAZE = 16000
+const HAZE = 64000
 const LABEL_PX = 15
 /** The slide's text lines, measured each frame so the cap hugs the words. */
 const SELECTORS = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
+/** Back, the count and Next sit over the warmest, densest haze, so they are capped too. */
+const FOOT = '.wrapped__foot > *'
+const CAPPED = SELECTORS.length + 3
 
 /** A hex as the value a render target must hold to show it (targets hold display values). */
 const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
-
-const rgb = (hex: string): [number, number, number] => {
-  const n = parseInt(hex.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-const lin = (v: number): number => {
-  v /= 255
-  return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
-}
-const lum = (c: number[]): number => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
-const contrast = (a: number, b: number): number => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-/** The brightest grey a line of this colour can sit on and still reach 4.5:1, less a margin. */
-function capFor(hex: string, opacity: number): number {
-  const fg = rgb(hex)
-  let lo = 0
-  let hi = 255
-  for (let i = 0; i < 20; i++) {
-    const g = (lo + hi) / 2
-    const tx = fg.map((v) => v * opacity + g * (1 - opacity))
-    if (contrast(lum(tx), lum([g, g, g])) >= 4.5) lo = g
-    else hi = g
-  }
-  return lum([lo, lo, lo]) * 0.8
-}
 
 const COMMON = /* glsl */ `
   uniform float uT, uPR, uScale, uN;
   uniform vec2 uSize;
   uniform vec4 uHero[${MAX_LANTERNS}];
   uniform vec4 uHeroB[${MAX_LANTERNS}];
+  uniform float uLabelW[${MAX_LANTERNS}];
   uniform vec3 uHues[3];
   uniform vec3 uLight, uCobalt;
 `
 const CAP = /* glsl */ `
-  uniform vec4 uRects[3]; uniform float uCaps[3];
+  uniform vec4 uRects[${SELECTORS.length + 3}]; uniform float uCaps[${SELECTORS.length + 3}];
   vec3 capText(vec3 c, float share){
     float L = dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
     float k = 1.0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < ${SELECTORS.length + 3}; i++) {
       vec4 r = uRects[i];
       vec2 q = max(max(r.xy - gl_FragCoord.xy, gl_FragCoord.xy - r.zw), 0.0);
       float w = 1.0 - smoothstep(3.0 * uPR, 18.0 * uPR, length(q));
@@ -243,12 +227,13 @@ const DUST_VERT = /* glsl */ `
       col *= 0.9 * exp(-d * d * 2.2) * b.z * b.w * tw * edge;
     } else {
       // The haze: warm from below, fading up into the night.
-      float band = mix(0.25, 1.0, aQ.w * aQ.w);
+      float band = mix(0.22, 1.0, pow(aQ.w, 2.2));
       float yy = fract(aP.y + uT * aQ.y * uScale / (uSize.y * band)) * band;
       pos = vec2(aP.x * uSize.x + sin(uT * 0.2 + seed * 30.0) * 6.0, yy * uSize.y);
-      col = mix(uHues[0], uHues[2], smoothstep(0.05, 0.55, yy));
+      col = mix(uHues[0], uHues[2], max(step(0.62, fract(seed * 7.3)), smoothstep(0.25, 0.6, yy)));
+      col = mix(col, mix(uHues[1], uLight, 0.3), (1.0 - smoothstep(0.0, 0.08, yy)) * 0.5);
       col = mix(col, uCobalt, smoothstep(0.5, 1.0, yy) * 0.6);
-      col *= (0.04 + 0.46 * pow(1.0 - yy, 2.4)) * tw;
+      col *= (0.035 + 0.25 * pow(1.0 - yy, 2.0) + 0.42 * (1.0 - smoothstep(0.0, 0.42, yy))) * tw;
       // Lit by every hero lantern near it.
       for (int i = 0; i < ${MAX_LANTERNS}; i++) {
         if (float(i) >= uN) break;
@@ -257,6 +242,14 @@ const DUST_VERT = /* glsl */ `
         col += uHues[int(h.w + 0.5)] * exp(-dot(d, d)) * 0.55 * uHeroB[i].w * tw;
       }
       col *= smoothstep(0.0, 0.03, yy) * smoothstep(band, band - 0.1, yy);
+    }
+    // The haze thins under each lantern's name, so the label reads over the glitter.
+    for (int i = 0; i < ${MAX_LANTERNS}; i++) {
+      if (float(i) >= uN) break;
+      if (uLabelW[i] <= 0.0 || uHero[i].z < 52.0) continue;
+      vec2 c = vec2(uHero[i].x, uHero[i].y - 0.09 * uHero[i].z - 21.0);
+      vec2 q = max(abs(pos - c) - vec2(uLabelW[i] * 0.5, 11.0), 0.0);
+      col *= mix(0.25, 1.0, smoothstep(0.0, 14.0, length(q)));
     }
     vCol = col;
     gl_PointSize = size * uPR;
@@ -305,15 +298,6 @@ const LABEL_FRAG = /* glsl */ `
   }
 `
 
-function rng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 const quadGeometry = (geo: BufferGeometry): void => {
   geo.setAttribute(
     'position',
@@ -329,16 +313,26 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const hues = palette.hues
   const rows = slide.chart?.kind === 'grid' ? slide.chart.rows : []
   const count = parseInt(slide.headline.replace(/[^0-9]/g, ''), 10)
-  let lanterns: Lantern[] = lanternLayout(rows, count, width / height, ctx.textBox)
+  let lanterns: Lantern[] = lanternLayout(rows, count, width / height, ctx.textBox, rng(41))
   const n = lanterns.length
   const rand = rng(7)
 
   // ---- uniforms shared by every material
   const hero = Array.from({ length: MAX_LANTERNS }, () => new Vector4(-1e4, -1e4, 1, 0))
   const heroB = Array.from({ length: MAX_LANTERNS }, () => new Vector4(0, 0, 1, 0))
-  const rects = SELECTORS.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
-  const caps = [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
+  const rects = Array.from({ length: CAPPED }, () => new Vector4(-1e4, -1e4, -1e4, -1e4))
+  const foot = capFor(palette.text, 0.6)
+  const caps = [
+    capFor(palette.headline, 1),
+    capFor(palette.text, 1),
+    capFor(palette.text, 0.75),
+    foot,
+    foot,
+    foot
+  ]
   const size = new Vector2(width, height)
+  /** Each hero's label width in px, 0 for none: the haze thins under it. */
+  const labelW = new Array<number>(MAX_LANTERNS).fill(0)
   const shared = {
     uT: { value: 0 },
     uPR: { value: renderer.getPixelRatio() },
@@ -347,6 +341,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
     uSize: { value: size },
     uHero: { value: hero },
     uHeroB: { value: heroB },
+    uLabelW: { value: labelW },
     uHues: { value: [display(hues.orange), display(hues.yellow), display(hues.pink)] },
     uLight: { value: display(hues.light) },
     uCobalt: { value: display(hues.cobalt) },
@@ -441,7 +436,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const hazeGeo = dust(HAZE + perHero, (i) =>
     i < HAZE
       ? [
-          [rand(), rand(), 1.4 + rand() * 1.4, -1],
+          [rand(), rand(), 1.2 + rand() * 2.0, -1],
           [rand(), 3 + rand() * 9, rand(), rand()]
         ]
       : [
@@ -494,6 +489,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
         k * 4
       )
       sizes.set([widths[k] / pr, lineH / pr, i], k * 3)
+      labelW[i] = widths[k] / pr
     })
     atlas.needsUpdate = true
     labelGeo.attributes.aUv.needsUpdate = true
@@ -537,34 +533,47 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const measure = (): void => {
     const pr = renderer.getPixelRatio()
     const c = renderer.domElement.getBoundingClientRect()
+    const sx = c.width === 0 ? 0 : (width / c.width) * pr
+    const sy = c.height === 0 ? 0 : (height / c.height) * pr
+    const put = (i: number, r: DOMRect | null): void => {
+      if (r === null || sx === 0) rects[i].set(-1e4, -1e4, -1e4, -1e4)
+      else
+        rects[i].set(
+          (r.left - c.left) * sx,
+          (c.bottom - r.bottom) * sy,
+          (r.right - c.left) * sx,
+          (c.bottom - r.top) * sy
+        )
+    }
     SELECTORS.forEach((sel, i) => {
       const el = document.querySelector(sel)
-      if (el === null || c.width === 0) {
-        rects[i].set(-1e4, -1e4, -1e4, -1e4)
-        return
-      }
-      range.selectNodeContents(el)
-      const r = range.getBoundingClientRect()
-      const sx = (width / c.width) * pr
-      const sy = (height / c.height) * pr
-      rects[i].set(
-        (r.left - c.left) * sx,
-        (c.bottom - r.bottom) * sy,
-        (r.right - c.left) * sx,
-        (c.bottom - r.top) * sy
-      )
+      if (el !== null) range.selectNodeContents(el)
+      put(i, el === null ? null : range.getBoundingClientRect())
     })
+    const feet = document.querySelectorAll(FOOT)
+    for (let k = 0; k < 3; k++) put(SELECTORS.length + k, feet[k]?.getBoundingClientRect() ?? null)
   }
 
-  let skipped = false
+  /** Set by still(): everything at rest at once. */
+  let settled = false
+  /** When skipIntro was asked, in s; the intro then eases out over SKIP_S. */
+  let skipAt = -1
+  let lastT = 0
+  const finish = (natural: number, t: number): number => {
+    if (settled) return 1
+    if (skipAt < 0) return natural
+    const k = Math.min(1, Math.max(0, (t - skipAt) / SKIP_S))
+    return natural + (1 - natural) * k * k * (3 - 2 * k)
+  }
   const place = (ms: number): void => {
     const t = ms / 1000
+    lastT = t
     shared.uT.value = t
     shared.uScale.value = height / 900
     lanterns.forEach((l, i) => {
       const m = motion[i]
       const H = l.h * height
-      const prog = skipped ? 1 : Math.min(1, Math.max(0, (t - m.delay) / m.dur))
+      const prog = finish(Math.min(1, Math.max(0, (t - m.delay) / m.dur)), t)
       const e = 1 - Math.pow(1 - prog, 3)
       const hold = Math.max(0, t - INTRO_MS / 1000)
       const rise = m.rise * (height / 900) * 40 * (1 - Math.exp(-hold / 40))
@@ -586,7 +595,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
         Math.min(1, prog / 0.25)
       )
     })
-    labelMat.uniforms.uLabelA.value = skipped ? 1 : Math.min(1, Math.max(0, (t - 2.0) / 0.8))
+    labelMat.uniforms.uLabelA.value = finish(Math.min(1, Math.max(0, (t - 2.0) / 0.8)), t)
     measure()
     renderer.render(scene, camera)
   }
@@ -595,7 +604,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
     introMs: INTRO_MS,
     frame: place,
     still: () => {
-      skipped = true
+      settled = true
       place(STILL_MS)
     },
     resize(w, h) {
@@ -607,10 +616,10 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
       camera.updateProjectionMatrix()
       shared.uPR.value = renderer.getPixelRatio()
       // same seed, same order: the sky keeps its shape, refitted to the new aspect
-      lanterns = lanternLayout(rows, count, w / h, ctx.textBox)
+      lanterns = lanternLayout(rows, count, w / h, ctx.textBox, rng(41))
     },
     skipIntro() {
-      skipped = true
+      if (skipAt < 0) skipAt = lastT
     },
     dispose() {
       alive = false

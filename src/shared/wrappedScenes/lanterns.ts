@@ -20,17 +20,6 @@ export interface Lantern {
 
 type Box = { left: number; top: number; right: number; bottom: number }
 
-/** Mulberry32: the same sky on every visit. */
-function rng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
 /** The part of the text box the words actually occupy (y up), padded. */
 export function keepOut(box: Box): Box {
   return {
@@ -50,7 +39,9 @@ export function lanternLayout(
   rows: ReadonlyArray<{ label: string; value: string }>,
   count: number,
   aspect: number,
-  box: Box
+  box: Box,
+  /** A seeded random source (the scenes' `rng`), so the sky is the same on every visit. */
+  rand: () => number
 ): Lantern[] {
   const named = rows.slice(0, MAX_LANTERNS).map((r) => ({
     label: r.label,
@@ -68,7 +59,6 @@ export function lanternLayout(
     .sort((a, b) => b.hours - a.hours)
 
   const out = keepOut(box)
-  const rand = rng(41)
   const placed: Lantern[] = []
   sized.forEach((n, i) => {
     const halfW = (0.45 * n.h) / aspect
