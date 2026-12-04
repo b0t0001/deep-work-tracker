@@ -55,8 +55,9 @@ const LINES = [
 ]
 
 const rgb = (hex: string): [number, number, number] => {
-  const c = new Color(hex)
-  return [c.r * 255, c.g * 255, c.b * 255]
+  // parse the sRGB hex itself: Color holds linear components, which lin() would linearize twice
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 const lin = (v: number): number => {
   v /= 255
@@ -203,9 +204,12 @@ export default function output(ctx: SceneContext): WrappedScene {
   }
   paintAtlas()
   let alive = true
-  void document.fonts?.load('700 96px Archivo').then(() => {
-    if (alive) paintAtlas()
-  })
+  document.fonts
+    ?.load('700 96px Archivo')
+    .then(() => {
+      if (alive) paintAtlas()
+    })
+    .catch(() => {})
 
   // ---- one instance per glyph slot
   let seed = 1013904223
