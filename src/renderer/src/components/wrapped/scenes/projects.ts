@@ -1,286 +1,189 @@
 /**
- * Projects: a megastructure district. One tower complex per project of the
- * year, as tall as its hours - a core, setback shafts, fins and a mast, every
- * face plated, ribbed and studded with thousands of lights. The tallest stands
- * at the end of the avenue and its crown is the one hot light in the haze; the
- * camera tears down the avenue at it and settles looking up.
+ * Projects: a two-drum risograph print. The year's top projects are pink
+ * halftone pills, each over a cobalt pass printed a little off-register so the
+ * two overprint to violet; a yellow halftone sun sits behind the first; each
+ * label is printed in ink. Everything is on paper.
  *
- * The look is Rui Huang's: enormous scale, dense detail, near-monochrome steel
- * in haze, one hot light. Everything dense is instanced.
+ * The whole print is one fullscreen fragment shader, so every halftone dot is
+ * computed per device pixel - a real dot at native resolution, never a
+ * stretched raster - and the inks multiply the way translucent riso inks do.
+ * The labels are drawn once into a canvas the size of the drawing buffer and
+ * read back pixel for pixel.
  *
- * Draw calls: sky 1, ground 1, structure 1, lamps 1, traffic 1, core glow 1,
- * light shaft 1.
+ * The shader writes display (sRGB) values: the host copies targets to the
+ * screen without encoding, so colours are passed converted and there is no
+ * colorspace include.
+ *
+ * Motion: the yellow drum stamps the sun, then each pill prints cobalt then
+ * pink, each pass landing with a small registration wobble that settles.
+ * Then the print holds, the cobalt drum breathing by under a pixel.
+ *
+ * Draw calls: 1.
  */
 import {
-  AdditiveBlending,
-  BackSide,
-  BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
-  CylinderGeometry,
-  InstancedBufferAttribute,
-  InstancedMesh,
-  Matrix4,
+  CanvasTexture,
+  Color,
+  LinearFilter,
   Mesh,
+  NoColorSpace,
+  OrthographicCamera,
   PlaneGeometry,
-  Points,
+  Scene,
   ShaderMaterial,
-  SphereGeometry,
-  Vector3
+  Vector2,
+  Vector4
 } from 'three'
-import { skyline } from '@shared/wrappedScenes/projects'
-import { HERO_GLOW, HERO_GOLD, HAZE } from '../look'
 import type { SceneFactory } from '../scene'
-import { disposeAll, drift, lin, stage } from '../kitB'
 
-/** The tallest complex, in world units: a city block is about 10. */
-const TALLEST = 130
-const AVENUE = 16
-const PITCH = 30
-const FLIGHT_MS = 2600
-const MAX_GREEBLES = 9000
-const MAX_LAMPS = 9000
-const TRAFFIC = 2400
+const MAX_PILLS = 5
+// The warp in lasts 1.1 s; the print starts as it clears, so the stamps are seen.
+const SUN_AT = 900
+const FIRST_PASS_AT = 1150
+const PILL_EVERY = 320
+const PINK_AFTER = 160
+const SETTLE_MS = 380
+const INTRO_MS = FIRST_PASS_AT + (MAX_PILLS - 1) * PILL_EVERY + PINK_AFTER + SETTLE_MS
 
-/** Haze with light scattered round the hot light, shared by every shader. */
-const ATMOS_GLSL = /* glsl */ `
-uniform vec3 uHaze;
-uniform vec3 uScatter;
-uniform vec3 uSun;
-uniform vec2 uFog;
-vec3 atmos(vec3 c, vec3 world) {
-  vec3 ray = world - cameraPosition;
-  float depth = length(ray);
-  vec3 v = ray / depth;
-  float s = max(dot(v, normalize(uSun - cameraPosition)), 0.0);
-  vec3 fogc = uHaze + uScatter * (pow(s, 24.0) * 0.9 + pow(s, 6.0) * 0.06);
-  // Distance haze, thicker near the ground.
-  float f = smoothstep(uFog.x, uFog.y, depth);
-  f = max(f, (1.0 - exp(-depth * 0.0035)) * exp(-max(world.y, 0.0) / 45.0));
-  return mix(c, fogc, clamp(f, 0.0, 1.0));
-}
+const QUAD_VERT = /* glsl */ `
+void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
 `
 
-const BLOCK_VERT = /* glsl */ `
-attribute float aHero;
-attribute float aKind;
-attribute float aSeed;
-attribute float aTop;
-varying vec3 vWorld;
-varying vec3 vNormal;
-varying float vHero;
-varying float vKind;
-varying float vSeed;
-varying float vTop;
-void main() {
-  mat4 m = modelMatrix * instanceMatrix;
-  vec4 w = m * vec4(position, 1.0);
-  vNormal = normalize(mat3(m) * normal);
-  vWorld = w.xyz;
-  vHero = aHero;
-  vKind = aKind;
-  vSeed = aSeed;
-  vTop = aTop;
-  gl_Position = projectionMatrix * viewMatrix * w;
-}
-`
+const PRINT_FRAG = /* glsl */ `
+precision highp float;
+uniform vec2 uRes;
+uniform float uPr;
+uniform float uStep;
+uniform vec3 uPaper;
+uniform vec3 uInk;
+uniform vec3 uPink;
+uniform vec3 uCobalt;
+uniform vec3 uYellow;
+uniform int uCount;
+uniform vec4 uPill[${MAX_PILLS}];
+uniform vec4 uPinkS[${MAX_PILLS}];
+uniform vec4 uCobS[${MAX_PILLS}];
+uniform float uLabelA[${MAX_PILLS}];
+uniform vec4 uSun;
+uniform vec2 uSunOff;
+uniform vec4 uKeep;
+uniform sampler2D uLabels;
 
-const BLOCK_FRAG = /* glsl */ `
-uniform vec3 uSteel;
-uniform vec3 uWindow;
-uniform vec3 uGlow;
-uniform vec3 uHot;
-varying vec3 vWorld;
-varying vec3 vNormal;
-varying float vHero;
-varying float vKind;
-varying float vSeed;
-varying float vTop;
-${ATMOS_GLSL}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-void main() {
-  vec3 n = normalize(vNormal);
-  vec3 v = normalize(cameraPosition - vWorld);
-  vec3 l = normalize(uSun - vWorld);
-  float side = step(abs(n.y), 0.5);
-  float u = abs(n.x) > 0.5 ? vWorld.z : vWorld.x;
-  vec2 face = vec2(u, vWorld.y);
-  // Plating: panels of slightly different steel, dark seams between them.
-  vec2 cell = floor(face / vec2(3.2, 2.4));
-  vec2 seam = abs(fract(face / vec2(3.2, 2.4)) - 0.5);
-  float plate = 0.75 + 0.5 * hash(cell + vSeed);
-  float seams = smoothstep(0.47, 0.5, max(seam.x, seam.y));
-  vec3 steel = uSteel * plate * (1.0 - 0.55 * seams);
-  // Light: the hot light (falling off with distance), a cool sky above, and
-  // a rim where a face turns away from the camera towards the light.
-  float d = distance(uSun, vWorld);
-  float hot = max(dot(n, l), 0.0) * 2600.0 / (d * d + 900.0);
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0) * max(dot(-v, l), 0.0) * 0.6;
-  vec3 col = steel * (0.05 + 0.08 * max(n.y, 0.0) + 0.04 * (1.0 - abs(n.y)))
-    + steel * uHot * (hot + rim);
-  if (abs(vKind - 1.0) > 0.5 && side > 0.5) {
-    // Window bands: one floor in three, a quarter of the bays lit.
-    float floorY = vWorld.y / 3.6;
-    float band = step(0.62, fract(floorY)) * step(fract(floorY), 0.9);
-    vec2 bay = vec2(floor(u / 1.6), floor(floorY));
-    float lit = step(0.74, hash(bay + vSeed * 7.3));
-    float bayEdge = step(0.15, fract(u / 1.6));
-    vec3 win = mix(uWindow, uGlow * 1.3, vHero);
-    col += win * band * bayEdge * lit * (0.55 + 0.45 * hash(bay.yx));
-    // Ribs: every eighth panel column stands proud and darker.
-    col *= 1.0 - 0.4 * step(7.0, mod(floor(u / 3.2) + vSeed, 8.0));
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// Uneven ink: a riso drum starves in soft patches and in bands along its travel.
+float inkFlow(vec2 p, float seed) {
+  return 0.84 + 0.22 * vnoise(p / 85.0 + seed) + 0.1 * vnoise(vec2(p.x / 700.0, p.y / 9.0) + seed);
+}
+// One drum's dot screen at angle a: coverage of the four nearest dots, each
+// as big as sqrt(density) and jittered the way a real screen never is.
+float screen(vec2 p, float a, float dens, float seed) {
+  float c = cos(a), s = sin(a);
+  vec2 q = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / uStep;
+  vec2 base = floor(q - 0.5);
+  float flow = inkFlow(p, seed);
+  float cov = 0.0;
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 2; j++) {
+      vec2 cell = base + vec2(float(i), float(j));
+      float d = length(q - cell - 0.5) * uStep;
+      float r = uStep * 0.52 * sqrt(dens) * (0.9 + 0.2 * hash(cell + seed)) * flow;
+      cov = max(cov, clamp((r - d) * uPr + 0.5, 0.0, 1.0));
+    }
   }
-  // The hero's crown is the hot light itself.
-  col += uGlow * vHero * smoothstep(0.88, 0.99, vWorld.y / vTop) * 2.2;
-  gl_FragColor = vec4(atmos(col, vWorld), 1.0);
-  #include <colorspace_fragment>
+  return cov;
 }
-`
-
-const GROUND_VERT = /* glsl */ `
-varying vec3 vWorld;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  gl_Position = projectionMatrix * viewMatrix * w;
+// The sun is a halftone ball: dots full at the middle, thinning to the rim,
+// each sized by where its own centre sits.
+float sunScreen(vec2 p) {
+  float a = 0.7;
+  float c = cos(a), s = sin(a);
+  vec2 q = vec2(c * p.x + s * p.y, -s * p.x + c * p.y) / uStep;
+  vec2 base = floor(q - 0.5);
+  float flow = inkFlow(p, 7.0);
+  float cov = 0.0;
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 2; j++) {
+      vec2 cell = base + vec2(float(i), float(j));
+      vec2 cq = (cell + 0.5) * uStep;
+      vec2 centre = vec2(c * cq.x - s * cq.y, s * cq.x + c * cq.y);
+      float k = length(centre - uSun.xy) / uSun.z;
+      float dens = mix(1.15, 0.45, smoothstep(0.35, 1.0, k));
+      float d = length(q - cell - 0.5) * uStep;
+      float r = uStep * 0.52 * sqrt(dens) * (0.9 + 0.2 * hash(cell + 7.0)) * flow;
+      cov = max(cov, clamp((r - d) * uPr + 0.5, 0.0, 1.0));
+    }
+  }
+  return cov;
 }
-`
-
-const GROUND_FRAG = /* glsl */ `
-uniform vec3 uHot;
-uniform float uAvenue;
-varying vec3 vWorld;
-${ATMOS_GLSL}
-void main() {
-  vec3 v = normalize(vWorld - cameraPosition);
-  vec3 l = normalize(uSun - vWorld);
-  // Wet deck: dark, with the hot light smeared along it.
-  float spec = pow(max(dot(reflect(v, vec3(0.0, 1.0, 0.0)), l), 0.0), 60.0);
-  vec2 g = abs(fract(vWorld.xz / 6.0) - 0.5);
-  float grid = smoothstep(0.47, 0.5, max(g.x, g.y));
-  vec3 col = vec3(0.012, 0.014, 0.018) * (1.0 + grid * 0.6) + uHot * spec * 0.9;
-  float lane = step(abs(vWorld.x), uAvenue) * smoothstep(0.42, 0.5, abs(fract(vWorld.x / 4.0) - 0.5));
-  col += vec3(0.05, 0.055, 0.065) * lane;
-  gl_FragColor = vec4(atmos(col, vWorld), 1.0);
-  #include <colorspace_fragment>
+// A pill: x0, top, length, height. Signed distance, CSS px.
+float pillSd(vec2 p, vec4 b) {
+  float r = b.w * 0.5;
+  vec2 a = vec2(b.x + r, b.y + r);
+  vec2 e = vec2(b.x + b.z - r, b.y + r);
+  vec2 pa = p - a, ba = e - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-4), 0.0, 1.0);
+  return length(pa - ba * h) - r;
 }
-`
+float edge(float sd) { return clamp(0.5 - sd * uPr, 0.0, 1.0); }
 
-const SKY_FRAG = /* glsl */ `
-uniform vec3 uHaze;
-uniform vec3 uScatter;
-uniform vec3 uSun;
-varying vec3 vDir;
 void main() {
-  vec3 l = normalize(uSun - cameraPosition);
-  float s = max(dot(normalize(vDir), l), 0.0);
-  float horizon = exp(-abs(vDir.y) * 5.0);
-  vec3 col = uHaze * (1.0 + 1.2 * horizon) + uScatter * (pow(s, 24.0) * 0.9 + pow(s, 6.0) * 0.06);
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uPr;
+
+  // Keep the drums off the slide's text, with a soft margin.
+  vec2 kd = max(uKeep.xy - p, p - uKeep.zw);
+  float keep = smoothstep(0.0, 14.0, max(kd.x, kd.y));
+
+  // Each drum takes the pill nearest it (pills never overlap), so a pixel
+  // pays for one screen per drum rather than one per pill.
+  float pinkSd = 1e5, cobSd = 1e5, pinkInk = 0.0, cobInk = 0.0, pinkDens = 0.7, cobDens = 0.42;
+  float label = 0.0, rowD = 1e5;
+  for (int i = 0; i < ${MAX_PILLS}; i++) {
+    if (i >= uCount) break;
+    float sp = pillSd(p - uPinkS[i].xy, uPill[i]);
+    if (sp < pinkSd) { pinkSd = sp; pinkInk = uPinkS[i].z; pinkDens = uPinkS[i].w; }
+    float sc = pillSd(p - uCobS[i].xy, uPill[i]);
+    if (sc < cobSd) { cobSd = sc; cobInk = uCobS[i].z; cobDens = uCobS[i].w; }
+    float dy = abs(p.y - uPill[i].y - uPill[i].w * 0.5);
+    if (dy < rowD) { rowD = dy; label = uLabelA[i]; }
+  }
+
+  float cp = 0.0, cc = 0.0, cy = 0.0;
+  if (pinkInk > 0.0 && pinkSd < 2.0)
+    cp = edge(pinkSd) * pinkInk * screen(p, 0.26, pinkDens * (0.6 + 0.4 * pinkInk), 3.0);
+  if (cobInk > 0.0 && cobSd < 2.0)
+    cc = edge(cobSd) * cobInk * screen(p, 1.31, cobDens * (0.6 + 0.4 * cobInk), 5.0);
+  vec2 ps = p - uSunOff;
+  float sunSd = length(ps - uSun.xy) - uSun.z;
+  if (uSun.w > 0.0 && sunSd < 2.0) cy = edge(sunSd) * uSun.w * sunScreen(ps);
+
+  // Paper: a faint tooth and the odd dark fleck of pulp.
+  vec3 col = uPaper * (1.0 + (hash(floor(p * 1.5)) - 0.5) * 0.035);
+  vec2 fc = floor(p / 19.0);
+  float fleck = step(0.965, hash(fc + 11.0));
+  vec2 fp = (fc + 0.2 + 0.6 * vec2(hash(fc + 3.0), hash(fc + 5.0))) * 19.0;
+  col *= 1.0 - fleck * 0.16 * clamp((0.7 - length(p - fp)) * uPr + 0.5, 0.0, 1.0);
+
+  // The inks are translucent: each one filters what is under it.
+  col *= mix(vec3(1.0), uYellow, cy * keep);
+  col *= mix(vec3(1.0), uCobalt, cc * keep);
+  col *= mix(vec3(1.0), uPink, cp * keep);
+
+  float lab = texture2D(uLabels, gl_FragCoord.xy / uRes).a * label;
+  col = mix(col, uInk, lab);
   gl_FragColor = vec4(col, 1.0);
-  #include <colorspace_fragment>
 }
 `
 
-const SKY_VERT = /* glsl */ `
-varying vec3 vDir;
-void main() {
-  vDir = normalize(position);
-  // Centred on the camera and drawn at the far plane: a sky, not a ball.
-  vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-  gl_Position = p.xyww;
-}
-`
+/** A hex as the display value the target must hold (no encoding on the way out). */
+const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
 
-const LAMP_VERT = /* glsl */ `
-attribute vec3 color;
-attribute float size;
-attribute float blink;
-uniform float uScale;
-uniform float uTime;
-varying vec3 vColor;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  float on = blink > 0.0 ? step(0.82, fract(uTime * 0.0008 + blink)) : 1.0;
-  float depth = max(1.0, -mv.z);
-  // Haze swallows the far lamps.
-  vColor = color * on * exp(-depth * 0.0018);
-  gl_PointSize = clamp(size * uScale / depth, 1.2, 14.0);
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const LAMP_FRAG = /* glsl */ `
-varying vec3 vColor;
-void main() {
-  float r = length(gl_PointCoord * 2.0 - 1.0);
-  if (r > 1.0) discard;
-  float a = 1.0 - smoothstep(0.2, 0.45, r) + exp(-r * r * 5.0) * 0.4;
-  gl_FragColor = vec4(vColor * a, 1.0);
-  #include <colorspace_fragment>
-}
-`
-
-const TRAFFIC_VERT = /* glsl */ `
-attribute vec3 color;
-attribute vec3 lane;
-uniform float uScale;
-uniform float uTime;
-uniform float uLength;
-varying vec3 vColor;
-void main() {
-  // lane: x, height, speed (signed); position.z holds the phase.
-  float z = mod(position.z + uTime * lane.z * 0.001, uLength) - 40.0;
-  vec4 mv = modelViewMatrix * vec4(lane.x, lane.y, z, 1.0);
-  float depth = max(1.0, -mv.z);
-  vColor = color * exp(-depth * 0.002);
-  gl_PointSize = clamp(0.5 * uScale / depth, 1.2, 9.0);
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const GLOW_VERT = /* glsl */ `
-uniform float uScale;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = clamp(38.0 * uScale / max(1.0, -mv.z), 24.0, 900.0);
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const GLOW_FRAG = /* glsl */ `
-uniform vec3 uGlow;
-void main() {
-  float r = length(gl_PointCoord * 2.0 - 1.0);
-  if (r > 1.0) discard;
-  float a = exp(-r * r * 9.0) * 1.6 + exp(-r * 3.2) * 0.35;
-  gl_FragColor = vec4(mix(uGlow, vec3(1.0), exp(-r * r * 40.0)) * a * (1.0 - r), 1.0);
-  #include <colorspace_fragment>
-}
-`
-
-const SHAFT_VERT = /* glsl */ `
-varying float vAlong;
-varying float vEdge;
-void main() {
-  vAlong = uv.y;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vEdge = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz)));
-  gl_Position = projectionMatrix * mv;
-}
-`
-
-const SHAFT_FRAG = /* glsl */ `
-uniform vec3 uGlow;
-varying float vAlong;
-varying float vEdge;
-void main() {
-  float a = pow(vEdge, 3.0) * pow(1.0 - vAlong, 1.5) * 0.22;
-  gl_FragColor = vec4(uGlow * a, 1.0);
-  #include <colorspace_fragment>
-}
-`
-
-/** A seeded random, so the district is the same city every time it opens. */
+/** A seeded random, so the misregistration is the same print every time. */
 function rng(seed: number): () => number {
   let s = seed
   return () => {
@@ -289,354 +192,223 @@ function rng(seed: number): () => number {
   }
 }
 
-interface Block {
-  x: number
-  y: number
-  z: number
-  w: number
-  h: number
-  d: number
-  hero: number
-  kind: number
-  seed: number
+interface Pill {
+  x0: number
   top: number
+  len: number
+  h: number
+  label: string
+  value: string
+}
+
+/** How far a stamp has landed `u` ms after it began, and its wobble. */
+function stamp(u: number, dir: Vector2, amp: number): { ink: number; dx: number; dy: number } {
+  if (u < 0) return { ink: 0, dx: 0, dy: 0 }
+  const w = amp * Math.exp(-u / 110) * Math.cos(u / 38)
+  return { ink: Math.min(1, u / 70), dx: dir.x * w, dy: dir.y * w }
 }
 
 const scene: SceneFactory = (ctx) => {
-  const st = stage(ctx)
-  const rand = rng(11)
-  const towers = skyline(ctx.rows)
-  if (towers.length === 0) towers.push({ name: '', hours: 1 })
-  const max = towers[0].hours
-
-  // The complexes: the tallest at the end of the avenue, the rest down both
-  // sides, largest nearest it, so the avenue climbs to the hero.
-  const blocks: Block[] = []
-  let length = 0
-  let heroTop = 0
-  towers.forEach((t, i) => {
-    const H = Math.max(6, (t.hours / max) * TALLEST)
-    const F = 9 + 10 * Math.sqrt(t.hours / max)
-    const hero = i === 0 ? 1 : 0
-    const k = Math.ceil(i / 2)
-    const side = i % 2 === 1 ? -1 : 1
-    const x = hero ? 0 : side * (AVENUE + F / 2 + rand() * 4)
-    const z = hero ? -F / 2 : 18 + (k - 1) * PITCH + rand() * 6
-    length = Math.max(length, z)
-    const mast = H > 20 ? H * 0.22 : 0
-    const top = H + mast
-    if (hero) heroTop = top
-    const seed = i * 3.7 + 1
-    const add = (bx: number, bz: number, w: number, h: number, d: number): void => {
-      blocks.push({ x: x + bx, y: 0, z: z + bz, w, h, d, hero, kind: 0, seed, top })
-    }
-    add(0, 0, F, H, F)
-    // Setback shafts at the corners, fins on two faces, a mast on top.
-    for (const [sx, sz] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1]
-    ]) {
-      add(sx * F * 0.42, sz * F * 0.42, F * 0.38, H * (0.45 + rand() * 0.4), F * 0.38)
-    }
-    add(F * 0.52, 0, F * 0.06, H * 0.92, F * 0.5)
-    add(-F * 0.52, 0, F * 0.06, H * 0.8, F * 0.5)
-    add(0, 0, F * 0.55, H * 1.04, F * 0.55)
-    if (mast > 0) add(0, 0, F * 0.05, top, F * 0.05)
+  const { renderer, palette } = ctx
+  const hues = palette.hues
+  const rows = (ctx.slide.rows ?? []).slice(0, MAX_PILLS)
+  const n = rows.length
+  const rand = rng(31)
+  // Every stamp lands from its own direction.
+  const dirs = Array.from({ length: MAX_PILLS * 2 + 1 }, () => {
+    const a = rand() * Math.PI * 2
+    return new Vector2(Math.cos(a), Math.sin(a))
   })
+  const jitter = Array.from({ length: MAX_PILLS }, () => new Vector2(rand() - 0.5, rand() - 0.5))
 
-  // Greebles: tanks, vents and conduits bolted to every structural face.
-  const structural = blocks.slice()
-  const faceArea = structural.reduce((s, b) => s + 2 * (b.w + b.d) * b.h, 0)
-  const per = Math.min(1 / 22, MAX_GREEBLES / faceArea)
-  for (const b of structural) {
-    const n = Math.round(2 * (b.w + b.d) * b.h * per)
-    for (let g = 0; g < n; g++) {
-      const f = Math.floor(rand() * 4)
-      const along = rand() - 0.5
-      const y = rand() * b.h * 0.97
-      const gw = 0.6 + rand() * 2.6
-      const gh = 0.4 + rand() * (rand() < 0.15 ? 9 : 2)
-      const gd = 0.3 + rand() * 1.4
-      const onX = f < 2
-      const sgn = f % 2 === 0 ? 1 : -1
-      blocks.push({
-        x: b.x + (onX ? sgn * (b.w / 2 + gd / 2) : along * b.w),
-        y,
-        z: b.z + (onX ? along * b.d : sgn * (b.d / 2 + gd / 2)),
-        w: onX ? gd : gw,
-        h: gh,
-        d: onX ? gw : gd,
-        hero: b.hero,
-        kind: 1,
-        seed: b.seed,
-        top: b.top
-      })
-    }
-  }
+  let W = ctx.width
+  let H = ctx.height
+  let pills: Pill[] = []
+  const sun = new Vector4()
+  let bh = 1
 
-  // The district beyond: low massing that the haze takes, so the complexes
-  // stand out of a city rather than out of nothing.
-  for (let i = 0; i < 1400; i++) {
-    const sx = rand() < 0.5 ? -1 : 1
-    const bx = sx * (AVENUE + 110 + rand() * 420)
-    const bz = -380 + rand() * (length + 700)
-    const w = 6 + rand() * 18
-    blocks.push({
-      x: bx,
-      y: 0,
-      z: bz,
-      w,
-      h: 3 + Math.pow(rand(), 2) * 22,
-      d: 6 + rand() * 18,
-      hero: 0,
-      kind: 2,
-      seed: i,
-      top: 30
+  const layout = (): void => {
+    const right = 0.965 * W
+    bh = Math.min(0.115 * H, (0.15 * W) / 1.6)
+    const gap = 0.3 * bh
+    // Anchored at the top, so the first (longest) pill clears the text.
+    const top0 = 0.1375 * H
+    const box = ctx.textBox
+    const keepRight = box.right * W + 0.012 * W
+    // One scale for every pill, as long as it can be while no pill beside the
+    // text reaches into it: the bars stay proportional and the art spreads.
+    let maxL = 0.52 * W
+    rows.forEach((r, i) => {
+      const y = top0 + i * (bh + gap)
+      if (y + bh > box.top * H && y < box.bottom * H && r.share > 0)
+        maxL = Math.min(maxL, Math.max(0.2 * W, (right - keepRight) / r.share))
     })
-  }
-
-  const sun = new Vector3(0, heroTop + 4, -10)
-  const shared = {
-    uHaze: {
-      value: lin(HAZE)
-        .multiplyScalar(1.3)
-        .add(new Vector3(0.004, 0.006, 0.01))
-    },
-    uScatter: { value: lin('#ffd9a0') },
-    uSun: { value: sun },
-    uFog: { value: [80, length + 900] }
-  }
-  const hot = lin('#ffe6c2')
-
-  const sky = new Mesh(
-    new SphereGeometry(1, 32, 16),
-    new ShaderMaterial({
-      vertexShader: SKY_VERT,
-      fragmentShader: SKY_FRAG,
-      uniforms: shared,
-      side: BackSide,
-      depthWrite: false
-    })
-  )
-  sky.frustumCulled = false
-  sky.renderOrder = -1
-  st.scene.add(sky)
-
-  const ground = new Mesh(
-    new PlaneGeometry(4000, 4000),
-    new ShaderMaterial({
-      vertexShader: GROUND_VERT,
-      fragmentShader: GROUND_FRAG,
-      uniforms: { ...shared, uHot: { value: hot }, uAvenue: { value: AVENUE - 2 } }
-    })
-  )
-  ground.rotation.x = -Math.PI / 2
-  st.scene.add(ground)
-
-  const box = new BoxGeometry(1, 1, 1)
-  box.translate(0, 0.5, 0)
-  const n = blocks.length
-  const city = new InstancedMesh(
-    box,
-    new ShaderMaterial({
-      vertexShader: BLOCK_VERT,
-      fragmentShader: BLOCK_FRAG,
-      uniforms: {
-        ...shared,
-        uSteel: { value: lin('#8d97a6') },
-        uWindow: { value: lin('#9fb6d6') },
-        uGlow: { value: lin(HERO_GLOW) },
-        uHot: { value: hot }
+    pills = rows.map((r, i) => {
+      const len = Math.max(1.7 * bh, Math.min(1, Math.max(0, r.share)) * maxL)
+      return {
+        x0: right - len,
+        top: top0 + i * (bh + gap),
+        len,
+        h: bh,
+        label: r.label,
+        value: r.value
       }
-    }),
-    n
-  )
-  const aHero = new Float32Array(n)
-  const aKind = new Float32Array(n)
-  const aSeed = new Float32Array(n)
-  const aTop = new Float32Array(n)
-  const m = new Matrix4()
-  blocks.forEach((b, i) => {
-    m.makeScale(b.w, b.h, b.d).setPosition(b.x, b.y, b.z)
-    city.setMatrixAt(i, m)
-    aHero[i] = b.hero
-    aKind[i] = b.kind
-    aSeed[i] = b.seed
-    aTop[i] = b.top
+    })
+    const first = pills[0] ?? { x0: right - maxL, top: top0, len: maxL, h: bh }
+    const cy = first.top + first.h * 0.5
+    const r = 1.3 * bh
+    // Behind the first pill, but with no part of it below the text's top edge
+    // left of the text's right edge.
+    const dy = Math.max(0, box.top * H - cy)
+    const half = dy < r ? Math.sqrt(r * r - dy * dy) : 0
+    sun.set(Math.max(first.x0 + 0.4 * first.len, keepRight + half), cy, r, 0)
+  }
+  layout()
+
+  // ---- labels, printed in ink, at the drawing buffer's own resolution
+  const canvas = document.createElement('canvas')
+  const labels = new CanvasTexture(canvas)
+  labels.colorSpace = NoColorSpace
+  labels.generateMipmaps = false
+  labels.minFilter = LinearFilter
+  labels.magFilter = LinearFilter
+  const paintLabels = (): void => {
+    const pr = renderer.getPixelRatio()
+    const cw = Math.round(W * pr)
+    const ch = Math.round(H * pr)
+    if (canvas.width !== cw || canvas.height !== ch) {
+      labels.dispose()
+      canvas.width = cw
+      canvas.height = ch
+    }
+    const c = canvas.getContext('2d')
+    if (c === null) return
+    c.setTransform(pr, 0, 0, pr, 0, 0)
+    c.clearRect(0, 0, W, H)
+    c.fillStyle = '#000'
+    c.textAlign = 'right'
+    c.textBaseline = 'middle'
+    for (const p of pills) {
+      const x = p.x0 - 0.22 * bh
+      const y = p.top + p.h / 2
+      c.font = `600 ${(0.21 * bh).toFixed(1)}px Archivo, system-ui, sans-serif`
+      c.fillText(p.label, x, y - 0.146 * bh)
+      c.font = `800 ${(0.25 * bh).toFixed(1)}px Archivo, system-ui, sans-serif`
+      c.fillText(p.value, x, y + 0.146 * bh)
+    }
+    labels.needsUpdate = true
+  }
+  paintLabels()
+  let alive = true
+  document.fonts
+    ?.load('800 24px Archivo')
+    .then(() => {
+      if (alive) paintLabels()
+    })
+    .catch(() => {})
+
+  const pillU = Array.from({ length: MAX_PILLS }, () => new Vector4())
+  const pinkS = Array.from({ length: MAX_PILLS }, () => new Vector4())
+  const cobS = Array.from({ length: MAX_PILLS }, () => new Vector4())
+  const labelA = new Array<number>(MAX_PILLS).fill(0)
+  const sunOff = new Vector2()
+  const res = new Vector2()
+  const keep = new Vector4()
+
+  const material = new ShaderMaterial({
+    vertexShader: QUAD_VERT,
+    fragmentShader: PRINT_FRAG,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      uRes: { value: res },
+      uPr: { value: 1 },
+      uStep: { value: 1 },
+      uPaper: { value: display(palette.background) },
+      uInk: { value: display(hues.ink) },
+      uPink: { value: display(hues.pink) },
+      uCobalt: { value: display(hues.cobalt) },
+      uYellow: { value: display(hues.yellow) },
+      uCount: { value: n },
+      uPill: { value: pillU },
+      uPinkS: { value: pinkS },
+      uCobS: { value: cobS },
+      uLabelA: { value: labelA },
+      uSun: { value: sun },
+      uSunOff: { value: sunOff },
+      uKeep: { value: keep },
+      uLabels: { value: labels }
+    }
   })
-  box.setAttribute('aHero', new InstancedBufferAttribute(aHero, 1))
-  box.setAttribute('aKind', new InstancedBufferAttribute(aKind, 1))
-  box.setAttribute('aSeed', new InstancedBufferAttribute(aSeed, 1))
-  box.setAttribute('aTop', new InstancedBufferAttribute(aTop, 1))
-  city.frustumCulled = false
-  st.scene.add(city)
+  const quad = new Mesh(new PlaneGeometry(2, 2), material)
+  quad.frustumCulled = false
+  const world = new Scene()
+  world.add(quad)
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
-  // Lamps: corner lights up every structure, beacons on the masts.
-  const scale = { value: 1 }
-  const time = { value: 0 }
-  const lp: number[] = []
-  const lc: number[] = []
-  const ls: number[] = []
-  const lb: number[] = []
-  const cool = lin('#cfe0ff')
-  const gold = lin(HERO_GOLD)
-  const accent = lin(Object.values(ctx.palette.hues)[0] ?? '#ff4d5e')
-  const lampEvery = Math.max(2.2, (structural.reduce((s, b) => s + b.h * 4, 0) / MAX_LAMPS) * 1.1)
-  for (const b of structural) {
-    const c = b.hero ? gold : cool
-    for (const [cx, cz] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 1],
-      [1, 1]
-    ]) {
-      for (let y = 1.5 + rand() * 2; y < b.h; y += lampEvery * (0.7 + rand() * 0.6)) {
-        lp.push(b.x + (cx * b.w) / 2, y, b.z + (cz * b.d) / 2)
-        const k = 0.35 + rand() * 0.65
-        lc.push(c.x * k, c.y * k, c.z * k)
-        ls.push(0.5 + rand() * 0.4)
-        lb.push(0)
-      }
-    }
-    if (b.w < 1.5 && b.h > 20) {
-      lp.push(b.x, b.h + 0.5, b.z)
-      lc.push(accent.x * 2, accent.y * 2, accent.z * 2)
-      ls.push(1.4)
-      lb.push(rand() + 0.01)
+  const sizeUniforms = (): void => {
+    const pr = renderer.getPixelRatio()
+    res.set(Math.round(W * pr), Math.round(H * pr))
+    material.uniforms.uPr.value = pr
+    material.uniforms.uStep.value = 0.0072 * H
+    const b = ctx.textBox
+    keep.set(b.left * W, b.top * H, b.right * W, b.bottom * H)
+    pills.forEach((p, i) => pillU[i].set(p.x0, p.top, p.len, p.h))
+  }
+  sizeUniforms()
+
+  const pose = (t: number): void => {
+    // Registration: cobalt rests down and right of pink, as the frame prints it.
+    const cobRest = new Vector2(0.17 * bh, 0.125 * bh)
+    const breathe = new Vector2(
+      0.8 * Math.sin(Math.max(0, t - INTRO_MS) / 1600),
+      0.6 * Math.cos(Math.max(0, t - INTRO_MS) / 2300)
+    ).multiplyScalar(Math.min(1, Math.max(0, t - INTRO_MS) / 1500))
+    const amp = 0.07 * bh
+    const s = stamp(t - SUN_AT, dirs[MAX_PILLS * 2], amp)
+    sun.w = s.ink
+    sunOff.set(s.dx, s.dy)
+    for (let i = 0; i < n; i++) {
+      const at = FIRST_PASS_AT + i * PILL_EVERY
+      const c = stamp(t - at, dirs[i * 2], amp)
+      cobS[i].set(cobRest.x + c.dx + breathe.x, cobRest.y + c.dy + breathe.y, c.ink, 0.42)
+      const k = stamp(t - at - PINK_AFTER, dirs[i * 2 + 1], amp)
+      pinkS[i].set(jitter[i].x * 2 + k.dx, jitter[i].y * 2 + k.dy, k.ink, i === 0 ? 1.1 : 0.72)
+      labelA[i] = Math.min(1, Math.max(0, (t - at - PINK_AFTER - 60) / 120))
     }
   }
-  const lampGeo = new BufferGeometry()
-  lampGeo.setAttribute('position', new BufferAttribute(new Float32Array(lp), 3))
-  lampGeo.setAttribute('color', new BufferAttribute(new Float32Array(lc), 3))
-  lampGeo.setAttribute('size', new BufferAttribute(new Float32Array(ls), 1))
-  lampGeo.setAttribute('blink', new BufferAttribute(new Float32Array(lb), 1))
-  const additive = { transparent: true, depthWrite: false, blending: AdditiveBlending } as const
-  const lamps = new Points(
-    lampGeo,
-    new ShaderMaterial({
-      vertexShader: LAMP_VERT,
-      fragmentShader: LAMP_FRAG,
-      uniforms: { uScale: scale, uTime: time },
-      ...additive
-    })
-  )
-  lamps.frustumCulled = false
-  st.scene.add(lamps)
 
-  // Traffic down the avenue: white coming, red going.
-  const tp = new Float32Array(TRAFFIC * 3)
-  const tc = new Float32Array(TRAFFIC * 3)
-  const tl = new Float32Array(TRAFFIC * 3)
-  const runLength = length + 200
-  for (let i = 0; i < TRAFFIC; i++) {
-    const toward = rand() < 0.5
-    const laneX = (toward ? 1 : -1) * (1.5 + Math.floor(rand() * 3) * 3.4)
-    tp[i * 3 + 2] = rand() * runLength
-    tl[i * 3] = laneX
-    tl[i * 3 + 1] = 0.8
-    tl[i * 3 + 2] = (toward ? 1 : -1) * (40 + rand() * 50)
-    const c = toward ? cool : accent
-    const k = toward ? 1.2 : 0.9
-    tc.set([c.x * k, c.y * k, c.z * k], i * 3)
-  }
-  const trafficGeo = new BufferGeometry()
-  trafficGeo.setAttribute('position', new BufferAttribute(tp, 3))
-  trafficGeo.setAttribute('color', new BufferAttribute(tc, 3))
-  trafficGeo.setAttribute('lane', new BufferAttribute(tl, 3))
-  const traffic = new Points(
-    trafficGeo,
-    new ShaderMaterial({
-      vertexShader: TRAFFIC_VERT,
-      fragmentShader: LAMP_FRAG,
-      uniforms: { uScale: scale, uTime: time, uLength: { value: runLength } },
-      ...additive
-    })
-  )
-  traffic.frustumCulled = false
-  st.scene.add(traffic)
-
-  // The hot light: a blazing core on the crown and a shaft up into the haze.
-  const glowGeo = new BufferGeometry()
-  glowGeo.setAttribute('position', new BufferAttribute(new Float32Array(sun.toArray()), 3))
-  const glow = new Points(
-    glowGeo,
-    new ShaderMaterial({
-      vertexShader: GLOW_VERT,
-      fragmentShader: GLOW_FRAG,
-      uniforms: { uScale: scale, uGlow: { value: lin(HERO_GLOW) } },
-      ...additive
-    })
-  )
-  glow.frustumCulled = false
-  st.scene.add(glow)
-  const shaftGeo = new CylinderGeometry(6, 1.2, 400, 24, 1, true)
-  shaftGeo.translate(0, 200, 0)
-  const shaft = new Mesh(
-    shaftGeo,
-    new ShaderMaterial({
-      vertexShader: SHAFT_VERT,
-      fragmentShader: SHAFT_FRAG,
-      uniforms: { uGlow: { value: lin(HERO_GLOW) } },
-      side: BackSide,
-      ...additive
-    })
-  )
-  shaft.position.copy(sun)
-  st.scene.add(shaft)
-
-  let height = ctx.height
-  const setScale = (): void => {
-    scale.value = (ctx.renderer.getPixelRatio() * height) / (2 * Math.tan((19 * Math.PI) / 180))
-  }
-  setScale()
-
-  // The flight: in fast and low down the avenue, braking hard into a low
-  // view looking up at the hero.
-  const cam = st.camera
-  const restDist = heroTop * 1.2 + 20
-  const target = new Vector3(0, heroTop * 0.5, 0)
-  const start = new Vector3(-3, 4, length + 260)
-  const end = new Vector3()
-  const look = new Vector3()
   let offset = 0
   let last = 0
-  function pose(t: number): void {
-    time.value = t
-    const u = Math.min(1, t / FLIGHT_MS)
-    const e = 1 - Math.pow(1 - u, 3)
-    const d = drift(Math.max(0, t - FLIGHT_MS))
-    const az = -0.12 + d.orbit
-    end.set(Math.sin(az) * restDist, 12 + d.bob * restDist, Math.cos(az) * restDist)
-    cam.position.lerpVectors(start, end, e)
-    // A little lift mid-flight, so the run clears the traffic.
-    cam.position.y += Math.sin(Math.PI * e) * 10
-    look.set(0, 20 + (target.y - 20) * e, 0)
-    cam.lookAt(look)
+  const draw = (t: number): void => {
+    pose(t)
+    renderer.render(world, camera)
   }
 
   return {
-    introMs: FLIGHT_MS,
+    introMs: INTRO_MS,
     frame(t) {
       last = t
-      pose(t + offset)
-      ctx.renderer.render(st.scene, cam)
+      draw(t + offset)
     },
     still() {
-      pose(FLIGHT_MS + 1500)
-      ctx.renderer.render(st.scene, cam)
+      draw(INTRO_MS)
     },
     skipIntro() {
-      offset = Math.max(offset, FLIGHT_MS - last)
+      offset = Math.max(offset, INTRO_MS - last)
     },
-    resize(width, h) {
-      st.resize(width, h)
-      height = h
-      setScale()
+    resize(width, height) {
+      W = width
+      H = height
+      layout()
+      sizeUniforms()
+      paintLabels()
     },
     dispose() {
-      disposeAll(st.scene)
+      alive = false
+      quad.geometry.dispose()
+      material.dispose()
+      labels.dispose()
     }
   }
 }
