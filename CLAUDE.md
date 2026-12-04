@@ -1279,10 +1279,32 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   slide turned a flat grey (58,59,68 instead of 11,12,16) - the user caught
   it in the preview. Three already writes the clear so the finish pass shows
   the hex. **No check measured the ground**, which is why it shipped;
-  the night corner pixel is still unasserted, because
-  `scripts/wrapped-story-check.ts` has not landed - see the gaps below.
-  Inside a scene,
+  `scripts/wrapped-story-check.ts` reads a corner of every slide now and
+  holds a night one to (11,12,16) within 3. Inside a scene,
   uniform colours that a shader outputs directly do need `display()`.
+- **The reduced-motion still waits two animation frames for the text.** Every
+  scene that dims the light under the type measures it with `lineRects`, and
+  `Wrapped.tsx` does not *render* the text until `onTextShow` - so a still
+  drawn in the same tick as that call measures nothing, parks every cap off
+  screen, and draws the one frame reduced motion ever gets with the capping
+  switched off. One frame is not enough either: React commits through its
+  scheduler, which posts a MessageChannel message, and a macrotask can land
+  after an animation frame. Measured on a first visit, with no wait and again
+  with one frame, identical to two decimals: streak's headline 4.26:1,
+  projects' caption 1.23, newprojects' headline 1.19. With two frames: 4.96,
+  8.42, 5.31. The animated path never showed any of it, because its next frame
+  is 16 ms later and re-measures - which is why four contrast passes, all run
+  animated, came back clean. **Any new check of a dimmed slide runs
+  `--reduced-motion` as well as animated.**
+- **A per-vertex cap cannot bound an additive pile.** `projects` caps each
+  strand in its vertex shader and the strands blend additively, so five
+  strands each sitting exactly on the cap paint five times it - measured 4.4x
+  over, behind the caption. Two things follow for any scene that caps this
+  way: measure the distance from the sprite's *edge*, since a point sprite is
+  drawn around its vertex and a head twenty pixels clear still paints fifteen
+  inside; and divide the per-strand cap by the pile it has to survive
+  (`CAP_PILE`). Bounding the sum properly means rendering the scene to its own
+  target and capping the composite, which is a full-screen pass.
 - **Rebuilding under a running preview breaks it**: lazy chunks are renamed
   and the open window's imports 404. Close the preview, build, reopen.
 - **The stage runs under the bars and the footer.** `.wrapped__advance` is
@@ -1305,8 +1327,13 @@ slide N. The real 11-30 backup has 13 slides and no `peak`;
 `scripts/wrapped-peak-fixture.ts` generates a CSV that has one. Times below
 ~1.5 s land inside the slide transition. Captures are pixels: read a
 background value with `System.Drawing` in PowerShell (no PIL here).
-`scripts/wrapped-story-check.ts` is to drive the whole story; it is written
-but not merged - see the gaps below.
+`scripts/wrapped-story-check.ts` drives the whole story: every slide visited
+in order at 1150x700, 1900x1000 and 2560x1440 and under reduced motion, each
+one captured, its console read, its ground sampled, the contrast of every text
+line measured against the pixels actually behind it, and 20 Back/Next trips
+compared for leaked GL objects and heap. Run it from the harness:
+`npx electron out/shoot/index.js --story --live --csv <backup.csv> --out <dir>
+[--size WxH] [--trips 20] [--reduced-motion]`.
 
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
@@ -2931,7 +2958,9 @@ than no spec.
   ruled out by capture. Both shades read as black, so nothing on screen shows
   it; it is recorded because it is the same colour-management class as the
   clear that turned every night slide flat grey, and that one was visible.
-  `wrapped-story-check` now fails on it, so it cannot be forgotten.
+  `wrapped-story-check` reports it as GROUND on every run, so it cannot be
+  forgotten - and that is the only thing standing between the story check and
+  a clean pass.
 - **Fullscreen is still unexercised.** `wrapped-story-check` runs 1150x700,
   1900x1000 and 2560x1440; true OS fullscreen would seize the screen for
   minutes, so the largest viewport stands in for it and is reported as that.
