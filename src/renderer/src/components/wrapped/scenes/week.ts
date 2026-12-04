@@ -1,31 +1,43 @@
 /**
- * `week`: the year as an analyser's waterfall, filling the frame. One ridge
- * per week, 52 or 53 of them, in the Unknown Pleasures stacked arrangement -
- * and each ridge is **that week's own seven days**, Catmull-Rom'd into a
- * curve, so a week whose work sat on two days is a different shape from one
- * spread evenly and a dead week is a flat line.
+ * `week`: the year as a stack of audio waveforms, one per week, filling the
+ * frame edge to edge.
  *
- * The stack marches up and to the right as the year runs, and the month names
- * ride the stack itself, each beside the ridge of its first week - a row along
- * the bottom would claim a reading the picture cannot support (see
- * `paintLabels`). Heights are each day's hours against the year's biggest day raised to
- * `GAMMA`, which exaggerates: the user asked for the differences amplified,
- * and the biggest week has to tower rather than merely lead.
+ * It used to be a filled area chart in perspective, and the user read it as
+ * what it was: *"the audio waveform should stretch through the entire thing,
+ * and i want a flyby of each waveform. i want it to look like audio, not an
+ * integral."* Three things follow, and each is load-bearing:
  *
- * The biggest week's ridge is yellow and carries its `01/12` label.
+ * **It is two-sided.** An integral is one-sided - a body between a curve and
+ * its baseline. A waveform oscillates symmetrically about a centre line. Each
+ * week is drawn as dense vertical strands running up *and* down from its own
+ * zero line, so the shape reads as a signal rather than as area. The strand
+ * heights are that week's seven days (`ridgeCurve` x `ridgeHeight`) times a
+ * deterministic jag computed in the vertex shader: the envelope is the data,
+ * the jag is the carrier, exactly as a waveform drawn at this zoom is an
+ * envelope full of oscillation. There is no fill.
  *
- * Motion: the ridges light in sequence across the year, the peak flashes as
- * the sweep passes it, then the stack breathes. Nothing flows: the shape is
- * data now, so moving it would be a lie.
+ * **Depth fades, it does not occlude.** sndpeek - the Princeton/CCRMA 3D
+ * waterfall this is modelled on - pushes each older slice back and fades it,
+ * and that is what keeps 53 traces from becoming a wire tangle without an
+ * opaque body behind any of them. Far weeks are dimmer, thinner and more
+ * transparent; near weeks are drawn last and their own strands write alpha, so
+ * a near trace hides a far one across its own few pixels and nowhere else.
+ *
+ * **The stack spans the whole frame.** The old oblique march receded into a
+ * wedge and left the top left empty. Every week now runs nearly the full
+ * width, with only a slight skew left for depth, and the baselines climb from
+ * just above the bottom edge to just below the top.
+ *
+ * Motion: the intro is a flyby. The camera opens tight on week 1 at the foot
+ * of the stack and climbs with the reveal, widening to the resting view - one
+ * eased parameter, so position and speed are continuous where it hands over.
+ * In the hold the carrier shimmers in place; the envelope never moves, because
+ * the envelope is the data.
  *
  * The text is measured line by line (`textLines`, main.css's sizes) and the
  * scene dims only its own light in a soft margin around those lines; the art
  * runs behind the words rather than dodging them. `ctx.textBox` is the
  * fallback when measuring fails.
- *
- * One instanced draw call carries the whole picture, plus the two label
- * quads, and every position is computed in the vertex shader, so a frame costs
- * a handful of uniform writes.
  */
 import {
   BufferAttribute,
@@ -47,6 +59,7 @@ import {
 } from 'three'
 import {
   MAX_LINES,
+  flyby,
   labelLeft,
   ridgeCurve,
   ridgeHeight,
@@ -58,38 +71,75 @@ import type { SceneFactory } from '../scene'
 import { shaderColor } from '../kitC'
 
 const INTRO_MS = 2600
-/** The ridges light in sequence across the year over this long. */
-const SWEEP_MS = 1900
+/** How long a skipped flyby takes to ease the rest of its move in. */
+const SKIP_MS = 350
 /** How hard the weekly heights are exaggerated. Above 1 pulls quiet weeks flat. */
 const GAMMA = 1.25
-/** Samples along one ridge: eight spans (zero, seven days, zero). */
-const SAMPLES = 48
-/** The stack, as fractions of the frame: left edge, how far the origins march. */
-const X0 = 0.045
-const ORIGIN_SPAN = 0.58
-/** One ridge's own width, so the last one ends just inside the right edge. */
-const RIDGE_W = 0.345
+/** The stack, as fractions of the frame: left edge, how far the origins skew. */
+const X0 = 0.02
+const ORIGIN_SPAN = 0.055
+/** One trace's own width. x0 + span + this leaves the month names a gutter. */
+const RIDGE_W = 0.845
 /**
- * How far the baselines climb over the year. Flat enough that the biggest
- * week - which is usually not the last one - still rises clear of the
- * headline rather than cresting behind it.
+ * The band the stack is fitted into, as fractions of the frame: clear of the
+ * progress bars above and of Back / 6 of 13 / Next below. The footer is
+ * chrome, and the art stays out of it.
  */
-const RISE = 0.42
-/** The headroom kept above the tallest ridge, and the most any may stand. */
-const TOP = 0.05
-const MAX_LIFT = 0.62
-/** The soft margin, CSS px, over which the scene's light fades into a text line. */
-const MARGIN = 20
+const TOP_PAD = 0.03
+const BOTTOM_PAD = 0.095
+/**
+ * Half the height of a full week's trace, against the span the zero lines
+ * cover - about eight rows, so the biggest week towers without swallowing a
+ * season. It is a ratio to the stack rather than to the frame because the
+ * stack is then fitted to the band as a whole (see `layout`).
+ */
+const AMP = 0.137
+/**
+ * The most the carrier can lift a strand past its envelope. The bound has to
+ * come from a trace's full excursion, not from its zero line: a trace is
+ * symmetric, so the lowest point of the tallest one is what decides whether
+ * the stack clips the bottom edge. It did.
+ */
+const JAG_CEIL = 1.1
+/** Device px between strands. Close enough that a loud week reads as a band. */
+const STRAND_GAP = 3
+const MAX_COLS = 640
+/** The magnification the flyby opens at, tight on the first week. */
+const ZOOM = 3.6
+/**
+ * How far into the flyby the last week has been written. The reveal has to
+ * outrun the camera by more than a screenful, or the half of the frame the
+ * camera is heading into is still empty black.
+ */
+const REVEAL_BY = 0.7
+/**
+ * The soft margin, CSS px, over which the scene's light fades into a text
+ * line. It is long on purpose, and longer than the dimming is deep: at 46 px
+ * the field went from gone to full over a twentieth of the frame and the eye
+ * read the result as a black card laid on the art. A gradient with no step in
+ * it anywhere is the only form of this that is not a plate.
+ */
+const MARGIN = 150
+/*
+ * `textLines` pads each rect by 2.5% W to the right and 1.2% H above and
+ * below. The deep core gives that back (`insetX` / `insetY` in `layout`), so
+ * what is fully dimmed is the line itself and the clearance becomes the first
+ * part of the feather. With a 150 px falloff a pixel just outside a glyph is
+ * still dimmed to within a thousandth of the floor, so nothing is lost.
+ */
 const RESIZE_DEBOUNCE_MS = 160
 
 const COMMON = /* glsl */ `
 uniform vec2 uDev;      // drawing buffer, device px
 uniform float uPr;
-uniform vec4 uLay;      // x0, dx per week, week 0's baseline y, dy per week (CSS px)
-uniform vec4 uRidge;    // ridge width, biggest day's height (CSS px), weeks, peak index
-uniform float uSweep;   // the slide's clock, ms
+uniform vec4 uLay;      // x0, dx per week, week 0's zero line, dy per week (CSS px)
+uniform vec4 uRidge;    // trace width, a full week's half-height (CSS px), weeks, peak
+uniform float uProg;    // the flyby, 0 to 1
 uniform float uHold;    // seconds into the hold
 uniform float uFlash;
+uniform float uJag;     // strands per trace, so one hash lands per strand
+uniform float uMaskOn;  // the text margin, 0 until the text is about to arrive
+uniform vec3 uView;     // the flyby camera: scale, centre x, centre y (device px)
 uniform vec4 uKeep[${MAX_LINES}]; // text lines l, t, r, b (CSS px)
 uniform float uKeepN;
 uniform vec3 uCyan;
@@ -100,14 +150,16 @@ uniform vec3 uYellow;
 vec3 yearHue(float t) {
   return t < 0.5 ? mix(uCyan, uCobalt, t * 2.0) : mix(uCobalt, uPink, t * 2.0 - 1.0);
 }
-/* 0 to 1 as the sweep reaches this week: the ridge rises where it stands. */
+/* 0 to 1 as the reveal reaches this week: the trace opens where it stands. */
 float revealed(float w) {
-  float head = uSweep / ${SWEEP_MS.toFixed(1)} * (uRidge.z + 4.0) - 2.0;
+  float head = min(1.0, uProg / ${REVEAL_BY}) * (uRidge.z + 4.0) - 2.0;
   float g = clamp(head - w, 0.0, 1.0);
   return g * g * (3.0 - 2.0 * g);
 }
+/* The flyby is a magnification about a travelling centre, in device px. */
 vec4 toClip(vec2 dev) {
-  return vec4(dev.x / uDev.x * 2.0 - 1.0, 1.0 - dev.y / uDev.y * 2.0, 0.0, 1.0);
+  vec2 p = (dev - uView.yz) * uView.x + uDev * 0.5;
+  return vec4(p.x / uDev.x * 2.0 - 1.0, 1.0 - p.y / uDev.y * 2.0, 0.0, 1.0);
 }
 `
 
@@ -122,68 +174,81 @@ float textMask(float margin) {
     vec2 q = max(k.xy - p, p - k.zw);
     m = min(m, smoothstep(0.0, margin, length(max(q, 0.0))));
   }
-  return m;
+  /* A floor rather than nothing: killing the light outright cuts a rectangle
+     out of a field this dense, and a black rectangle behind the words is the
+     plate the house rules forbid. Three percent is a ghost of the waveform,
+     and measured: the brightest pixel left behind the headline holds 4.7:1
+     against it, where the mean holds 9.8:1. And it is off
+     during the flyby, when there is no text to protect and the margin would
+     be a dark panel hanging in the middle of the move. */
+  return mix(1.0, 0.03 + 0.97 * m, uMaskOn);
 }
 `
 
 const RIDGE_VERT = /* glsl */ `
 ${COMMON}
-uniform vec3 uNight;
-attribute vec4 aA;      // u and height at each end of the segment, 0-1
-attribute vec4 aB;      // week index, year position, 1 for the underside fill, seed
+attribute vec2 aA;      // position along the trace, 0-1, and the envelope there
+attribute float aW;     // which week
 varying vec3 vCol;
-varying float vFill;
-varying float vDx;
-varying float vAlong;
-varying float vHalf;
-varying float vSigma;
+varying float vX;       // device px across the strand
+varying float vY;       // -1 to 1 up the strand
+varying float vPx;      // device px from the zero line
+varying float vOp;
+
+/* Hash without sine (Dave Hoskins): stable across drivers, no trig. */
+float h11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+/*
+ * The carrier. A fast term per strand gives the ragged edge a waveform has;
+ * a slow term bunches the strands into bursts and lulls, which is what stops
+ * it reading as noise under an envelope. The shimmer breathes in place - it
+ * never travels, because travelling would move the data.
+ */
+float jag(float u, float seed) {
+  float x = u * uJag + seed * 311.0;
+  float cell = floor(x);
+  float fast = h11(cell + 0.5);
+  float s = x * 0.055;
+  float i = floor(s);
+  float f = fract(s);
+  f = f * f * (3.0 - 2.0 * f);
+  float slow = mix(h11(i + seed * 7.0), h11(i + 1.0 + seed * 7.0), f);
+  float shimmer = 1.0 + 0.09 * sin(uHold * 1.7 + cell * 0.9 + seed * 6.3);
+  return clamp((0.20 + 0.80 * (0.42 * fast + 0.58 * slow)) * shimmer, 0.0, 1.2);
+}
 
 void main() {
-  float w = aB.x;
+  float w = aW;
   float g = revealed(w);
   if (g <= 0.0) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  vec2 org = vec2(uLay.x + w * uLay.y, uLay.z - w * uLay.w);
-  float breathe = 1.0 + 0.035 * sin(uHold * 1.4 + w * 0.8 + aB.w * 6.0);
-  float lift = uRidge.y * g * breathe;
-  vec2 pa = org + vec2(aA.x * uRidge.x, -aA.y * lift);
-  vec2 pb = org + vec2(aA.z * uRidge.x, -aA.w * lift);
-  if (aB.z > 0.5) {
-    /* The ridge's underside, in the ground colour, drawn before its own line
-       and after every farther ridge: nearer ridges hide farther ones. */
-    vec2 corner = position.x < 0.0 ? pa : pb;
-    float bu = position.x < 0.0 ? aA.x : aA.z;
-    vec2 base = org + vec2(bu * uRidge.x, 1.0);
-    vFill = 1.0;
-    /* Barely tinted toward the week's own colour: enough that a ridge reads as
-       a body rather than a hole, far too dark to touch the text's contrast. */
-    vCol = mix(uNight, yearHue(aB.y), 0.09);
-    gl_Position = toClip(mix(base, corner, position.y * 0.5 + 0.5) * uPr);
-    return;
-  }
-  vFill = 0.0;
   float depth = uRidge.z > 1.0 ? w / (uRidge.z - 1.0) : 0.0;
+  float seed = h11(w * 1.7 + 3.1);
+  /* CSS px, and never nothing: a dead week stays in the stack as a flat line. */
+  float amp = max(aA.y * jag(aA.x, seed) * uRidge.y * g, 0.55 / uPr);
+  vec2 zero = vec2(uLay.x + w * uLay.y + aA.x * uRidge.x, uLay.z - w * uLay.w);
+  float halfW = mix(1.05, 0.72, depth) * uPr;
+
   bool peak = uRidge.w >= 0.0 && abs(w - uRidge.w) < 0.5;
-  vec3 col = yearHue(aB.y) * mix(1.0, 0.52, depth);
-  vSigma = 0.62;
+  vec3 col = yearHue(depth) * mix(1.0, 0.42, depth);
+  vOp = mix(0.95, 0.38, depth) * g;
   if (peak) {
-    col = uYellow * (1.45 + 2.4 * uFlash);
-    vSigma = 0.85;
+    col = uYellow * (1.35 + 2.2 * uFlash);
+    vOp = 0.85 * g;
+    halfW *= 1.25;
   }
-  vec2 a = pa * uPr;
-  vec2 b = pb * uPr;
-  vec2 d = b - a;
-  float len = max(length(d), 0.001);
-  vec2 t = d / len;
-  vec2 n = vec2(-t.y, t.x);
-  float halfDev = len * 0.5;
-  vDx = position.x * 4.0;
-  vAlong = position.y * (halfDev + 2.0);
-  vHalf = halfDev;
   vCol = col * g;
-  gl_Position = toClip((a + b) * 0.5 + t * vAlong + n * vDx);
+
+  vX = position.x * halfW;
+  vY = position.y;
+  vPx = position.y * amp * uPr;
+  gl_Position = toClip(zero * uPr + vec2(vX, vPx));
 }
 `
 
@@ -191,22 +256,22 @@ const RIDGE_FRAG = /* glsl */ `
 ${COMMON}
 ${MASK}
 varying vec3 vCol;
-varying float vFill;
-varying float vDx;
-varying float vAlong;
-varying float vHalf;
-varying float vSigma;
+varying float vX;
+varying float vY;
+varying float vPx;
+varying float vOp;
 void main() {
-  if (vFill > 0.0) {
-    gl_FragColor = vec4(vCol, 1.0);
-    return;
-  }
-  float core = exp(-vDx * vDx / (2.0 * vSigma * vSigma));
-  float halo = exp(-vDx * vDx / 10.0) * 0.22;
-  float ends = clamp(vHalf - abs(vAlong) + 0.5, 0.0, 1.0);
+  float core = exp(-vX * vX / (2.0 * 0.85 * 0.85));
+  /* A waveform's light is at its crests and on its zero line; the inside of
+     the band is dimmer than its own outline, which is what tells it from a
+     filled body. */
+  float edge = smoothstep(0.66, 1.0, abs(vY)) * 0.85;
+  float zero = exp(-vPx * vPx / 9.0) * 0.5;
+  float lum = 0.26 + edge + zero;
   float hot = max(vCol.r, max(vCol.g, vCol.b));
-  vec3 rgb = vCol * (core + halo) + vec3(core * core * 0.22 * hot);
-  gl_FragColor = vec4(rgb * ends * textMask(${MARGIN.toFixed(1)}), 0.0);
+  vec3 rgb = vCol * core * lum + vec3(core * core * 0.2 * hot * (edge + zero));
+  float occl = clamp(0.6 + edge * 0.6, 0.0, 1.0) * core * vOp;
+  gl_FragColor = vec4(rgb, occl) * textMask(${MARGIN.toFixed(1)});
 }
 `
 
@@ -231,19 +296,9 @@ void main() {
 }
 `
 
-/** Deterministic noise, so every build of the slide is the same picture. */
-function rng(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0
-    let r = Math.imul(s ^ (s >>> 15), 1 | s)
-    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296
-  }
-}
-
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
 const smooth = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  const t = clamp01((x - a) / (b - a))
   return t * t * (3 - 2 * t)
 }
 
@@ -252,12 +307,8 @@ const week: SceneFactory = (ctx) => {
   const hues = palette.hues
   const data = weekRidges(ctx.rows, ctx.year)
   const n = data.weeks.length
-  /* A ridge is its week's shape (`ridgeCurve`) at its week's height. */
-  const curves = data.weeks.map((w) => {
-    const amp = ridgeHeight(w.hours, data.topHours, GAMMA)
-    return ridgeCurve(w.days, SAMPLES).map((h) => h * amp)
-  })
-  const amps = curves.map((c) => Math.max(0, ...c))
+  /** Each week's height, 0-1 against the biggest week. Size, not shape. */
+  const amps = data.weeks.map((w) => ridgeHeight(w.hours, data.topHours, GAMMA))
 
   let width = ctx.width
   let height = ctx.height
@@ -270,9 +321,12 @@ const week: SceneFactory = (ctx) => {
     uPr: { value: 1 },
     uLay: { value: [0, 1, 0, 1] },
     uRidge: { value: [1, 1, Math.max(1, n), data.peak] },
-    uSweep: { value: 0 },
+    uProg: { value: 0 },
     uHold: { value: 0 },
     uFlash: { value: 0 },
+    uJag: { value: 256 },
+    uMaskOn: { value: 0 },
+    uView: { value: [1, 0, 0] },
     uKeep: { value: Array.from({ length: MAX_LINES }, () => new Vector4()) },
     uKeepN: { value: 0 },
     uCyan: { value: shaderColor(hues.cyan) },
@@ -282,12 +336,12 @@ const week: SceneFactory = (ctx) => {
   }
 
   const ridgeMat = new ShaderMaterial({
-    uniforms: { ...common, uNight: { value: shaderColor(hues.night) } },
+    uniforms: common,
     vertexShader: RIDGE_VERT,
     fragmentShader: RIDGE_FRAG,
     side: DoubleSide,
-    /* Premultiplied: a line writes alpha 0 and adds light; a ridge's underside
-       writes alpha 1 and replaces what is behind it. */
+    /* Premultiplied: a strand adds its own light and hides what is behind it
+       over its own few pixels, which is the only occluder in the picture. */
     blending: CustomBlending,
     blendSrc: OneFactor,
     blendDst: OneMinusSrcAlphaFactor,
@@ -313,7 +367,7 @@ const week: SceneFactory = (ctx) => {
   const monthsMat = labelMat()
   const peakMat = labelMat()
 
-  /* One quad, shared by the ridge instances and both labels. */
+  /* One quad, shared by the strand instances and both labels. */
   const quad = new BufferGeometry()
   quad.setAttribute(
     'position',
@@ -340,7 +394,7 @@ const week: SceneFactory = (ctx) => {
   let keeps: TextRect[] = []
 
   /* Layout in CSS px, recomputed on every resize (cheap arithmetic). */
-  const lay = { x0: 0, dx: 1, base: 0, dy: 1, ridgeW: 1, lift: 1 }
+  const lay = { x0: 0, dx: 1, base: 0, dy: 1, ridgeW: 1, lift: 1, gutter: 0 }
   const layout = (): void => {
     const pr = renderer.getPixelRatio()
     const devW = Math.round(width * pr)
@@ -356,68 +410,102 @@ const week: SceneFactory = (ctx) => {
         b: textBox.bottom * height
       }
     ]
-    keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
+    /* Dim against each line's own rect, never their union: the headline is
+       short and the detail line is long, and one rectangle covering both is
+       most of what made the dimming read as a shape. */
+    const insetX = 0.025 * width
+    const insetY = 0.012 * height
+    keeps.forEach((k, i) =>
+      common.uKeep.value[i].set(
+        k.l,
+        Math.min(k.t + insetY, (k.t + k.b) / 2),
+        Math.max(k.r - insetX, k.l + 1),
+        Math.max(k.b - insetY, (k.t + k.b) / 2)
+      )
+    )
     common.uKeepN.value = keeps.length
 
-    lay.base = height - 64 - 22
     lay.x0 = width * X0
     lay.dx = (width * ORIGIN_SPAN) / Math.max(1, n - 1)
-    lay.dy = (height * RISE) / Math.max(1, n - 1)
     lay.ridgeW = width * RIDGE_W
-    /* One height for every ridge, the largest that keeps the tallest of them
-       inside the frame: a far week's baseline is already most of the way up,
-       so a fixed height would send its crest off the top. */
-    let lift = height * MAX_LIFT
-    amps.forEach((amp, w) => {
-      if (amp > 0) lift = Math.min(lift, (lay.base - w * lay.dy - height * TOP) / amp)
+    /* Fit the stack to the band by its traces' **excursions**, not by its zero
+       lines. Each trace runs as far below its own zero line as above it, so a
+       stack laid out on its zero lines puts the tallest week's lower half off
+       the bottom edge - which is what it was doing. In stack units a week sits
+       at `z`, 1 at the foot and 0 at the head, and reaches `AMP * amp * ceiling`
+       either side; the lowest and highest points of the whole year are then
+       mapped onto the band. */
+    const top = height * TOP_PAD
+    const bot = height * (1 - BOTTOM_PAD)
+    let loZ = 0
+    let hiZ = 1
+    amps.forEach((a, w) => {
+      const z = n > 1 ? 1 - w / (n - 1) : 0.5
+      const e = AMP * a * JAG_CEIL
+      loZ = Math.min(loZ, z - e)
+      hiZ = Math.max(hiZ, z + e)
     })
-    lay.lift = Math.max(0, lift)
+    const scale = (bot - top) / Math.max(1e-6, hiZ - loZ)
+    lay.base = top + (1 - loZ) * scale
+    lay.dy = scale / Math.max(1, n - 1)
+    lay.lift = AMP * scale
+    lay.gutter = width * (X0 + ORIGIN_SPAN + RIDGE_W) + 12
     common.uLay.value = [lay.x0, lay.dx, lay.base, lay.dy]
     common.uRidge.value = [lay.ridgeW, lay.lift, Math.max(1, n), data.peak]
   }
 
-  /* The ridge geometry and the labels. Rebuilt when the size settles. */
+  /** The strands of one trace, and the envelope they are drawn against. */
+  let cols = 0
+  let curves: number[][] = []
+
+  /* The strand geometry and the labels. Rebuilt when the size settles. */
   const build = (): void => {
-    const random = rng(1201)
-    const a: number[] = []
-    const b: number[] = []
-    /* Farthest week first, and each ridge's underside before its own line:
-       instances draw in order, so nearer ridges hide farther ones. */
-    const seeds = data.weeks.map(() => random())
-    const pass = (w: number, fill: number): void => {
+    cols = Math.max(
+      80,
+      Math.min(MAX_COLS, Math.round((lay.ridgeW * common.uPr.value) / STRAND_GAP))
+    )
+    curves = data.weeks.map((w, i) => ridgeCurve(w.days, cols).map((h) => h * amps[i]))
+    /* Farthest week first: instances draw in order, so a near trace's strands
+       land over a far one's. Depth also fades and thins them (sndpeek). */
+    const order: number[] = []
+    for (let w = n - 1; w >= 0; w--) order.push(w)
+    /* The biggest week once more, over everything: it is the week the slide is
+       about, and it must stay legible wherever in the year it fell. */
+    if (data.peak >= 0) order.push(data.peak)
+
+    const count = order.length * cols
+    const a = new Float32Array(count * 2)
+    const b = new Float32Array(count)
+    let i = 0
+    for (const w of order) {
       const curve = curves[w]
-      const t = n > 1 ? w / (n - 1) : 0.5
-      for (let s = 0; s < SAMPLES; s++) {
-        a.push(s / SAMPLES, curve[s], (s + 1) / SAMPLES, curve[s + 1])
-        b.push(w, t, fill, seeds[w])
+      for (let s = 0; s < cols; s++) {
+        a[i * 2] = s / cols
+        a[i * 2 + 1] = curve[s]
+        b[i] = w
+        i++
       }
     }
-    for (let w = n - 1; w >= 0; w--) for (const fill of [1, 0]) pass(w, fill)
-    /* The biggest week's own line again, over everything: it is the one the
-       slide is about, and an early peak would otherwise be buried under the
-       two or three ridges that happen to stand in front of it. */
-    if (data.peak >= 0) pass(data.peak, 0)
     const geo = new InstancedBufferGeometry()
     geo.setIndex([0, 1, 2, 0, 2, 3])
     geo.setAttribute('position', quad.getAttribute('position').clone())
-    geo.setAttribute('aA', new InstancedBufferAttribute(new Float32Array(a), 4))
-    geo.setAttribute('aB', new InstancedBufferAttribute(new Float32Array(b), 4))
-    geo.instanceCount = a.length / 4
+    geo.setAttribute('aA', new InstancedBufferAttribute(a, 2))
+    geo.setAttribute('aW', new InstancedBufferAttribute(b, 1))
+    geo.instanceCount = count
     ridges.geometry.dispose()
     ridges.geometry = geo
+    common.uJag.value = cols
 
     paintLabels()
   }
 
-  /** The peak ridge's crest, in CSS px. */
+  /** The peak trace's crest - the top of its envelope - in CSS px. */
   const crest = (): { x: number; y: number } => {
-    const curve = curves[data.peak]
+    const curve = curves[data.peak] ?? [0]
     let best = 0
-    curve.forEach((h, i) => {
-      if (h > curve[best]) best = i
-    })
+    for (let i = 0; i < cols; i++) if (curve[i] > curve[best]) best = i
     return {
-      x: lay.x0 + data.peak * lay.dx + (best / SAMPLES) * lay.ridgeW,
+      x: lay.x0 + data.peak * lay.dx + (best / cols) * lay.ridgeW,
       y: lay.base - data.peak * lay.dy - curve[best] * lay.lift
     }
   }
@@ -440,12 +528,9 @@ const week: SceneFactory = (ctx) => {
     monthsTex = null
     peakTex = null
 
-    /* The months ride the stack itself, each beside the ridge of its first
-       week. A row along the bottom cannot say this: a ridge spans a third of
-       the frame (its own seven days) while the weeks step right by a
-       seventeenth of that, so the same x means a day locally and a month
-       globally, and the two disagree. The crest of the 01/12 week sat above
-       a `Jul` tick. */
+    /* The months ride the stack, in the gutter past the right-hand end of the
+       traces, each level with the week it begins. A row along the bottom
+       cannot say this: x means a day within a week, not a week of the year. */
     const font = `600 ${Math.round(13 * pr)}px Archivo, sans-serif`
     const probe = document.createElement('canvas').getContext('2d')
     const rowH = 20
@@ -457,14 +542,14 @@ const week: SceneFactory = (ctx) => {
         const y = lay.base - m.from * lay.dy
         if (lastY - y < rowH) continue
         const w = probe.measureText(m.name).width / pr
-        /* Just past the end of that week's ridge, in the open ground under
-           the stack's trailing edge - the origin side runs straight through
-           the headline. Nudged clear of any text line it still lands on. */
-        let x = lay.x0 + m.from * lay.dx + lay.ridgeW + 10
-        for (const k of keeps)
-          if (x < k.r + 8 && x + w > k.l - 8 && y + rowH / 2 > k.t - 4 && y - rowH / 2 < k.b + 4)
-            x = k.r + 12
+        const x = lay.gutter
         if (x + w > width - 6) continue
+        if (
+          keeps.some(
+            (k) => x < k.r + 8 && x + w > k.l - 8 && y + rowH / 2 > k.t && y - rowH / 2 < k.b
+          )
+        )
+          continue
         marks.push({ name: m.name, x, y, w })
         lastY = y
       }
@@ -521,7 +606,7 @@ const week: SceneFactory = (ctx) => {
            the crest it names rather than floating off above the headline. */
         const c = crest()
         let left = labelLeft(c.x * pr - w / 2, w, 0, devW - 10 * pr)
-        const top = Math.max(8 * pr, (c.y - 26) * pr)
+        const top = Math.max(8 * pr, (c.y - 34) * pr)
         for (const k of keeps)
           if (
             left < (k.r + 10) * pr &&
@@ -555,21 +640,45 @@ const week: SceneFactory = (ctx) => {
     })
     .catch(() => {})
 
-  /* The clock: `te` is the slide's time, pushed past the intro by a skip. */
-  let shift = 0
+  /** The flyby's camera at progress `p`, in device px - see `flyby`. */
+  const view = (p: number): [number, number, number] => {
+    const pr = common.uPr.value
+    const f = flyby(p, n, ZOOM, {
+      width,
+      height,
+      base: lay.base,
+      dy: lay.dy,
+      x0: lay.x0,
+      dx: lay.dx,
+      ridgeW: lay.ridgeW
+    })
+    return [f.scale, f.cx * pr, f.cy * pr]
+  }
+
+  /* Where the flyby had got to when the click came, and when that was. */
+  let skipFrom: number | null = null
+  let skipAt = 0
   let lastT = 0
   let pending = false
+  /** The flyby at `t` ms: the planned move, or the rest of it over 350 ms. */
+  const progress = (t: number): number =>
+    skipFrom === null
+      ? clamp01(t / INTRO_MS)
+      : skipFrom + (1 - skipFrom) * smooth(0, 1, (t - skipAt) / SKIP_MS)
 
-  const draw = (te: number): void => {
-    /* The peak flashes as the sweep reaches it, not at a fixed moment: a late
-       peak would otherwise flash before its ridge existed. */
-    const at = data.peak >= 0 ? ((data.peak + 2) / (n + 4)) * SWEEP_MS : 0
-    const flash = data.peak >= 0 && te > at ? Math.exp(-(te - at) / 300) : 0
-    common.uSweep.value = te
-    common.uHold.value = Math.max(0, te - INTRO_MS) / 1000
+  const draw = (t: number, p: number): void => {
+    /* The peak flashes as the reveal reaches it, not at a fixed moment: a late
+       peak would otherwise flash before its trace existed. */
+    const at = data.peak >= 0 ? (REVEAL_BY * (data.peak + 2)) / (n + 4) : 0
+    const flash = data.peak >= 0 && p > at ? Math.exp((-(p - at) * INTRO_MS) / 300) : 0
+    const over = skipFrom === null ? INTRO_MS : skipAt + SKIP_MS
+    common.uProg.value = p
+    common.uHold.value = Math.max(0, t - over) / 1000
     common.uFlash.value = flash
-    monthsMat.uniforms.uAlpha.value = pending ? 0 : smooth(200, 900, te) * 0.85
-    peakMat.uniforms.uAlpha.value = pending ? 0 : smooth(at, at + 400, te)
+    common.uView.value = view(p)
+    common.uMaskOn.value = smooth(0.72, 1, p)
+    monthsMat.uniforms.uAlpha.value = pending ? 0 : smooth(0.86, 1, p) * 0.85
+    peakMat.uniforms.uAlpha.value = pending ? 0 : smooth(0.86, 1, p)
     renderer.render(scene, camera)
   }
 
@@ -579,13 +688,15 @@ const week: SceneFactory = (ctx) => {
     introMs: INTRO_MS,
     frame(t: number): void {
       lastT = t
-      draw(t + shift)
+      draw(t, progress(t))
     },
     still(): void {
-      draw(INTRO_MS + 6000)
+      draw(INTRO_MS + 6000, 1)
     },
     skipIntro(): void {
-      shift = Math.max(shift, INTRO_MS - lastT)
+      if (skipFrom !== null) return
+      skipFrom = progress(lastT)
+      skipAt = lastT
     },
     resize(w: number, h: number): void {
       width = w

@@ -205,3 +205,52 @@ export function textLines(
 
 /** The most lines `textLines` reports; the shader holds this many rects. */
 export const MAX_LINES = 6
+
+/** The frame and the stack's layout, in CSS px: what the flyby moves over. */
+export interface FlyLay {
+  width: number
+  height: number
+  /** Week 0's zero line, and how far each week steps up and across. */
+  base: number
+  dy: number
+  x0: number
+  dx: number
+  ridgeW: number
+}
+
+/**
+ * The flyby camera at progress `p`: a magnification about a centre that climbs
+ * the stack with the reveal and lands on the middle of the frame.
+ *
+ * One eased parameter drives the scale and the centre both, and that easing's
+ * derivative is zero at `p = 1`, so every component's rate of change is too -
+ * the move hands over to the resting view with no kink. The scale never drops
+ * below 1, or the magnification would sample outside the picture.
+ */
+export function flyby(
+  p: number,
+  weeks: number,
+  zoom: number,
+  lay: FlyLay
+): { scale: number; cx: number; cy: number } {
+  const q = Math.min(1, Math.max(0, p))
+  /* Smoothstep, not an ease-out: an ease-out spends most of the move in the
+     first half second and the rest of the flyby is already the wide view.
+     This holds the camera in among the traces and settles at the end, and its
+     derivative is zero at both ends, which is what keeps the hand-over to the
+     resting view free of a kink. */
+  const ease = q * q * (3 - 2 * q)
+  /* The row under the camera climbs on a smoothstep, not on the reveal's own
+     linear head: clamping a linear head at either end of the stack leaves a
+     corner, and a corner in the camera's speed is the jolt the user calls
+     jerky. The reveal runs a few rows ahead of the camera as a result, which
+     is the right way round - a trace is already there as you reach it. */
+  const head = Math.max(0, weeks - 1) * ease
+  const rowY = lay.base - head * lay.dy
+  const rowX = lay.x0 + head * lay.dx + lay.ridgeW * 0.5
+  return {
+    scale: 1 + (zoom - 1) * (1 - ease),
+    cx: rowX + (lay.width * 0.5 - rowX) * ease,
+    cy: rowY + (lay.height * 0.5 - rowY) * ease
+  }
+}

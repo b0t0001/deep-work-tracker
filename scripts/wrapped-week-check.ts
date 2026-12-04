@@ -3,6 +3,7 @@
  */
 import {
   MAX_LINES,
+  flyby,
   labelLeft,
   ridgeCurve,
   ridgeHeight,
@@ -159,6 +160,68 @@ const long = textLines({ headline: 'x', caption: 'word '.repeat(400).trim() }, 1
 ok(long === null, `more than ${MAX_LINES} lines: null (falls back to the box)`)
 const tiny = textLines({ headline: '1 h', caption: 'a' }, 300, 200, fake)
 ok(tiny !== null && tiny.length === 2, 'tiny window still measures')
+
+// The flyby: one eased parameter, so the hand-over to the resting view has no
+// kink. Checked numerically rather than by eye - a kink is exactly what the
+// user called "jerky" on another slide.
+const flyLay = { width: 1600, height: 900, base: 837, dy: 15, x0: 32, dx: 1.7, ridgeW: 1352 }
+const WEEKS = 53
+const ZOOM = 3.6
+const at = (p: number): ReturnType<typeof flyby> => flyby(p, WEEKS, ZOOM, flyLay)
+ok(at(0).scale === ZOOM && Math.abs(at(0).cy - flyLay.base) < 1e-9, 'opens tight on week 1')
+ok(
+  Math.abs(at(1).scale - 1) < 1e-9 &&
+    Math.abs(at(1).cx - 800) < 1e-9 &&
+    Math.abs(at(1).cy - 450) < 1e-9,
+  'lands on the resting wide view'
+)
+{
+  const h = 1e-4
+  const speed = (p: number): number[] => {
+    const a = at(p - h)
+    const b = at(p + h)
+    return [(b.scale - a.scale) / (2 * h), (b.cx - a.cx) / (2 * h), (b.cy - a.cy) / (2 * h)]
+  }
+  const steps: number[] = []
+  let fastest = 0
+  let prev = speed(0.005)
+  for (let p = 0.015; p < 0.9999; p += 0.01) {
+    const now = speed(p)
+    fastest = Math.max(fastest, ...now.map(Math.abs))
+    steps.push(Math.max(...now.map((v, i) => Math.abs(v - prev[i]))))
+    prev = now
+  }
+  const arriving = Math.max(...speed(1 - h).map(Math.abs))
+  ok(
+    arriving < fastest / 100,
+    `the camera arrives at rest (${arriving.toFixed(2)} against ${fastest.toFixed(0)} px per unit at its fastest)`
+  )
+  // A kink is an outlier in the change of speed, not a large change of speed:
+  // an even curve has a large one everywhere.
+  const sorted = [...steps].sort((a, b) => a - b)
+  const mid = sorted[Math.floor(sorted.length / 2)]
+  const worst = sorted[sorted.length - 1]
+  ok(
+    worst < 6 * mid + 1,
+    `no kink along the path (worst ${worst.toFixed(1)}, typical ${mid.toFixed(1)})`
+  )
+}
+{
+  let mono = true
+  let prevScale = at(0).scale
+  for (let p = 0.01; p <= 1.0001; p += 0.01) {
+    const s = at(p).scale
+    if (s > prevScale + 1e-9 || s < 1 - 1e-9) mono = false
+    prevScale = s
+  }
+  ok(mono, 'the magnification only ever eases down, and never below 1')
+}
+ok(at(-1).scale === ZOOM && at(2).scale === 1, 'progress outside 0-1 is clamped')
+ok(
+  Number.isFinite(flyby(0.5, 1, ZOOM, flyLay).cy) &&
+    Number.isFinite(flyby(0.5, 0, ZOOM, flyLay).cy),
+  'one week, and no weeks at all'
+)
 
 console.log(bad === 0 ? 'all passed' : `${bad} failed`)
 process.exit(bad === 0 ? 0 : 1)
