@@ -15,14 +15,18 @@
  * Pigment is laid Beer-Lambert in linear light, so washes darken where they
  * overlap the way watercolour does.
  *
- * Motion: the ranges bloom in from their ridges like ink spreading in wet paper
- * (far first, with a dark wet front), the pines grow root to tip, the seal is
- * pressed last. Then the mist drifts at about 1% of the frame a second and a
- * flock crosses toward the sun every 26 seconds, shrinking into the distance.
+ * Motion: it is painted in the order a brush lays a landscape down, two things
+ * in hand at most - the sun and the farthest haze, then the two distant ranges,
+ * then the two middle ranges, the great peak, the near headland, the lake, the
+ * shore, the pines root to tip, the birds, and the seal pressed last, which is
+ * where a seal goes. The ranges are down by `introMs` and the text comes up on
+ * them; the shore, pines, birds and seal go on painting underneath it. Then the
+ * mist drifts at about 1% of the frame a second, the lake swells, and a flock
+ * crosses toward the sun every 26 seconds, shrinking into the distance.
  *
- * Contrast: the ink thins only in a tight soft margin round each text line and
- * the chrome; no plate. Arrives by the ink transition. Four draw calls, and no
- * per-frame CPU work beyond three uniforms.
+ * Contrast: the ink thins only in a tight soft margin round the slide's own
+ * words and the chrome; no plate. Arrives by the ink transition. Four draw
+ * calls, and no per-frame CPU work beyond three uniforms.
  */
 import {
   BufferAttribute,
@@ -42,11 +46,13 @@ import type { SceneFactory } from '../scene'
 
 export const transitionIn = 'ink'
 
-/** The text waits this long; the pines finish growing under it. */
+/** The text waits this long: long enough for the ranges and the lake. */
 const INTRO_MS = 3000
-/** The paint clock's end: everything is laid by then. It runs fast enough to arrive exactly at INTRO_MS. */
-const PAINTED = 3.4
-const PAINT_RATE = PAINTED / (INTRO_MS / 1000)
+/** The paint clock when the last range and the lake are down. The clock runs so this lands on INTRO_MS. */
+const RANGES_DONE = 4.0
+/** The paint clock's end. The shore, pines, birds and seal are painted under the text, after the intro. */
+const PAINTED = 7.0
+const PAINT_RATE = RANGES_DONE / (INTRO_MS / 1000)
 /** A skipped intro eases the rest of the paint in over this long, rather than cutting to it. */
 const SKIP_S = 0.35
 /** The drift clock for the still: the flock part way to the sun. */
@@ -116,22 +122,71 @@ float sdBox(vec2 q, vec4 r) {
   return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
 }
 
-// One summit of a range: its top in y, or far below when x is off its flanks.
+/*
+ * One summit of a range: its top in y, or far below when x is off its flanks.
+ * The two flanks are deliberately unequal - a mountain has a steep face and a
+ * long shoulder, and a row of isoceles triangles is the thing that gives a
+ * drawn range away. Which side is steep comes from the summit's own seed.
+ */
 float summit(float x, vec3 pk, float base, float seed) {
-  float u = abs(x - pk.x) / pk.z;
+  float sk = 0.45 + 1.1 * noise(vec2(seed * 7.3, 1.7));
+  float w = pk.z * (x < pk.x ? sk : 2.0 - sk);
+  float u = abs(x - pk.x) / w;
   if (u >= 1.0) return -9.0;
-  float k = pow(1.0 - u, 1.7) * (0.9 + 0.2 * noise(vec2(x * 34.6, seed)));
+  float k = pow(1.0 - u, x < pk.x ? 1.35 + 0.7 * sk : 2.05 - 0.7 * sk) * (0.9 + 0.2 * noise(vec2(x * 34.6, seed)));
   return base + (pk.y - base) * k;
+}
+
+/*
+ * Ridged noise: creases rather than lumps, which is what a skyline of crags is.
+ * Four octaves, so one mass carries peaks at four sizes the way a real range
+ * does in the scrolls - a long ridge with shoulders, notches and teeth on it.
+ */
+float crag(float x, float seed) {
+  float v = 0.0;
+  float a = 0.5;
+  float f = 9.0;
+  for (int i = 0; i < 4; i++) {
+    v += a * (1.0 - abs(noise(vec2(x * f, seed)) * 2.0 - 1.0));
+    f *= 2.23;
+    a *= 0.53;
+  }
+  return v / 1.065 - 0.46;
+}
+
+/*
+ * A range's skyline at x: the envelope of up to four summits, roughened by
+ * crags in proportion to how high the mass stands, so the detail gathers at
+ * the peaks and dies out where the range meets its own base. Pass a summit
+ * parked off the frame (x = 99) to use fewer than four.
+ */
+float skyline(float x, vec3 a, vec3 b, vec3 c, vec3 d, float base, float seed, float rough) {
+  /* Clamped to the range's own base where no summit reaches, never left to
+     fall away: a skyline that drops off a cliff makes the slope's finite
+     difference straddle it, and the ridge line spikes into a hairline column
+     one pixel wide. At the base nothing is laid anyway: foot is zero. */
+  float h = max(max(summit(x, a, base, seed), summit(x, b, base, seed + 1.3)),
+                max(summit(x, c, base, seed + 2.7), summit(x, d, base, seed + 4.1)));
+  h = max(h, base);
+  return h + (h - base) * rough * crag(x, seed * 3.1);
 }
 
 /*
  * A brushed range. top is its ridge at this x and slope the ridge's slope.
  * Pigment is strands parallel to the ridge (hemp-fiber texture strokes), over a
- * a continuous wash, falling off with depth into mist; where it thins the brush
+ * continuous wash, falling off with depth into mist; where it thins the brush
  * grain shows. r is the bloom, 0..1.
+ *
+ * The wash behaves like water on paper rather than like a gradient, after the
+ * three mechanisms of wet-in-wet: the wet front soaks down until the paper's
+ * capillaries give out and halts on a jagged fibre line, not a curve; pigment
+ * packs against that line as the front recedes (the backrun, the cauliflower
+ * edge) and the middle of the wash is left lighter for it; and it pools where
+ * the brush slowed, under the ridge and at the shallow saddles. Grain and
+ * bleed - never white speckle punched through the pigment.
  */
 void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float dark, float fall, float strandW, float r, float seed) {
-  if (top < -1.0) return;
+  if (top <= base) return;
   float depth = top - p.y;
   if (depth < -2.0 * px) return;
   float m = clamp(slope, -6.0, 6.0);
@@ -139,19 +194,35 @@ void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float 
   // The ridge sinks to nothing where it meets its own base.
   float foot = smoothstep(0.0, 0.078, top - base) * smoothstep(base - fall * 2.5, base + fall * 0.5, p.y);
   // Mist drifts over the lower slopes, so how far down the pigment reaches breathes.
-  float mistLine = 0.75 + 0.5 * noise(vec2(p.x * 2.5 - uT * 0.012, p.y * 6.0 + seed));
-  float fade = exp(-max(depth, 0.0) / (fall * mistLine));
+  // Frequency, not style: at 2.5 the value noise's lattice fell on whole pixel
+  // columns and drew a hairline down the wash.
+  float mistLine = 0.75 + 0.5 * noise(vec2(p.x * 9.3 - uT * 0.04, p.y * 11.0 + seed));
+  // How far the water got before the paper's capillaries gave out. The lobes of
+  // soak are broad - a stroke wets a wide patch, it does not stripe - so this is
+  // low frequency; the fine raggedness belongs to the edge, below.
+  float fibre = fbm(vec2(p.x * 20.0, p.y * 6.5) + seed * 5.0);
+  float reach = fall * mistLine * (0.55 + 0.9 * fibre);
+  float u = max(depth, 0.0) / reach;
+  float fade = exp(-u);
+  // Backrun: the front halts on a jagged fibre line, packs pigment against it,
+  // and leaves the middle of the wash lighter for what it carried out.
+  float tooth = noise(vec2(p.x * 320.0, p.y * 130.0) + seed * 9.0);
+  float ru = u + 0.16 * (tooth - 0.5) + 0.1 * (noise(vec2(p.x * 80.0, p.y * 30.0) + seed) - 0.5);
+  float rim = exp(-7.0 * (ru - 1.0) * (ru - 1.0));
+  float hollow = 1.0 - 0.32 * exp(-4.5 * (u - 0.5) * (u - 0.5));
+  // Pooling: the brush slows under the ridge, and more where the ridge runs level.
+  float pool = exp(-dn / (fall * 0.3)) * (0.3 + 0.7 * smoothstep(2.2, 0.25, abs(m)));
   // Bloom: a wet front spreads down from the ridge, darker at its edge.
-  float v = depth / (fall * 3.0) + 0.35 * (fbm(p * vec2(9.0, 14.0) + seed) - 0.5);
-  float laid = smoothstep(v - 0.04, v + 0.04, r * 1.5 - 0.1);
-  float wet = exp(-abs(r * 1.5 - 0.1 - v) / 0.05) * (1.0 - r);
+  float v = u * 0.6 + 0.3 * (fibre - 0.5);
+  float laid = smoothstep(v - 0.05, v + 0.05, r * 1.35 - 0.1);
+  float wet = exp(-abs(r * 1.35 - 0.1 - v) / 0.06) * (1.0 - r);
   // The wash, as the frame brushes it: blotchy, with short vertical dry streaks.
   float t = fbm(vec2(p.x * 900.0 / (strandW * 14.0), p.y * 900.0 / (strandW * 22.0)) + seed);
   float streak = noise(vec2(gl_FragCoord.x / (2.6 * uDpr), gl_FragCoord.y / (13.0 * uDpr)) + seed);
-  float body = (0.3 + 1.2 * pow(t, 1.4)) * (0.75 + 0.5 * streak);
+  float body = (0.35 + 1.1 * pow(t, 1.4)) * (0.86 + 0.28 * streak);
   // Texture strokes: a few long fibres parallel to the ridge, close under it.
   float s1 = noise(vec2(dn / (strandW * px), (p.x + p.y) * 14.0 + seed));
-  float strands = smoothstep(0.66, 0.86, s1) * exp(-max(depth, 0.0) / (fall * 0.45));
+  float strands = smoothstep(0.64, 0.85, s1) * exp(-max(depth, 0.0) / (fall * 0.45));
   float ridgeLine = exp(-dn / (1.4 * px)) * (0.75 + 0.25 * streak);
   // Granules: where the wash runs thin it survives only in the paper's tooth.
   float g = noise(gl_FragCoord.xy / (0.9 * uDpr) + seed * 17.0);
@@ -159,8 +230,8 @@ void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float 
   float gran = mix(0.55 + 0.45 * g, 1.0, smoothstep(0.06, 0.3, fade));
   float edge = smoothstep(-2.0 * px, 0.0, depth);
   float D = dark * foot * laid * edge;
-  lay(wash, D * (body * fade * gran + 0.35 * wet));
-  lay(strandInk, D * (strands * 0.55 + ridgeLine * 0.8 + 0.5 * wet * fade));
+  lay(wash, D * (body * fade * gran * hollow + 0.5 * rim * gran + 0.3 * wet));
+  lay(strandInk, D * (strands * 0.5 + ridgeLine * 0.75 + 0.4 * pool + 0.3 * rim + 0.45 * wet * fade));
 }
 
 void main() {
@@ -171,19 +242,16 @@ void main() {
   vec2 css = gl_FragCoord.xy / uDpr;
   vec2 W = uRes / uDpr;
 
-  // ---- the guard: ink thins round each text line and the chrome ----
+  // ---- the guard: ink thins round the slide's own words and the chrome ----
+  // uBox already hugs the words, so it is used as it comes, with no margin added on top.
   vec2 s = vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y);
-  float bw = uBox.z - uBox.x;
-  float bh = uBox.w - uBox.y;
-  float d = sdBox(s, vec4(uBox.x, uBox.y + 0.17 * bh, uBox.z, uBox.y + 0.52 * bh)) * aspect;
-  d = min(d, sdBox(s, vec4(uBox.x, uBox.y + 0.55 * bh, uBox.x + 0.74 * bw, uBox.y + 0.69 * bh)) * aspect);
-  d = min(d, sdBox(s, vec4(uBox.x, uBox.y + 0.7 * bh, uBox.x + 0.52 * bw, uBox.y + 0.8 * bh)) * aspect);
+  float d = sdBox(s, uBox) * aspect;
   float dc = sdBox(css, vec4(40.0, 22.0, 136.0, 70.0));
   dc = min(dc, sdBox(css, vec4(W.x - 133.0, 22.0, W.x - 40.0, 70.0)));
   dc = min(dc, sdBox(css, vec4(W.x * 0.5 - 34.0, 30.0, W.x * 0.5 + 34.0, 62.0)));
   dc = min(dc, sdBox(css, vec4(W.x - 87.0, W.y - 62.0, W.x - 10.0, W.y - 18.0)));
   dc = min(dc, sdBox(css, vec4(0.0, W.y - 26.0, W.x, W.y)));
-  guard = max(1.0 - smoothstep(0.0, 0.045, d), 1.0 - smoothstep(0.0, 14.0, dc));
+  guard = max(1.0 - smoothstep(0.0, 0.03, d), 1.0 - smoothstep(0.0, 14.0, dc));
 
   // ---- paper: cold-press tooth and a few long fibres ----
   paperL = toLin(uPaper);
@@ -191,72 +259,107 @@ void main() {
   float fib = smoothstep(0.78, 0.95, noise(vec2(css.x / 60.0 + css.y / 9.0, css.y / 2.2 - css.x / 30.0)));
   col = paperL * (0.975 + 0.05 * tooth - 0.025 * fib);
 
-  // ---- the sun, a pink disc brushed on, fibre showing through ----
+  // ---- the sun, a pink disc brushed on first, fibre showing through ----
   vec2 sun = vec2(0.675 * aspect, 0.817);
-  float sr = 0.044 * (0.4 + 0.6 * smoothstep(0.0, 1.0, rev(0.2, 1.3)));
+  float sr = 0.044 * (0.4 + 0.6 * smoothstep(0.0, 1.0, rev(0.0, 0.8)));
   float ang = atan(p.y - sun.y, p.x - sun.x);
   float sedge = sr * (1.0 + 0.025 * (noise(vec2(ang * 5.0, 3.0)) - 0.5));
   float sd = length(p - sun);
-  float sunD = (1.0 - smoothstep(sedge - 1.2 * px, sedge + 0.6 * px, sd)) * rev(0.2, 0.9);
+  float sunD = (1.0 - smoothstep(sedge - 1.2 * px, sedge + 0.6 * px, sd)) * rev(0.0, 0.5);
   float sunF = 0.8 + 0.12 * noise(vec2(css.x / 1.5, css.y / 30.0)) + 0.08 * tooth;
   lay(uPink, sunD * sunF * 0.92);
 
-  // ---- the far range: qinglu blue-green, under the caption's right ----
-  {
+  // The ranges, far to near, each guarded by the band of the frame it can reach,
+  // so a pixel pays for the two or three standing over it rather than all seven.
+
+  // ---- 1. the farthest haze: a low ridge right across, almost all mist ----
+  if (p.y > 0.49 && p.y < 0.86) {
+    float x = p.x / aspect * 1.778;
+    float b = 0.681;
+    float t0 = skyline(x, vec3(0.16, 0.792, 0.42), vec3(0.63, 0.760, 0.36), vec3(1.08, 0.806, 0.40), vec3(1.56, 0.772, 0.38), b, 1.0, 0.17);
+    float t1 = skyline(x + 0.003, vec3(0.16, 0.792, 0.42), vec3(0.63, 0.760, 0.36), vec3(1.08, 0.806, 0.40), vec3(1.56, 0.772, 0.38), b, 1.0, 0.17);
+    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.5), uInk, 0.5), mix(uCobalt, uInk, 0.6), 0.2, 0.062, 5.6, rev(0.0, 0.95), 1.0);
+  }
+  // ---- 2. the left peaks, high and small, over the headline ----
+  if (p.y > 0.49 && p.y < 0.92 && p.x < 0.92) {
+    float b = 0.655;
+    float t0 = skyline(p.x, vec3(0.211, 0.878, 0.206), vec3(0.478, 0.783, 0.172), vec3(0.044, 0.772, 0.133), vec3(0.639, 0.728, 0.128), b, 4.0, 0.25);
+    float t1 = skyline(p.x + 0.003, vec3(0.211, 0.878, 0.206), vec3(0.478, 0.783, 0.172), vec3(0.044, 0.772, 0.133), vec3(0.639, 0.728, 0.128), b, 4.0, 0.25);
+    range(t0, (t1 - t0) / 0.003, b, mix(uCobalt, uInk, 0.5), mix(uCobalt, uInk, 0.72), 0.42, 0.048, 2.9, rev(0.55, 1.5), 4.0);
+  }
+  // ---- 3. a distant cluster in the middle, behind the flock ----
+  if (p.y > 0.46 && p.y < 0.84) {
+    float x = p.x / aspect * 1.778;
+    float b = 0.628;
+    float t0 = skyline(x, vec3(0.86, 0.744, 0.167), vec3(1.03, 0.789, 0.139), vec3(1.20, 0.728, 0.122), vec3(99.0, 0.7, 0.1), b, 12.0, 0.27);
+    float t1 = skyline(x + 0.003, vec3(0.86, 0.744, 0.167), vec3(1.03, 0.789, 0.139), vec3(1.20, 0.728, 0.122), vec3(99.0, 0.7, 0.1), b, 12.0, 0.27);
+    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.55), uInk, 0.42), mix(uCobalt, uInk, 0.6), 0.3, 0.052, 3.6, rev(0.55, 1.5), 12.0);
+  }
+  // ---- 4. a middle range on the left, across the far shore of the lake ----
+  if (p.y > 0.18 && p.y < 0.42 && p.x < 1.25) {
     float x = p.x / aspect * 1.778;
     float b = 0.289;
-    float t0 = max(max(summit(x, vec3(0.956, 0.378, 0.244), b, 1.0), summit(x, vec3(1.244, 0.394, 0.267), b, 2.0)), summit(x, vec3(1.511, 0.422, 0.222), b, 3.0));
-    float t1 = max(max(summit(x + 0.002, vec3(0.956, 0.378, 0.244), b, 1.0), summit(x + 0.002, vec3(1.244, 0.394, 0.267), b, 2.0)), summit(x + 0.002, vec3(1.511, 0.422, 0.222), b, 3.0));
-    float j = (fbm(vec2(x * 50.0, 4.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(mix(uCyan, uCobalt, 0.3), uInk, 0.18), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.35), 0.4, 0.045, 4.3, rev(0.1, 1.9), 1.0);
+    float t0 = skyline(x, vec3(0.06, 0.350, 0.25), vec3(0.33, 0.372, 0.22), vec3(0.60, 0.342, 0.21), vec3(99.0, 0.3, 0.1), b, 14.0, 0.3);
+    float t1 = skyline(x + 0.003, vec3(0.06, 0.350, 0.25), vec3(0.33, 0.372, 0.22), vec3(0.60, 0.342, 0.21), vec3(99.0, 0.3, 0.1), b, 14.0, 0.3);
+    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.3), uInk, 0.3), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.45), 0.3, 0.04, 4.3, rev(1.2, 2.15), 14.0);
   }
-  // ---- far left peaks, high and small, gone before the type ----
-  {
-    float b = 0.667;
-    float t0 = max(max(summit(p.x, vec3(0.211, 0.867, 0.211), b, 4.0), summit(p.x, vec3(0.478, 0.778, 0.167), b, 5.0)), summit(p.x, vec3(0.044, 0.767, 0.133), b, 6.0));
-    float t1 = max(max(summit(p.x + 0.002, vec3(0.211, 0.867, 0.211), b, 4.0), summit(p.x + 0.002, vec3(0.478, 0.778, 0.167), b, 5.0)), summit(p.x + 0.002, vec3(0.044, 0.767, 0.133), b, 6.0));
-    float j = (fbm(vec2(p.x * 50.0, 5.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.55), mix(uCobalt, uInk, 0.78), 0.62, 0.05, 2.9, rev(0.4, 2.0), 4.0);
+  // ---- 5. the qinglu range, blue-green, under the caption's right ----
+  if (p.y > 0.18 && p.y < 0.5) {
+    float x = p.x / aspect * 1.778;
+    float b = 0.289;
+    float t0 = skyline(x, vec3(0.956, 0.400, 0.244), vec3(1.244, 0.417, 0.267), vec3(1.511, 0.444, 0.222), vec3(0.800, 0.356, 0.15), b, 1.0, 0.3);
+    float t1 = skyline(x + 0.003, vec3(0.956, 0.400, 0.244), vec3(1.244, 0.417, 0.267), vec3(1.511, 0.444, 0.222), vec3(0.800, 0.356, 0.15), b, 1.0, 0.3);
+    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.28), uInk, 0.14), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.35), 0.42, 0.045, 4.3, rev(1.2, 2.15), 21.0);
   }
-  // ---- the great peak at the right ----
-  {
+  // ---- 6. the great peak at the right ----
+  if (p.y > 0.0 && p.x > aspect - 0.68) {
     float x = p.x - aspect;
     float b = 0.244;
-    float t0 = max(summit(x, vec3(-0.144, 0.878, 0.256), b, 7.0), summit(x, vec3(0.011, 0.722, 0.178), b, 8.0));
-    float t1 = max(summit(x + 0.002, vec3(-0.144, 0.878, 0.256), b, 7.0), summit(x + 0.002, vec3(0.011, 0.722, 0.178), b, 8.0));
-    float j = (fbm(vec2(x * 50.0, 6.0)) - 0.5) * 0.018;
-    range(t0 - j, (t1 - t0) / 0.002, b, mix(uCobalt, uInk, 0.6), mix(uCobalt, uInk, 0.82), 0.75, 0.09, 2.1, rev(0.6, 2.3), 7.0);
+    float t0 = skyline(x, vec3(-0.156, 0.889, 0.3), vec3(0.14, 0.62, 0.34), vec3(-0.4, 0.578, 0.16), vec3(99.0, 0.5, 0.1), b, 7.0, 0.34);
+    float t1 = skyline(x + 0.003, vec3(-0.156, 0.889, 0.3), vec3(0.14, 0.62, 0.34), vec3(-0.4, 0.578, 0.16), vec3(99.0, 0.5, 0.1), b, 7.0, 0.34);
+    range(t0, (t1 - t0) / 0.003, b, mix(uCobalt, uInk, 0.6), mix(uCobalt, uInk, 0.82), 0.75, 0.085, 2.1, rev(1.9, 2.85), 7.0);
   }
-  // ---- the ink headland standing in the water, right ----
-  {
+  // ---- 7. the ink headland standing in the water, right ----
+  if (p.y < 0.42 && p.x > aspect - 0.42) {
     float x = p.x - aspect;
     float b = 0.144;
-    float t0 = summit(x, vec3(-0.078, 0.378, 0.211), b, 9.0);
-    float t1 = summit(x + 0.002, vec3(-0.078, 0.378, 0.211), b, 9.0);
-    float j = (fbm(vec2(x * 50.0, 7.0)) - 0.5) * 0.014;
+    float t0 = skyline(x, vec3(-0.078, 0.389, 0.211), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), b, 9.0, 0.36);
+    float t1 = skyline(x + 0.003, vec3(-0.078, 0.389, 0.211), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), b, 9.0, 0.36);
     float lift = smoothstep(0.1, 0.19, p.y);
     float keepH = guard;
     guard = max(guard, 1.0 - lift);
-    range(t0 - j, (t1 - t0) / 0.002, b, uInk, uInk, 1.25, 0.07, 1.0, rev(1.1, 2.4), 9.0);
+    range(t0, (t1 - t0) / 0.003, b, uInk, uInk, 1.25, 0.065, 1.0, rev(2.6, 3.45), 9.0);
     guard = keepH;
   }
 
-  // ---- the lake: long broken dry strokes ----
+  // ---- the lake: long broken dry strokes on a slow swell ----
   if (p.y < 0.3) {
-    float row = floor(gl_FragCoord.y / (1.7 * uDpr));
-    float rowY = fract(gl_FragCoord.y / (1.7 * uDpr));
-    float off = hash(vec2(row, 3.0)) * 900.0 + uT * (2.0 + 3.0 * hash(vec2(row, 4.0)));
-    float cell = floor((css.x + off) / 320.0);
+    // The swell: two slow waves, so the bands of ripple rise and fall as they drift.
+    float swell = 0.0055 * sin(p.x * 5.3 - uT * 0.5) + 0.0026 * sin(p.x * 12.7 + uT * 0.29);
+    float yy = p.y - swell * smoothstep(0.0, 0.3, p.y);
+    // The lines crowd toward the far shore the way a flat plane foreshortens,
+    // so the water lies down instead of standing up as a band of dashes.
+    float ry = pow(clamp(yy / 0.3, 0.0, 1.0), 1.5) * 52.0;
+    float row = floor(ry);
+    float rowY = fract(ry);
+    float off = hash(vec2(row, 3.0)) * 9.0 + uT * (0.008 + 0.024 * hash(vec2(row, 4.0)));
+    float sx = (p.x + off) / 0.54;
+    float cell = floor(sx);
     float h = hash(vec2(row, cell));
-    float u = fract((css.x + off) / 320.0);
-    float a = fract(h * 13.7) * 0.6;
-    float len = 0.12 + 0.75 * fract(h * 71.3);
-    float inStroke = smoothstep(a, a + 0.03, u) * (1.0 - smoothstep(a + len - 0.08, a + len, u));
-    float dens = mix(0.94, 0.8, smoothstep(0.3, 0.08, p.y));
-    float on = step(dens, h) * inStroke * (1.0 - smoothstep(0.3, 0.75, abs(rowY - 0.5) * 2.0));
-    on *= 0.55 + 0.45 * step(0.3, noise(vec2(css.x / 4.0, row)));
-    on *= smoothstep(0.3, 0.26, p.y) * rev(1.0, 2.6);
-    lay(mix(uCobalt, uInk, 0.5), on * (0.08 + 0.18 * fract(h * 31.1)));
+    float u = fract(sx);
+    float a = fract(h * 13.7) * 0.4;
+    // Long: one drag of a dry side-brush, not a dash.
+    float len = 0.2 + 0.78 * fract(h * 71.3);
+    float inStroke = smoothstep(a, a + 0.012, u) * (1.0 - smoothstep(a + len - 0.05, a + len, u));
+    // A line is the same hair thick wherever it is: the rows spread out toward
+    // the near edge, and a fraction-of-a-row thickness would blur into bands.
+    float w = clamp(0.42 * sqrt(clamp(yy / 0.3, 0.0, 1.0)), 0.07, 0.8);
+    float line = 1.0 - smoothstep(w * 0.45, w, abs(rowY - 0.5) * 2.0);
+    // Flying white: the bristles skip, so the stroke is broken all along its length.
+    float skip = 0.3 + 0.7 * smoothstep(0.38, 0.6, noise(vec2(p.x * 210.0, row * 7.0)));
+    float on = step(0.4, h) * inStroke * line * skip;
+    on *= smoothstep(0.3, 0.27, p.y) * rev(3.1, 4.0);
+    lay(mix(uCobalt, uInk, 0.6), on * (0.1 + 0.24 * fract(h * 31.1)));
   }
 
   // ---- the near shore, lower left: an ink bank in dry horizontal strokes ----
@@ -267,7 +370,7 @@ void main() {
     float bottom = 0.076 + 0.006 * (noise(vec2(css.x / 40.0, 2.0)) - 0.5);
     float inBank = smoothstep(-1.0 * px, 0.5 * px, top - p.y) * smoothstep(-1.0 * px, 1.0 * px, p.y - bottom);
     // Drawn left to right in one stroke; the brush runs dry toward its end.
-    float sweep = smoothstep(p.x - 0.05, p.x + 0.05, rev(1.3, 2.3) * 0.8);
+    float sweep = smoothstep(p.x - 0.05, p.x + 0.05, rev(4.0, 4.9) * 0.8);
     float dryness = smoothstep(0.35, 0.68, p.x) + smoothstep(0.012, 0.0, p.y - bottom) * 0.6;
     float streak = noise(vec2(css.x / 70.0, css.y / 1.3));
     float dry = smoothstep(dryness * 0.9 - 0.15, dryness * 0.9 + 0.1, streak);
@@ -285,7 +388,7 @@ void main() {
     float frame = step(abs(max(abs(q.x), abs(q.y)) - 0.75), 0.06);
     float cross = step(abs(q.x), 0.055) * step(abs(q.y), 0.5) + step(abs(q.y), 0.055) * step(abs(q.x), 0.5);
     float worn = step(0.84, noise(css / 2.2)) * 0.5 + 0.12 * noise(css / 0.9);
-    float press = smoothstep(2.45, 2.65, uP);
+    float press = smoothstep(6.6, 6.85, uP);
     float D = inSeal * (1.0 - clamp(frame + cross, 0.0, 1.0)) * (1.0 - worn) * press;
     // The seal is the one mark the guard must not erase, and it sits clear of the chrome.
     float keepS = guard;
@@ -559,8 +662,11 @@ function mist(n: number): { seed: Float32Array; speed: Float32Array } {
     const g = (r() + r() + r() - 1.5) / 1.5
     seed[i * 4] = (c + g * 0.09 + 1) % 1
     seed[i * 4 + 1] = y + (r() + r() - 1) * spread * (1 - 0.6 * Math.abs(g))
-    seed[i * 4 + 2] = (4 + r() * 10) * size
-    seed[i * 4 + 3] = 0.3 + r() * 0.5
+    // Wide and very faint: a wisp has to read as haze lying over the wash. Small
+    // and opaque, they read as white speckle punched through the pigment, which
+    // is the one thing ink must never do.
+    seed[i * 4 + 2] = (11 + r() * 26) * size
+    seed[i * 4 + 3] = 0.07 + r() * 0.13
     speed[i] = sp * (0.85 + r() * 0.3)
   }
   return { seed, speed }
@@ -727,9 +833,9 @@ const course: SceneFactory = (ctx) => {
   const draw = (paintS: number, driftS: number): void => {
     paintClock.value = paintS
     clock.value = driftS
-    grow.value = ease(paintS, 1.5, 3.2)
-    mistFade.value = ease(paintS, 0.3, 2.0)
-    birdFade.value = ease(paintS, 0.8, 2.0)
+    grow.value = ease(paintS, 4.6, 6.1)
+    mistFade.value = ease(paintS, 0.4, 2.4)
+    birdFade.value = ease(paintS, 5.4, 6.4)
     renderer.render(scene, camera)
   }
 
