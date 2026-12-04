@@ -11,7 +11,8 @@
  *   by the lanterns near them - light is dots, never a smooth wash;
  * - one instanced draw for every lantern, far to near, premultiplied so the
  *   paper occludes what is behind it while its tight glow adds;
- * - the labels, from a canvas atlas drawn 1:1.
+ * - the labels are DOM text over the canvas, so they are set exactly like the
+ *   slide's own words rather than rasterised into the scene.
  *
  * The hero lanterns' motion is computed on the CPU (at most forty) and handed
  * to all three shaders as uniforms, so the dust round a lantern cannot drift
@@ -22,14 +23,11 @@
 import {
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
   CustomBlending,
   AdditiveBlending,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
-  LinearFilter,
   Mesh,
-  NoColorSpace,
   OneFactor,
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
@@ -50,8 +48,11 @@ const STILL_MS = 9000
 const SKIP_S = 0.35
 const FAR = 260
 const MID = 22
-const HAZE = 64000
+const HAZE = 16000
 const LABEL_PX = 15
+const LABEL_LINE = 21
+/** When the labels begin to fade in, in s: after every transition has finished. */
+const LABEL_AT = 2
 const SELECTORS = TEXT_LINES
 /** Back, the count and Next sit over the warmest, densest haze, so they are capped too. */
 const FOOT = '.wrapped__foot > *'
@@ -228,7 +229,9 @@ const DUST_VERT = /* glsl */ `
       col = mix(uHues[0], uHues[2], max(step(0.62, fract(seed * 7.3)), smoothstep(0.25, 0.6, yy)));
       col = mix(col, mix(uHues[1], uLight, 0.3), (1.0 - smoothstep(0.0, 0.08, yy)) * 0.5);
       col = mix(col, uCobalt, smoothstep(0.5, 1.0, yy) * 0.6);
-      col *= (0.035 + 0.25 * pow(1.0 - yy, 2.0) + 0.42 * (1.0 - smoothstep(0.0, 0.42, yy))) * tw;
+      float low = 1.0 - smoothstep(0.0, 0.42, yy);
+      col *= (0.04 + 0.3 * pow(1.0 - yy, 2.0) + 0.75 * low) * tw;
+      size *= 1.0 + 0.8 * low;
       // Lit by every hero lantern near it.
       for (int i = 0; i < ${MAX_LANTERNS}; i++) {
         if (float(i) >= uN) break;
@@ -260,36 +263,6 @@ const DUST_FRAG = /* glsl */ `
     float a = 1.0 - smoothstep(0.25, 1.0, length(gl_PointCoord * 2.0 - 1.0));
     if (a < 0.003) discard;
     gl_FragColor = vec4(capText(vCol * a, 0.5), 1.0);
-  }
-`
-
-const LABEL_VERT = /* glsl */ `
-  ${COMMON}
-  attribute vec4 aUv; // atlas rect
-  attribute vec3 aS;  // width px, height px, hero index
-  uniform float uLabelA;
-  varying vec2 vUv; varying float vA;
-  void main(){
-    int hi = int(aS.z + 0.5);
-    vec4 h = uHero[hi];
-    // Under the lantern's open bottom, snapped to whole device pixels so it stays crisp.
-    float left = floor((h.x - aS.x * 0.5) * uPR + 0.5) / uPR;
-    float top = floor((h.y - 0.09 * h.z - 10.0) * uPR + 0.5) / uPR;
-    vec2 q = position.xy * 0.5 + 0.5;
-    vec2 pos = vec2(left + q.x * aS.x, top - (1.0 - q.y) * aS.y);
-    vUv = vec2(mix(aUv.x, aUv.z, q.x), mix(aUv.w, aUv.y, q.y));
-    vA = uLabelA * uHeroB[hi].w * smoothstep(52.0, 64.0, h.z);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 0.0, 1.0);
-  }
-`
-const LABEL_FRAG = /* glsl */ `
-  ${COMMON}
-  uniform sampler2D uAtlas;
-  varying vec2 vUv; varying float vA;
-  void main(){
-    float a = texture2D(uAtlas, vUv).a * vA * 0.88;
-    if (a < 0.003) discard;
-    gl_FragColor = vec4(uLight * a, a);
   }
 `
 
@@ -421,7 +394,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   }
   const weights = lanterns.map((l) => l.h * l.h)
   const wsum = weights.reduce((s, w) => s + w, 0)
-  const perHero = n > 0 ? 7000 : 0
+  const perHero = n > 0 ? 1750 : 0
   const owner = (i: number): number => {
     let x = (i / perHero) * wsum
     for (let k = 0; k < n; k++) if ((x -= weights[k]) < 0) return k
@@ -431,7 +404,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const hazeGeo = dust(HAZE + perHero, (i) =>
     i < HAZE
       ? [
-          [rand(), rand(), 1.2 + rand() * 2.0, -1],
+          [rand(), rand(), 1.4 + rand() * 1.8, -1],
           [rand(), 3 + rand() * 9, rand(), rand()]
         ]
       : [
@@ -452,75 +425,70 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   haze.frustumCulled = false
   haze.renderOrder = 0
 
-  // ---- labels, from a canvas atlas drawn at the device's resolution
+  // ---- labels: DOM text over the canvas, so the type is the app's own
+  /*
+   * An atlas drawn into the scene measured as sharp as the DOM in a capture,
+   * but on screen it was not: canvas text is greyscale-antialiased while the
+   * slide's own words get the system's text rendering, and any resampling of
+   * the canvas softens it further. Spans in the stage host share the slide's
+   * font and rendering exactly.
+   */
   const labelled = lanterns.map((l, i) => ({ l, i })).filter(({ l }) => l.label !== '')
-  const ac = document.createElement('canvas')
-  const atlas = new CanvasTexture(ac)
-  atlas.minFilter = LinearFilter
-  atlas.magFilter = LinearFilter
-  atlas.generateMipmaps = false
-  atlas.colorSpace = NoColorSpace
-  const uvs = new Float32Array(Math.max(1, labelled.length) * 4)
-  const sizes = new Float32Array(Math.max(1, labelled.length) * 3)
-  const paintAtlas = (): void => {
-    const pr = renderer.getPixelRatio()
-    const font = `600 ${Math.round(LABEL_PX * pr)}px Archivo, system-ui, sans-serif`
-    const ax0 = ac.getContext('2d')
-    if (ax0 === null) return
-    ax0.font = font
-    const lineH = Math.ceil(LABEL_PX * 1.4 * pr)
-    const widths = labelled.map(({ l }) => Math.ceil(ax0.measureText(l.label).width) + 4)
-    ac.width = Math.max(4, ...widths)
-    ac.height = Math.max(4, lineH * labelled.length)
-    const ax = ac.getContext('2d')
-    if (ax === null) return
-    ax.font = font
-    ax.fillStyle = '#fff'
-    ax.textBaseline = 'middle'
-    labelled.forEach(({ l, i }, k) => {
-      ax.fillText(l.label, 2, k * lineH + lineH / 2)
-      uvs.set(
-        [0, 1 - (k * lineH) / ac.height, widths[k] / ac.width, 1 - ((k + 1) * lineH) / ac.height],
-        k * 4
-      )
-      sizes.set([widths[k] / pr, lineH / pr, i], k * 3)
-      labelW[i] = widths[k] / pr
+  const host = renderer.domElement.parentElement
+  const tags = labelled.map(({ l, i }) => {
+    const el = document.createElement('span')
+    el.textContent = l.label
+    Object.assign(el.style, {
+      position: 'absolute',
+      left: '0',
+      top: '0',
+      fontSize: `${LABEL_PX}px`,
+      fontWeight: '600',
+      lineHeight: `${LABEL_LINE}px`,
+      color: palette.text,
+      whiteSpace: 'nowrap',
+      pointerEvents: 'none',
+      opacity: '0'
     })
-    atlas.needsUpdate = true
-    labelGeo.attributes.aUv.needsUpdate = true
-    labelGeo.attributes.aS.needsUpdate = true
-  }
-  const labelGeo = new InstancedBufferGeometry()
-  quadGeometry(labelGeo)
-  labelGeo.setAttribute('aUv', new InstancedBufferAttribute(uvs, 4))
-  labelGeo.setAttribute('aS', new InstancedBufferAttribute(sizes, 3))
-  labelGeo.instanceCount = labelled.length
-  const labelMat = new ShaderMaterial({
-    uniforms: { ...shared, uAtlas: { value: atlas }, uLabelA: { value: 0 } },
-    vertexShader: LABEL_VERT,
-    fragmentShader: LABEL_FRAG,
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-    blending: CustomBlending,
-    blendSrc: OneFactor,
-    blendDst: OneMinusSrcAlphaFactor
+    host?.appendChild(el)
+    return { el, i, w: 0 }
   })
-  const labels = new Mesh(labelGeo, labelMat)
-  labels.frustumCulled = false
-  labels.renderOrder = 3
-  let alive = true
-  paintAtlas()
-  document.fonts
-    ?.load(`600 ${LABEL_PX}px Archivo`)
+  /*
+   * DOM text cannot warp with the picture, so the labels show only while the
+   * scene is drawn to the hold's target. Transitions (at most 1.8 s) draw a
+   * scene to their own targets, so the target in use once LABEL_AT has passed
+   * is the hold's, and any other target later means the slide is leaving.
+   */
+  let holdTarget: unknown = undefined
+  const placeLabels = (t: number, fade: number): void => {
+    const target = renderer.getRenderTarget()
+    if (holdTarget === undefined && t >= LABEL_AT) holdTarget = target
+    const shown = target === holdTarget
+    const dpr = window.devicePixelRatio || 1
+    const snap = (v: number): number => Math.round(v * dpr) / dpr
+    for (const tag of tags) {
+      if (tag.w === 0) {
+        tag.w = tag.el.getBoundingClientRect().width
+        labelW[tag.i] = tag.w
+      }
+      const h = hero[tag.i]
+      const x = snap(h.x - tag.w / 2)
+      const y = snap(height - (h.y - 0.09 * h.z - 10))
+      const a = shown ? fade * heroB[tag.i].w * Math.min(1, Math.max(0, (h.z - 52) / 12)) : 0
+      // 2D and on whole device pixels: translate3d would promote each label to its own
+      // layer, rasterised once and resampled at fractional offsets, which is blur.
+      tag.el.style.transform = `translate(${x}px, ${y}px)`
+      tag.el.style.opacity = a >= 0.999 ? '' : a.toFixed(3)
+    }
+  }
+  document.fonts?.ready
     .then(() => {
-      if (alive) paintAtlas()
+      for (const tag of tags) tag.w = 0
     })
     .catch(() => {})
 
   const scene = new Scene()
   scene.add(haze, lMesh)
-  if (labelled.length > 0) scene.add(labels)
   const camera = new OrthographicCamera(0, width, height, 0, -1, 1)
 
   // ---- the text's own extent, so only the light right under the words is capped
@@ -571,9 +539,12 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
         Math.min(1, prog / 0.25)
       )
     })
-    labelMat.uniforms.uLabelA.value = finish(Math.min(1, Math.max(0, (t - 2.0) / 0.8)), t)
     measure()
     renderer.render(scene, camera)
+    // A skip eases the labels in from when it was asked, never before LABEL_AT.
+    const from = skipAt < 0 ? LABEL_AT : Math.max(LABEL_AT, skipAt)
+    const fade = settled ? 1 : Math.min(1, Math.max(0, (t - from) / (skipAt < 0 ? 0.8 : SKIP_S)))
+    placeLabels(t, fade)
   }
 
   return {
@@ -598,14 +569,11 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
       if (skipAt < 0) skipAt = lastT
     },
     dispose() {
-      alive = false
       lGeo.dispose()
       lMat.dispose()
       hazeGeo.dispose()
       dMat.dispose()
-      labelGeo.dispose()
-      labelMat.dispose()
-      atlas.dispose()
+      for (const tag of tags) tag.el.remove()
     }
   }
 }
