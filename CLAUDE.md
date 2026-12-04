@@ -2725,6 +2725,28 @@ added/removed line counter in the desktop app — it measures a branch against i
 base, and on `main` there is no base to measure against. Branch before starting
 a piece of work.
 
+**A branch lives for one feature, and it goes to `main` when that feature is
+stable.** The opposite failure happened next: `followups` ran from 11/05 to
+12/04 carrying the constellation, insights, backups and Wrapped, and nothing
+was merged, so GitHub's `main` sat a month stale and the contribution graph
+missed 300 commits. The user, 12/04/2026: *"once the feature is stable, we
+should just push it to main."* So:
+
+- **Stable means**: typecheck, lint, build and the feature's check scripts
+  pass, and the user has tested it (in the preview or the installed app) without
+  reporting a problem. For multi-task plans, the final whole-branch review too.
+- **Then ask, every time, before merging into `main`.** The user, same day:
+  *"I want you to ask me every single time... maybe you think it's a stable
+  feature, but in reality there are problems."* Only the user knows whether it
+  works in daily use. Ask once the bar above is met - name the branch, what
+  goes in, and anything known to be rough - and merge and push `main` only on
+  their yes. Not asking is how `main` went stale; merging unasked is how a
+  broken feature would reach it. Start the next feature on a fresh branch from
+  `main` rather than stacking it on the old one.
+- **Never let a branch outlive its feature.** If work on a branch has gone past
+  a week with a stable piece in it, ask to merge that piece rather than waiting
+  for everything on the branch to finish.
+
 **`npm run dist` does not update the installed app.** The copy under
 `AppData\Local\Programs\deep-work-tracker` is a snapshot taken at build time
 with no link to the source. Changes reach it only by rebuilding *and* running
