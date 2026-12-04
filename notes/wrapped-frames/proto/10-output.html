@@ -1,0 +1,252 @@
+<!doctype html>
+<!--
+  Wrapped slide 10, output: "98,535 words written, across 145 sessions".
+  The Matrix digital rain in 3D, made of the year's writing tasks.
+
+  Reference matched: refs/matrix-digital-rain-frames.png (frames sampled from the film's
+  footage). What was taken from it: glyphs sit still in a column while a white-hot "cursor"
+  types its way down; the trail behind it is solid and bright, then cuts off fairly sharply
+  rather than fading out slowly; a few dim ghost glyphs stay lit above it; glyphs inside a
+  trail re-letter now and then; the head flickers. The film's 3D shots (the rain seen in depth,
+  columns converging) are why the camera looks slightly up into a volume of columns and flies
+  forward through them, with distance fading the far columns into cobalt.
+  Not from the film: the glyphs are the letters of real writing tasks, top to bottom, and the
+  palette is C (cyan, cobalt, pink, white-hot heads), not green.
+
+  One instanced draw for every glyph; fall, flight, flicker and fades are all in the vertex
+  shader, so a frame costs the CPU a handful of uniforms. Glyphs come from a 128px-per-cell
+  atlas with mipmaps and anisotropy, so they stay crisp at every depth.
+  ?t=<seconds> freezes the clock at that moment (for captures). R replays the intro.
+-->
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="../../../src/renderer/src/assets/base.css">
+<link rel="stylesheet" href="../../../src/renderer/src/assets/main.css">
+<style>
+html,body{margin:0;width:1600px;height:900px;overflow:hidden;background:#0b0c10}
+*{transition:none !important}
+.wrapped{background:var(--ground) !important;color:var(--fg) !important;position:absolute !important;inset:auto !important;top:0 !important;left:0 !important;width:1600px !important;height:900px !important}
+.wrapped__headline,.wrapped__caption,.wrapped__detail{text-shadow:none !important}
+#art{position:absolute;inset:0;width:1600px;height:900px;display:block}
+.wrapped__bars,.wrapped__advance,.wrapped__foot,.wrapped__close{position:relative;z-index:1}
+.wrapped__close{position:absolute}
+.wrapped__bar.is-done{opacity:1}
+</style></head><body>
+<div class="wrapped" style="--ground:#0b0c10;--fg:#f2f4f7">
+<canvas id="art"></canvas>
+<div class="wrapped__bars"><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span></div>
+<button class="wrapped__advance" type="button"><div class="wrapped__slide" id="slide">
+<p class="wrapped__headline" style="color:#2ec5ff !important">98,535</p>
+<p class="wrapped__caption">words written</p>
+<p class="wrapped__detail">across 145 sessions</p>
+</div></button>
+<div class="wrapped__foot"><button class="wrapped__step">&lsaquo; Back</button><span class="wrapped__count">10 / 14</span><button class="wrapped__step">Next &rsaquo;</button></div>
+<button class="wrapped__close">Close</button>
+</div>
+<script type="module">
+import * as THREE from '../source/three.module.js'
+
+// Writing tasks of the kind the year's word-measured sessions carry (the old 3D scene read
+// these from unitOutput(rows, 'word'); the prototype has no database, so they are typed here).
+const TASKS = [
+  'personal statement', 'why penn essay', 'supplement', 'scholarship essay', 'common app PS',
+  'WRIT 0580 draft', 'ending rewrite', 'essay outline', 'PS draft', 'revise intro',
+  'short story', 'reflection', 'thesis paragraph', 'activities list', 'cover letter',
+  'final draft', 'peer review', 'body paragraph', 'conclusion', 'research memo'
+]
+const PAL = { night: '#0b0c10', light: '#f2f4f7', pink: '#ff3d8b', cyan: '#2ec5ff', cobalt: '#1f4fd1' }
+
+const COLUMNS = 620, ROWS = 64, SPAN = 90, ROW_GAP = 1.06
+const W = 1600, H = 900, DPR = Math.min(1.5, window.devicePixelRatio || 1)
+const params = new URLSearchParams(location.search)
+const frozen = params.has('t') ? parseFloat(params.get('t')) : null
+
+await document.fonts.load('700 96px Archivo')
+
+// ---- glyph atlas: every letter the tasks use, 128px a cell, glyph centred with padding
+const chars = [...new Set(TASKS.join('').replace(/\s/g, ''))]
+const CELL = 192, COLS_A = 16, ROWS_A = Math.ceil(chars.length / COLS_A)
+const ac = document.createElement('canvas')
+ac.width = CELL * COLS_A; ac.height = CELL * 8
+const ax = ac.getContext('2d')
+ax.fillStyle = '#fff'; ax.textAlign = 'center'; ax.textBaseline = 'middle'
+ax.font = '700 138px Archivo'
+chars.forEach((c, i) => ax.fillText(c, (i % COLS_A + 0.5) * CELL, (Math.floor(i / COLS_A) + 0.54) * CELL))
+const atlas = new THREE.CanvasTexture(ac)
+atlas.generateMipmaps = true
+atlas.minFilter = THREE.LinearMipmapLinearFilter
+atlas.magFilter = THREE.LinearFilter
+atlas.colorSpace = THREE.NoColorSpace
+
+// ---- renderer
+const canvas = document.getElementById('art')
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' })
+renderer.setPixelRatio(DPR); renderer.setSize(W, H, false)
+renderer.setClearColor(PAL.night)
+atlas.anisotropy = renderer.capabilities.getMaxAnisotropy()
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(52, W / H, 0.1, 200)
+
+// ---- one instance per glyph slot
+const rnd = (() => { let s = 1013904223; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 | 0) >>> 0) / 4294967296 })()
+const N = COLUMNS * ROWS
+const aPos = new Float32Array(N * 3)   // x, row, z
+const aGlyph = new Float32Array(N)
+const aFall = new Float32Array(N * 4)  // speed, delay, trail, period
+const aTint = new Float32Array(N)      // 0 cyan, 1 pink
+const hue = { cyan: 0, pink: 1 }
+for (let c = 0; c < COLUMNS; c++) {
+  const text = TASKS[Math.floor(rnd() * TASKS.length)] + '  '
+  const start = Math.floor(rnd() * text.length)
+  const z = rnd() * SPAN
+  // Mostly right of centre; anything that drifts left is faded out in screen space anyway.
+  const x = -6 + Math.pow(rnd(), 0.8) * 46
+  const yTop = 18 + rnd() * 30
+  const tint = rnd() < 0.74 ? hue.cyan : hue.pink
+  const speed = 5.5 + rnd() * 8
+  const delay = rnd() * 2.6
+  const trail = 9 + rnd() * 16
+  const period = ROWS + trail + 4 + rnd() * 30
+  for (let r = 0; r < ROWS; r++) {
+    const i = c * ROWS + r
+    aPos.set([x, yTop - r * ROW_GAP, z], i * 3)
+    const ch = text[(start + r) % text.length]
+    aGlyph[i] = ch === ' ' ? -1 : chars.indexOf(ch)
+    aFall.set([speed, delay, trail, period], i * 4)
+    aTint[i] = tint
+  }
+}
+const geo = new THREE.InstancedBufferGeometry()
+geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]), 3))
+geo.setIndex([0, 1, 2, 0, 2, 3])
+geo.setAttribute('iPos', new THREE.InstancedBufferAttribute(aPos, 3))
+geo.setAttribute('iGlyph', new THREE.InstancedBufferAttribute(aGlyph, 1))
+geo.setAttribute('iFall', new THREE.InstancedBufferAttribute(aFall, 4))
+geo.setAttribute('iTint', new THREE.InstancedBufferAttribute(aTint, 1))
+geo.instanceCount = N
+
+const c3 = (h) => new THREE.Color(h)
+const mat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 }, uFlight: { value: 0 }, uAtlas: { value: atlas },
+    uCols: { value: COLS_A }, uRowsA: { value: 8 }, uNChars: { value: chars.length },
+    uCyan: { value: c3(PAL.cyan) }, uPink: { value: c3(PAL.pink) }, uCobalt: { value: c3(PAL.cobalt) },
+    uWhite: { value: c3('#ffffff') }
+  },
+  vertexShader: /* glsl */`
+    attribute vec3 iPos; attribute float iGlyph; attribute vec4 iFall; attribute float iTint;
+    uniform float uTime, uFlight, uNChars;
+    uniform vec3 uCyan, uPink, uCobalt, uWhite;
+    varying vec2 vUv; varying vec3 vCol; varying float vGlyph; varying float vHalo; varying vec3 vHaloC;
+    float h11(float p){ p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
+    void main(){
+      vGlyph = -1.0; vCol = vec3(0.0); vHalo = 0.0; vHaloC = vec3(0.0); vUv = position.xy + 0.5;
+      // the cursor: arrives after its delay, then loops down the column
+      float hr = (uTime - iFall.y) * iFall.x;
+      float head = hr < 0.0 ? -1e4 : mod(hr, iFall.w);
+      float r = float(gl_InstanceID % ${ROWS});
+      float d = floor(head) - r;              // rows behind the cursor
+      float trail = iFall.z;
+      float lit = 0.0;
+      if (d >= 0.0 && d <= trail) {
+        float k = d / trail;
+        lit = mix(1.0, 0.6, pow(k, 0.8));        // solid trail ...
+        lit *= 1.0 - smoothstep(0.82, 1.0, k);    // ... that cuts off near its end
+      } else if (d > trail && d < trail + 14.0 && h11(r * 7.7 + iPos.x * 3.1) > 0.8) {
+        lit = 0.09;                               // a few ghosts left behind
+      }
+      // glyphs re-letter now and then, mostly inside the trail
+      float tick = floor(uTime * 7.0 + h11(r + iPos.z) * 7.0);
+      float hs = h11(r * 13.1 + iPos.x * 17.3 + tick * 1.37);
+      float g = iGlyph;
+      if (g >= 0.0 && hs > 0.93 && d > 0.5) g = floor(h11(hs * 91.7) * uNChars);
+      // flight: columns come toward the camera and wrap behind
+      float z = -mod(iPos.z - uFlight, ${SPAN.toFixed(1)}) - 2.0;
+      vec4 mv = modelViewMatrix * vec4(iPos.x, iPos.y, z, 1.0);
+      float depth = -mv.z;
+      float isHead = d >= 0.0 && d < 1.0 ? 1.0 : 0.0;
+      float headFlick = 0.85 + 0.15 * h11(floor(uTime * 24.0) + iPos.x);
+      // colour: white-hot head, a few warm-white glyphs behind it, then the hue, then cobalt
+      vec3 hueC = iTint > 0.5 ? uPink : uCyan;
+      vec3 tailC = iTint > 0.5 ? mix(uPink, uCobalt, 0.55) : uCobalt;
+      float kk = clamp(d / max(trail, 1.0), 0.0, 1.0);
+      vec3 col = mix(hueC, tailC, smoothstep(0.6, 1.0, kk));
+      col = mix(col, mix(hueC, uWhite, 0.55), 1.0 - smoothstep(0.0, 3.0, d));
+      col = mix(col, uWhite, isHead);
+      // depth: near columns fade as they pass the lens, far ones sink into cobalt and dark
+      float fogF = smoothstep(${(SPAN - 2).toFixed(1)}, 8.0, depth);
+      float nearF = smoothstep(5.0, 10.0, depth);
+      col = mix(col, uCobalt * 0.8, (1.0 - isHead) * smoothstep(${(SPAN * 0.4).toFixed(1)}, ${(SPAN * 0.9).toFixed(1)}, depth) * 0.35);
+      float a = lit * fogF * nearF * (isHead > 0.5 ? 1.6 * headFlick : 1.25);
+      vec4 clip = projectionMatrix * (mv + vec4(position.xy * (1.0 + isHead * 0.9), 0.0, 0.0));
+      // keep the left of the frame (the text box) clear by composition
+      float ndcX = clip.x / clip.w;
+      a *= smoothstep(0.0, 0.3, ndcX);
+      // and leave the Close and Next buttons on clean ground
+      float ndcY = clip.y / clip.w;
+      a *= 1.0 - smoothstep(0.86, 0.9, ndcX) * smoothstep(0.84, 0.88, ndcY);
+      a *= 1.0 - smoothstep(0.80, 0.84, ndcX) * smoothstep(-0.82, -0.86, ndcY);
+      if (g < 0.0 || a < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      vGlyph = g; vCol = col * a; vHalo = isHead; vHaloC = hueC * a;
+      vUv = (position.xy * (1.0 + isHead * 0.9)) / 1.0 + 0.5;
+      gl_Position = clip;
+    }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D uAtlas; uniform float uCols, uRowsA;
+    varying vec2 vUv; varying vec3 vCol; varying float vGlyph; varying float vHalo; varying vec3 vHaloC;
+    void main(){
+      if (vGlyph < 0.0) discard;
+      // head quads are 1.9x so their halo has room; the glyph keeps its size in the middle
+      vec2 uv = vHalo > 0.5 ? (vUv - 0.5) * 1.9 + 0.5 : vUv;
+      float m = 0.0;
+      if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
+        vec2 cell = vec2(mod(vGlyph, uCols), floor(vGlyph / uCols));
+        vec2 auv = (cell + vec2(uv.x, 1.0 - uv.y)) / vec2(uCols, uRowsA);
+        m = texture2D(uAtlas, vec2(auv.x, 1.0 - auv.y)).a;
+      }
+      float halo = vHalo * exp(-dot(vUv - 0.5, vUv - 0.5) * 12.0) * 0.45;
+      vec3 c = vCol * m + vHaloC * halo;
+      if (max(c.r, max(c.g, c.b)) < 0.002) discard;
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+  transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending
+})
+const mesh = new THREE.Mesh(geo, mat)
+mesh.frustumCulled = false
+scene.add(mesh)
+
+// ---- motion
+const INTRO = 4.2
+const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3)
+let t0 = performance.now()
+function frame(now) {
+  const t = frozen ?? (now - t0) / 1000
+  const e = ease(t / INTRO)
+  // a push-in that settles into a slow drift through the columns
+  mat.uniforms.uTime.value = t
+  mat.uniforms.uFlight.value = t * 1.15 + 22 * e
+  camera.position.set(Math.sin(t * 0.11) * 1.0, -2 + Math.sin(t * 0.08) * 0.5, 0)
+  camera.rotation.order = 'YXZ'
+  camera.rotation.set(
+    0.62 - 0.40 * e + Math.sin(t * 0.09) * 0.025,   // starts looking up the columns, levels off
+    -0.18 + 0.12 * e + Math.sin(t * 0.06) * 0.04,   // and turns a little toward them
+    0.05 * (1 - e) + Math.sin(t * 0.05) * 0.012
+  )
+  const c0 = performance.now()
+  renderer.render(scene, camera)
+  cpu.push(performance.now() - c0); if (cpu.length > 240) cpu.shift()
+  if (frozen === null || !done) requestAnimationFrame(frame)
+  if (frozen !== null) done = true
+}
+let done = false
+const cpu = []
+window.__cpu = () => { const s = [...cpu].sort((a, b) => a - b); return { median: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)] } }
+requestAnimationFrame(frame)
+if (params.has('bench')) setTimeout(() => { document.title = JSON.stringify(window.__cpu()) }, 4000)
+
+// R replays the intro, text included
+addEventListener('keydown', (ev) => {
+  if (ev.key !== 'r' && ev.key !== 'R') return
+  t0 = performance.now()
+  const s = document.getElementById('slide'); const n = s.cloneNode(true); s.replaceWith(n)
+})
+</script></body></html>

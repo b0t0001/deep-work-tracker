@@ -1,0 +1,387 @@
+<!doctype html><html><head><meta charset="utf-8"><title>08 streak</title>
+<!--
+  Wrapped slide 08, "34 days in a row": steel-wool long exposure, motion prototype.
+
+  Matched against:
+  - notes/wrapped-frames/steelwool-reference-2.webp (the spark character): hair-thin streaks thrown
+    off tangent to a white-hot ring, bending under gravity and air drag into tall arches (steep fall
+    after the apex), white at the source and deepening to orange as each spark cools; a horizontal
+    smear of light through the ring; a carpet of sparks along the ground line.
+  - notes/wrapped-frames/steelwool-reference.webp: the orb of loops at many angles, the rock lit
+    only by the sparks.
+  - refs/steelwool-orb-commons.jpg and refs/steelwool-tunnel-commons.jpg (Wikimedia Commons long
+    exposures): sparks that hit a surface break into small starburst splashes; segments are brighter
+    where a spark moves slowly (the apex), as a long exposure records light per length of path.
+
+  Long exposure: every spark path is drawn once into an accumulation canvas and never redrawn, so the
+  frame grows denser. One loop per streak day (2026-10-23..11-25), brightness and spark count from
+  that day's hours. R replays. ?t=SECONDS renders that moment and freezes (for captures).
+-->
+<link rel="stylesheet" href="../../../src/renderer/src/assets/base.css">
+<link rel="stylesheet" href="../../../src/renderer/src/assets/main.css">
+<style>
+html,body{margin:0;width:1600px;height:900px;overflow:hidden;background:#0b0c10}
+*{animation:none !important;transition:none !important}
+.wrapped{background:#0b0c10 !important;color:#f2f4f7 !important;position:absolute !important;inset:auto !important;top:0 !important;left:0 !important;width:1600px !important;height:900px !important}
+.wrapped__headline,.wrapped__caption,.wrapped__detail{text-shadow:none !important}
+#art{position:absolute;inset:0;width:1600px;height:900px;display:block}
+.wrapped__bars,.wrapped__advance,.wrapped__foot,.wrapped__close{position:relative;z-index:1}
+.wrapped__close{position:absolute}
+.wrapped__bar.is-done{opacity:1}
+</style></head><body>
+<div class="wrapped">
+<canvas id="art"></canvas>
+<div class="wrapped__bars"><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span><span class="wrapped__bar"></span></div>
+<button class="wrapped__advance" type="button"><div class="wrapped__slide">
+<p class="wrapped__headline" style="color:#ff8a1f !important">34</p>
+<p class="wrapped__caption">days in a row</p>
+<p class="wrapped__detail">10/23 to 11/25, your longest streak of 2026</p>
+</div></button>
+<div class="wrapped__foot"><button class="wrapped__step">&lsaquo; Back</button><span class="wrapped__count">8 / 14</span><button class="wrapped__step">Next &rsaquo;</button></div>
+<button class="wrapped__close">Close</button>
+</div>
+<script>
+// Hours per day of the run, 2026-10-23..2026-11-25, from slides-data.json (streak.chart.days).
+const HOURS = [4, 12, 6, 4.7625, 4.271944, 3.654444, 3.220278, 2, 7.568056, 3.338056, 1, 4.716667,
+  3.713056, 4.729444, 4.305833, 9.786389, 0.518889, 2.523056, 6.115833, 5.138333, 3.568056, 6.9925,
+  10.7125, 4.5, 5.668889, 5.240278, 1.829167, 3.183611, 2.827778, 6.010278, 3.396389, 2.744722,
+  6.709722, 0.743333]
+
+const W = 1600, H = 900, DPR = Math.min(1.5, window.devicePixelRatio || 1)
+const CX = 1085, CY = 425, R = 158            // the orb, right of the text box
+const T_IN = 0.15, T_LOOPS = 0.75, LOOP_S = 0.165
+const T_BURST = T_LOOPS + HOURS.length * LOOP_S + 0.05
+const G = 950, DRAG = 0.95                     // px/s^2, 1/s: drag gives the steep fall after the apex
+const MEAN_H = HOURS.reduce((a, b) => a + b) / HOURS.length
+
+// seeded rng so a replay and a capture are the same burn
+let seed = 7
+const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 4294967296 }
+const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => v < a ? a : v > b ? b : v
+
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c }
+const cv = document.getElementById('art'); cv.width = W * DPR; cv.height = H * DPR
+const ctx = cv.getContext('2d')
+const acc = mk(W * DPR, H * DPR), ax = acc.getContext('2d')   // the long exposure
+const bloom = mk(W / 4, H / 4), bx = bloom.getContext('2d')
+
+// ground: horizon, rock reflectance, light accumulated from sparks, and their product
+const gy = x => 712 + 20 * Math.sin(x / 260 + 0.7) + 8 * Math.sin(x / 97 + 2) + 3 * Math.sin(x / 31)
+const GB = 650, GH = H - GB
+const rock = mk(W * DPR, GH * DPR), glight = mk(W, GH), gcomp = mk(W * DPR, GH * DPR)
+const lx = glight.getContext('2d'), gx = gcomp.getContext('2d')
+;(function buildRock() {
+  const w = rock.width, h = rock.height, img = rock.getContext('2d').createImageData(w, h), d = img.data
+  const P = new Float32Array(256 * 256); for (let i = 0; i < P.length; i++) P[i] = rnd()
+  const at = (x, y) => P[((y & 255) << 8) | (x & 255)], sm = t => t * t * (3 - 2 * t)
+  const n = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = sm(x - xi), yf = sm(y - yi)
+    const a = at(xi, yi), b = at(xi + 1, yi), c = at(xi, yi + 1), e = at(xi + 1, yi + 1)
+    return a + (b - a) * xf + (c - a) * yf + (a - b - c + e) * xf * yf }
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+    const x = px / DPR, y = py / DPR + GB, dep = y - gy(x), i = (py * w + px) * 4
+    d[i + 3] = 255
+    if (dep < 0) continue                       // sky reflects nothing
+    const s = 1 + dep / 70                      // perspective: texture compresses toward the horizon
+    let v = 0.5 * n(x / 38 / s * 2, y / 9) + 0.3 * n(x / 13 / s * 2, y / 4) + 0.2 * n(x / 4 / s, y / 2)
+    v = Math.pow(v, 1.6) * 1.5 + (dep < 3 ? 0.6 : 0)   // pebbles, and a lit lip on the edge
+    d[i] = clamp(v * 255, 0, 255); d[i + 1] = clamp(v * 222, 0, 255); d[i + 2] = clamp(v * 196, 0, 255)
+  }
+  rock.getContext('2d').putImageData(img, 0, 0)
+})()
+
+// soft light sprite (white core, yellow, orange, falling to nothing)
+const glow = mk(128, 128); { const g = glow.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64)
+  r.addColorStop(0, 'rgba(255,250,236,1)'); r.addColorStop(0.12, 'rgba(255,214,90,0.75)')
+  r.addColorStop(0.4, 'rgba(255,138,31,0.28)'); r.addColorStop(1, 'rgba(255,138,31,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128) }
+const stamp = (c, x, y, w, h, a) => { c.globalAlpha = a; c.drawImage(glow, x - w / 2, y - h / 2, w, h); c.globalAlpha = 1 }
+
+// heat -> colour: white-hot, yellow, orange, deep orange (palette yellow/orange, tints and shades)
+// Streaks top out at pale yellow: overlaps under additive blending then saturate to yellow-white, not grey-white.
+const HEAT = ['#8a3a0c', '#b44e10', '#e06a16', '#ff8a1f', '#ff9f28', '#ffb631', '#ffd23f', '#ffe27a', '#ffeeb0']
+const NH = HEAT.length, NA = 5
+
+// keep-out: the text box. Streaks fade approaching it and end at its edge.
+let BOX = { x0: 60, y0: 280, x1: 500, y1: 580 }, FADE = 380, CLOSE = { x0: 1500, y0: 0, x1: W, y1: 70 }
+function measureBox() {
+  const rs = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail'].map(textRect)
+  BOX = { x0: Math.min(...rs.map(r => r.left)) - 30, y0: Math.min(...rs.map(r => r.top)) - 24,
+    x1: Math.max(...rs.map(r => r.right)) + 40, y1: Math.max(...rs.map(r => r.bottom)) + 30 }
+  const c = textRect('.wrapped__close'); CLOSE = { x0: c.left - 24, y0: 0, x1: W, y1: c.bottom + 16 }
+}
+function textRect(sel) { const r = document.createRange(); r.selectNodeContents(document.querySelector(sel)); return r.getBoundingClientRect() }
+const fadeK = d => { const k = clamp(d / FADE, 0, 1); return k * k * (3 - 2 * k) }   // smooth, so no edge shows
+const rectDist = (B, x, y) => Math.hypot(Math.max(B.x0 - x, 0, x - B.x1), Math.max(B.y0 - y, 0, y - B.y1))
+// Close is text too: its own smaller fade, scaled so the same smoothstep reaches zero at its edge
+const boxDist = (x, y) => Math.min(rectDist(BOX, x, y), rectDist(CLOSE, x, y) * 2.5)
+
+// sparks, structure of arrays
+const CAP = 9000
+const S = { x: new Float32Array(CAP), y: new Float32Array(CAP), vx: new Float32Array(CAP), vy: new Float32Array(CAP),
+  heat: new Float32Array(CAP), age: new Float32Array(CAP), dec: new Float32Array(CAP), zo: new Float32Array(CAP), gen: new Uint8Array(CAP), bn: new Uint8Array(CAP), sk: new Uint8Array(CAP) }
+let N = 0
+function spark(x, y, vx, vy, heat, dec, gen) {
+  if (N >= CAP) return
+  S.x[N] = x; S.y[N] = y; S.vx[N] = vx; S.vy[N] = vy; S.heat[N] = heat; S.age[N] = 0; S.dec[N] = dec
+  S.zo[N] = gen === 1 ? 0 : rnd() * rnd() * 45; S.gen[N] = gen; S.bn[N] = 0; S.sk[N] = 0; N++
+}
+
+// 34 loops: the first few nearly face-on (the ring), then turning, so they stack into an orb
+const loops = HOURS.map((h, i) => {
+  const tilt = i < 6 ? (3 + i * 2.5) * Math.PI / 180 : (14 + 58 * Math.pow(rnd(), 0.8)) * Math.PI / 180
+  const ph = i * 2.39996 + rnd() * 0.4
+  const n = [Math.sin(tilt) * Math.cos(ph), Math.sin(tilt) * Math.sin(ph), Math.cos(tilt)]
+  // u: any unit vector perpendicular to n; v = n x u
+  let u = [-n[1], n[0], 0]; const ul = Math.hypot(u[0], u[1]) || 1; u = ul < 1e-3 ? [1, 0, 0] : [u[0] / ul, u[1] / ul, 0]
+  const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]]
+  return { h, u, v, a0: rnd() * 6.283, b: 0.42 + 0.58 * Math.sqrt(h / 12), sparks: Math.round(14 + 50 * h / MEAN_H), dir: i % 3 === 2 ? -1 : 1 }
+})
+const P3 = (L, a, out) => {   // point on loop at angle a, projected with a little perspective
+  const c = Math.cos(a), s = Math.sin(a)
+  const x = (L.u[0] * c + L.v[0] * s) * R, y = (L.u[1] * c + L.v[1] * s) * R, z = (L.u[2] * c + L.v[2] * s) * R
+  const f = 1500 / (1500 - z); out[0] = CX + x * f; out[1] = CY - y * f; out[2] = z
+  // tangent (3D, d/da)
+  out[3] = (-L.u[0] * s + L.v[0] * c); out[4] = (-L.u[1] * s + L.v[1] * c); out[5] = (-L.u[2] * s + L.v[2] * c)
+  return out
+}
+
+let t = 0, head = null, flash = 0, emitAcc = 0, lastLoop = -1, lastA = 0, smearX = 0, bloomDirty = 0
+const embers = []
+function reset() {
+  seed = 99; t = 0; N = 0; head = null; flash = 0; emitAcc = 0; lastLoop = -1; smearX = 0; embers.length = 0
+  ax.setTransform(1, 0, 0, 1, 0, 0); ax.clearRect(0, 0, acc.width, acc.height); ax.setTransform(DPR, 0, 0, DPR, 0, 0)
+  lx.clearRect(0, 0, W, GH); bx.clearRect(0, 0, bloom.width, bloom.height); groundDirty = true
+}
+let groundDirty = true
+
+// the moving wool: a bright line of the ring, drawn once into the exposure
+const tmp = new Float64Array(6), tmp2 = new Float64Array(6)
+function strokeRing(pts, b) {
+  ax.globalCompositeOperation = 'lighter'; ax.lineCap = 'round'; ax.lineJoin = 'round'
+  for (const [w, col, a] of [[16, '#ff8a1f', 0.022], [6, '#ffb030', 0.06], [2.6, '#ffe48a', 0.2], [1.1, '#fffaf0', 0.55]]) {
+    ax.strokeStyle = col; ax.globalAlpha = a * b; ax.lineWidth = w; ax.beginPath()
+    for (let k = 0; k < pts.length; k += 2) k ? ax.lineTo(pts[k], pts[k + 1]) : ax.moveTo(pts[k], pts[k + 1])
+    ax.stroke()
+  }
+  ax.globalAlpha = 1
+}
+function smear(x0, x1, b) {   // where the burn moved sideways: a soft horizontal band of light
+  ax.globalCompositeOperation = 'lighter'
+  const step = 6 * Math.sign(x1 - x0) || 6
+  for (let x = x0; (step > 0 ? x < x1 : x > x1); x += step) {
+    const edge = clamp((x - BOX.x1 - 60) / 160, 0, 1)
+    stamp(ax, x, CY + Math.sin(x / 90) * 3, 90, 34, 0.07 * b * edge)
+    stamp(ax, x, CY + Math.sin(x / 90) * 3, 30, 7, 0.22 * b * edge)
+  }
+}
+function throwSpark(px, py, vx, vy, hot) {
+  // one in ten is a heavier bead that burns all the way down: the long bright arches of the reference
+  if (rnd() < 0.1) spark(px, py, vx * 0.95, vy * 1.05, 1, 0.15 + rnd() * 0.1, 2)
+  else spark(px, py, vx, vy, hot, 0.3 + rnd() * 0.38, 0)
+}
+
+function stepBurn(dt) {
+  // ignition and the swing in from the left
+  if (t >= T_IN && t < T_LOOPS) {
+    const k = (t - T_IN) / (T_LOOPS - T_IN), x = lerp(CX - 400, CX - R * 0.2, k * k * (3 - 2 * k))
+    if (!head) smearX = x
+    smear(smearX, x, 0.2 + 0.8 * k); smearX = x; head = [x, CY]
+    if (rnd() < k) throwSpark(x, CY, (rnd() - 0.3) * 500, -200 - rnd() * 700, 1)
+  }
+  // loops
+  const li = Math.floor((t - T_LOOPS) / LOOP_S)
+  if (t >= T_LOOPS && li < loops.length) {
+    const L = loops[li], k = (t - T_LOOPS) / LOOP_S - li
+    if (li !== lastLoop) { lastLoop = li; lastA = L.a0; emitAcc = 0 }
+    const a1 = L.a0 + L.dir * (k * 6.283 + 0.25)   // a little overlap closes each loop
+    const pts = [], steps = Math.max(2, Math.ceil(Math.abs(a1 - lastA) / 0.04))
+    for (let s = 0; s <= steps; s++) { P3(L, lerp(lastA, a1, s / steps), tmp); pts.push(tmp[0], tmp[1]) }
+    strokeRing(pts, L.b)
+    // the orb lights the ground beneath it
+    stamp(lx, CX + (rnd() - 0.5) * 160, gy(CX) - GB + 22, 1000, 140, 0.006 * L.b); groundDirty = true
+    // spark shower for this day, thrown off tangent
+    emitAcc += L.sparks * dt / LOOP_S
+    while (emitAcc >= 1) {
+      emitAcc--
+      const a = lerp(lastA, a1, rnd()); P3(L, a, tmp)
+      const sp = 340 + Math.pow(rnd(), 0.8) * 780, rad = (rnd() * 0.6 - 0.1) * sp
+      const rx = (tmp[0] - CX) / R, ry = (tmp[1] - CY) / R
+      let vx = L.dir * tmp[3] * sp + rx * rad + (rnd() - 0.5) * 140
+      let vy = -L.dir * tmp[4] * sp + ry * rad + (rnd() - 0.5) * 140
+      if (vy > 0 && rnd() < 0.45) vy = -vy * 0.8   // as in the reference, most of the shower climbs
+      throwSpark(tmp[0], tmp[1], vx, vy, 0.85 + 0.15 * L.b)
+    }
+    lastA = a1; P3(L, a1, tmp); head = [tmp[0], tmp[1]]
+  }
+  // final burst: the wool flung out to the right, the whole rim letting go
+  if (t >= T_BURST && flash === 0) {
+    flash = 1
+    for (let i = 0; i < 800; i++) {
+      const a = rnd() * 6.283, px = CX + Math.cos(a) * R * (0.85 + rnd() * 0.2), py = CY - Math.sin(a) * R * (0.85 + rnd() * 0.2)
+      const sp = 400 + Math.pow(rnd(), 0.7) * 850, ta = a + Math.PI / 2 * (rnd() < 0.5 ? 1 : -1) * (0.3 + rnd() * 0.7)
+      let vx = Math.cos(ta) * sp * 0.6 + Math.cos(a) * sp * 0.7, vy = -Math.sin(ta) * sp * 0.6 - Math.sin(a) * sp * 0.7
+      if (vy > 0 && rnd() < 0.5) vy = -vy
+      throwSpark(px, py, vx, vy, 1)
+    }
+    const ring = []; for (let s = 0; s <= 160; s++) ring.push(CX + Math.cos(s / 160 * 6.2832) * R, CY + Math.sin(s / 160 * 6.2832) * R)
+    strokeRing(ring, 1.3)
+    stamp(lx, CX, gy(CX) - GB + 20, 1500, 220, 0.35); groundDirty = true
+    smearX = CX + R
+  }
+  if (flash > 0 && smearX < W + 40) { const x = smearX + 2600 * dt; smear(smearX, x, 0.8); smearX = x; head = x < W ? [x, CY] : null }
+  if (t > T_BURST + 0.6 && smearX >= W + 40) head = null
+}
+
+// buckets: one path per (heat colour, alpha level), so a few thousand segments are ~45 strokes
+const bucket = Array.from({ length: NH * NA }, () => [])
+function stepSparks(dt) {
+  const kd = Math.exp(-DRAG * dt)
+  for (let i = 0; i < N; i++) {
+    const ox = S.x[i], oy = S.y[i]
+    let vx = S.vx[i] * kd, vy = S.vy[i] * kd + G * dt
+    let x = ox + vx * dt, y = oy + vy * dt, heat = S.heat[i] - S.dec[i] * dt
+    const floor = gy(x) + S.zo[i]
+    if (S.sk[i]) { vy = 0; y = floor; vx *= Math.exp(-3.2 * dt); heat -= 1.6 * dt; if (rnd() < 0.08) { stamp(lx, x, y - GB, 26, 9, 0.18 * heat); groundDirty = true } }
+    else if (y > floor) {
+      const imp = vy; y = floor
+      stamp(lx, x, y - GB, 46, 14, 0.4 * heat); groundDirty = true
+      if (S.gen[i] !== 1 && imp > 160) {   // a splash: the spark breaks into a small starburst
+        const k = 2 + (rnd() * 5 | 0)
+        for (let j = 0; j < k; j++) { const a = -Math.PI * (rnd() < 0.5 ? 0.04 + 0.3 * rnd() : 0.66 + 0.3 * rnd()), sp = 80 + rnd() * 280
+          spark(x, y - 0.5, Math.cos(a) * sp + vx * 0.25, Math.sin(a) * sp, heat * 0.9, 2.2 + rnd() * 2.5, 1) }
+      }
+      vy = -imp * 0.16; vx = vx * 0.55 + (rnd() - 0.5) * 360;   // kicked sideways: skitter, not a vertical bounce
+      heat *= 0.85; S.bn[i]++
+      if (S.bn[i] > 2 || Math.abs(vy) < 50) S.sk[i] = 1   // then it skitters along the rock
+    }
+    const d = boxDist(x, y)
+    if (d <= 0 || heat <= 0.02 || x < -60 || x > W + 60) { // gone: swap-remove
+      N--; for (const k in S) S[k][i] = S[k][N]; i--; continue
+    }
+    S.x[i] = x; S.y[i] = y; S.vx[i] = vx; S.vy[i] = vy; S.heat[i] = heat; const age = (S.age[i] += dt)
+    // a long exposure records light per length of path: slow (the apex) is bright, fast is faint
+    const spd = Math.hypot(vx, vy)
+    const b = Math.pow(heat, 0.9) * clamp(380 / (spd + 120), 0.28, 1.5) * fadeK(d) * (S.gen[i] === 1 ? 0.8 : S.gen[i] === 2 ? 1.9 : 1)
+      * (S.gen[i] === 1 ? 1 : Math.min(1, 0.25 + age * 6))   // thin where every spark starts, or the ring drowns
+    if (b < 0.03) continue
+    // colour cools to orange quickly; white only at the source
+    const hb = Math.min(NH - 1, (Math.pow(heat, S.gen[i] === 2 ? 1.1 : 1.8) * NH) | 0), ab = Math.min(NA - 1, (b * NA) | 0)
+    bucket[hb * NA + ab].push(ox, oy, x, y)
+  }
+  ax.globalCompositeOperation = 'lighter'; ax.lineCap = 'round'; ax.lineWidth = 0.85
+  for (let k = 0; k < bucket.length; k++) {
+    const seg = bucket[k]; if (!seg.length) continue
+    ax.strokeStyle = HEAT[(k / NA) | 0]; ax.globalAlpha = ((k % NA) + 0.6) / NA * 0.5
+    ax.beginPath(); for (let j = 0; j < seg.length; j += 4) { ax.moveTo(seg[j], seg[j + 1]); ax.lineTo(seg[j + 2], seg[j + 3]) }
+    ax.stroke(); seg.length = 0; bloomDirty = 1
+  }
+  ax.globalAlpha = 1
+}
+
+// the hold: embers dropping off the orb, drawn live (not into the exposure) so the hold stays calm
+let emberClock = 0
+function stepEmbers(dt) {
+  if (t > T_BURST + 1.2) {
+    emberClock -= dt
+    if (emberClock <= 0) {
+      emberClock = 0.12 + rnd() * 0.3
+      const a = Math.PI * (1.1 + rnd() * 0.8), r = R * (0.5 + rnd() * 0.5)
+      embers.push({ x: CX + Math.cos(a) * r, y: CY - Math.sin(a) * r, vx: (rnd() - 0.5) * 50, vy: 10 + rnd() * 40, heat: 1, trail: [], land: 0 })
+    }
+  }
+  for (let i = embers.length - 1; i >= 0; i--) {
+    const e = embers[i]
+    e.trail.push(e.x, e.y); if (e.trail.length > 16) e.trail.splice(0, 2)
+    if (!e.land) { e.vy += 260 * dt; e.vx *= Math.exp(-1.5 * dt); e.vy *= Math.exp(-1.5 * dt); e.x += e.vx * dt; e.y += e.vy * dt
+      const f = gy(e.x) + 10; if (e.y > f) { e.y = f; e.land = 1; e.vx = (rnd() - 0.5) * 120; stamp(lx, e.x, e.y - GB, 60, 16, 0.12); groundDirty = true } }
+    else { e.x += e.vx * dt; e.vx *= Math.exp(-4 * dt); e.heat -= 1.1 * dt }
+    e.heat -= 0.12 * dt
+    if (e.heat <= 0) embers.splice(i, 1)
+  }
+}
+
+function draw() {
+  if (groundDirty) {
+    gx.globalCompositeOperation = 'source-over'; gx.fillStyle = '#000'; gx.fillRect(0, 0, gcomp.width, gcomp.height)
+    gx.drawImage(glight, 0, 0, gcomp.width, gcomp.height)
+    gx.globalCompositeOperation = 'multiply'; gx.drawImage(rock, 0, 0); groundDirty = false
+  }
+  if (bloomDirty) { bx.clearRect(0, 0, bloom.width, bloom.height); bx.filter = 'blur(3px)'; bx.drawImage(acc, 0, 0, bloom.width, bloom.height); bx.filter = 'none'; bloomDirty = 0 }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'
+  ctx.fillStyle = '#0b0c10'; ctx.fillRect(0, 0, cv.width, cv.height)
+  ctx.globalCompositeOperation = 'lighter'
+  ctx.drawImage(gcomp, 0, GB * DPR)
+  ctx.globalAlpha = 0.55; ctx.drawImage(bloom, 0, 0, cv.width, cv.height); ctx.globalAlpha = 1
+  ctx.drawImage(acc, 0, 0)
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0)
+  // the hot heads of sparks still in flight
+  ctx.fillStyle = '#fffaf0'; ctx.beginPath()
+  for (let i = 0; i < N; i++) if (S.heat[i] > 0.55 && !S.sk[i] && boxDist(S.x[i], S.y[i]) > FADE) ctx.rect(S.x[i] - 0.7, S.y[i] - 0.7, 1.4, 1.4)
+  ctx.fill()
+  if (head) { stamp(ctx, head[0], head[1], 120, 120, 0.9); stamp(ctx, head[0], head[1], 34, 34, 1) }
+  if (flash > 0) {
+    const k = Math.max(0, 1 - (t - T_BURST) / 0.9)
+    if (k > 0) stamp(ctx, CX, CY, 700 * (1.2 - k * 0.4), 700 * (1.2 - k * 0.4), 0.3 * k * k)
+  }
+  // hold: the orb breathes, embers drop
+  if (t > T_BURST) {
+    const b = Math.min(1, (t - T_BURST) / 2) * (0.1 + 0.04 * Math.sin(t * 1.3))
+    stamp(ctx, CX, CY, R * 3.2, R * 3.2, b)
+  }
+  ctx.lineCap = 'round'
+  for (const e of embers) {
+    const hc = HEAT[Math.min(NH - 1, (e.heat * NH) | 0)]
+    ctx.strokeStyle = hc; ctx.globalAlpha = 0.85 * e.heat; ctx.lineWidth = 1.1; ctx.beginPath()
+    for (let k = 0; k < e.trail.length; k += 2) k ? ctx.lineTo(e.trail[k], e.trail[k + 1]) : ctx.moveTo(e.trail[k], e.trail[k + 1])
+    ctx.lineTo(e.x, e.y); ctx.stroke()
+    ctx.globalAlpha = 1; stamp(ctx, e.x, e.y, 16, 16, e.heat)
+  }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'
+}
+
+const DT = 1 / 60
+function step(dt) { t += dt; stepBurn(dt); stepSparks(dt); stepEmbers(dt) }
+
+// measured cost of the last 120 frames (sim + draw calls, main thread)
+const cost = []
+let last = 0, run = true
+function frame(now) {
+  if (!run) return
+  const dt = last ? Math.min(0.05, (now - last) / 1000) : DT; last = now
+  const c0 = performance.now(); step(dt); draw(); cost.push(performance.now() - c0); if (cost.length > 120) cost.shift()
+  requestAnimationFrame(frame)
+}
+window.__cost = () => { const s = [...cost].sort((a, b) => a - b); return { median: s[s.length >> 1], p95: s[(s.length * 0.95) | 0], sparks: N } }
+// worst contrast of each text line against the art actually behind its box
+window.__contrast = () => {
+  const px = ctx.getImageData(0, 0, cv.width, cv.height).data
+  const lum = (r, g, b) => { const f = c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4) }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
+  const out = {}
+  for (const [sel, fg] of [['.wrapped__headline', [255, 138, 31]], ['.wrapped__caption', [242, 244, 247]], ['.wrapped__detail', [242, 244, 247]]]) {
+    const r = textRect(sel); let worst = 0
+    for (let y = Math.floor(r.top * DPR); y < r.bottom * DPR; y++) for (let x = Math.floor(r.left * DPR); x < r.right * DPR; x++) {
+      const i = (y * cv.width + x) * 4; worst = Math.max(worst, lum(px[i], px[i + 1], px[i + 2])) }
+    const lf = lum(...fg) * (sel === '.wrapped__detail' ? 0.75 : 1) // detail is at 0.75 opacity: conservative
+    out[sel.slice(10)] = +((lf + 0.05) / (worst + 0.05)).toFixed(2)
+  }
+  return out
+}
+
+// bench runs at parse time so a headless --dump-dom sees the result
+(location.search.includes('bench') ? f => f() : f => document.fonts.ready.then(f))(() => {
+  measureBox(); reset()
+  const q = new URLSearchParams(location.search)
+  if (q.has('t')) {   // jump to a moment and freeze, for captures
+    run = false; const T = +q.get('t'); let n = 0
+    while (t < T) { step(DT); if (++n % 15 === 0) { ax.getImageData(0, 0, 1, 1); lx.getImageData(0, 0, 1, 1) } }   // flush, or the recorded ops pile up
+    draw()
+    const m = document.createElement('pre'); m.id = 'm'; m.style.display = 'none'; m.textContent = JSON.stringify(window.__contrast()); document.body.appendChild(m)
+  } else if (q.has('bench')) {   // run the whole slide synchronously, timing each frame's main-thread work
+    run = false; const c = []; while (t < 16) { const c0 = performance.now(); step(DT); draw(); c.push(performance.now() - c0) }
+    ctx.getImageData(0, 0, 1, 1); c.sort((a, b) => a - b)
+    const m = document.createElement('pre'); m.id = 'm'; m.style.display = 'none'
+    m.textContent = JSON.stringify({ frames: c.length, median: +c[c.length >> 1].toFixed(2), p95: +c[(c.length * 0.95) | 0].toFixed(2), max: +c[c.length - 1].toFixed(2) })
+    document.body.appendChild(m)
+  } else requestAnimationFrame(frame)
+  addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') { reset(); last = 0; if (!run) { run = true; requestAnimationFrame(frame) } } })
+})
+</script></body></html>
