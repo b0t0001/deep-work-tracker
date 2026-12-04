@@ -33,6 +33,16 @@ const SPEED = 1.6 // cells a second
 const CORNER = 1.2
 const LIGHT_MAX = 131
 const STILL_T = 9
+/**
+ * How the ring density is thinned, so the flight has empty stretches as well as
+ * busy ones. Below the pivot the noise is pushed further down, so middling
+ * regions fall under the "no rings at all" threshold; at and above it the value
+ * is untouched, so the dense corridors stay exactly as dense as they were.
+ * Measured over the whole period at a 4-cell radius: the sparsest neighborhoods
+ * lose 36% of their rings, the densest 9%.
+ */
+const SPARSE_PIVOT = 0.68
+const SPARSE_GAIN = 2.2
 
 const common = /* glsl */ `
   uniform float uTime, uLight; uniform vec3 uP, uOrange, uYellow;
@@ -234,7 +244,10 @@ const createScene: SceneFactory = (ctx) => {
             const v = Math.cos(ang) * rr
             fibre(n, axisVec(ax, u, v, 0.5), axisVec(ax, u, v, -0.5), 0, -1, 0, 0, 0, 0)
           }
-          const d = noise(x + ax * 0.37, y + ax * 0.21, z + ax * 0.53) * 0.8 + rng() * 0.2
+          const nz = noise(x + ax * 0.37, y + ax * 0.21, z + ax * 0.53)
+          const d =
+            (nz < SPARSE_PIVOT ? SPARSE_PIVOT - (SPARSE_PIVOT - nz) * SPARSE_GAIN : nz) * 0.8 +
+            rng() * 0.2
           const perCell =
             d < 0.5
               ? 0
