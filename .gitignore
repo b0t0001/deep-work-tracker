@@ -33,3 +33,8 @@ npm-debug.log*
 # Scaffold additions
 .eslintcache
 shots/
+
+# Shoot-harness captures: throwaway, and PNGs do not delta-compress, so every
+# re-committed one is stored whole forever. Anything meant to survive goes in
+# notes/wrapped-frames/ proper, beside the NN-<id>.png spec frames.
+notes/wrapped-frames/build/
