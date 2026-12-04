@@ -8,11 +8,10 @@
   - the beams are bundles of parallel strands, each strand one moment of the node stretched along an
     axis - here each strand starts on a point of the cell's timer ring, so the beams are countdowns;
   - warm, mostly single-hue strands with a few bright white-hot ones, receding into darkness.
-  Each timer ring is one hour: 1,017 lit rings, grouped as 127 sections of 8 (a section is a cell of
-  the lattice holding eight rings along one axis: one 8-hour workday), plus one section with a single
-  kindling ring for the 0.1. The camera flies through the lattice forever, down corridors and
-  turning at junctions. The lattice is periodic and wrapped round the camera in the vertex shader,
-  so the flight never reaches an edge.
+  The beams of the lattice carry stacks of timer rings, dense in some regions and absent in others
+  (a smooth noise field), each ring at its own point of its countdown with its lit arc stretched
+  into strands. The camera flies through it forever in long straight runs with gentle turns. The
+  lattice is periodic and wrapped round the camera in the vertex shader, so nothing ever ends.
   Press R to replay. ?t=<seconds> freezes the clock (used for the captures).
 -->
 <link rel="stylesheet" href="../../../src/renderer/src/assets/base.css">
@@ -49,48 +48,53 @@ const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(58, W / H, 0.03, 60)
 
 // ---- lattice -------------------------------------------------------------------------------
-// One period of an endless lattice, nodes 1 unit apart. The vertex shaders wrap every node into the
-// box of this size centred on the camera; the fog reaches zero before the wrap, so nothing pops.
-const P = [14, 10, 14], R = 0.22 // small enough that one period's 128 sections fill the view
+// One period of an endless lattice, nodes 1 unit apart. Every beam carries a few faint strands; how
+// many timer rings it carries is set by a smooth periodic 3D noise field, so the flight passes
+// through rich zones of long dense stacks, sparse scatterings, and calm stretches of bare strands.
+// Each ring sits at its own point of its countdown, its lit arc stretched along the beam into
+// strands. The vertex shaders wrap every node into the box of this size centred on the camera; the
+// fog reaches zero before the wrap, so nothing pops and nothing ends.
+const P = [20, 12, 20], R = 0.2, STRANDS = 6
 const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647 })()
-// sections: 127 workdays + the kindling one, each in its own cell, each with its own axis
-const sections = new Map(), key = (x, y, z) => `${x},${y},${z}`
-const wrapI = (v, n) => ((v % n) + n) % n
-// the kindling section sits a few cells down the first corridor, so the flight opens on it
-sections.set(key(1, 0, P[2] - 4), { order: 127, axis: 2, kind: 2 })
-while (sections.size < 128) {
-  const x = Math.floor(rng() * P[0]), y = Math.floor(rng() * P[1]), z = Math.floor(rng() * P[2])
-  if (!sections.has(key(x, y, z))) sections.set(key(x, y, z), { order: sections.size - 1, axis: Math.floor(rng() * 3), kind: 1 })
+// periodic value noise: random values on a coarse grid that tiles the period, smoothly interpolated
+const G = [5, 3, 5], gv = Array.from({ length: G[0] * G[1] * G[2] }, rng)
+const gval = (i, j, k) => gv[((i % G[0]) * G[1] + (j % G[1])) * G[2] + (k % G[2])]
+const sm = t => t * t * (3 - 2 * t)
+function noise(x, y, z) {
+  const fx = x / P[0] * G[0], fy = y / P[1] * G[1], fz = z / P[2] * G[2]
+  const i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz), u = sm(fx - i), v = sm(fy - j), w = sm(fz - k)
+  let r = 0
+  for (const [a, b, c] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]])
+    r += (a ? u : 1 - u) * (b ? v : 1 - v) * (c ? w : 1 - w) * gval(i + a, j + b, k + c)
+  return r
 }
-
 const fN = [], fA = [], fB = [], fD = [], fE = []
 const rN = [], rO = [], rD = [], rE = []
-const fibre = (n, a, b, theta, order, kind, p0, rate, fade) => { fN.push(...n); fA.push(...a); fB.push(...b); fD.push(theta, order, rng(), kind); fE.push(p0, rate, rng(), fade) }
-const axisVec = (ax, u, v, w) => ax === 2 ? [u, v, w] : ax === 0 ? [w, v, u] : [u, w, v] // (u, v) across the ring, w along its axis
+const fibre = (n, a, b, theta, order, kind, p0, rate, gain) => { fN.push(...n); fA.push(...a); fB.push(...b); fD.push(theta, order, rng(), kind); fE.push(p0, rate, rng(), gain) }
+const axisVec = (ax, u, v, w) => ax === 2 ? [u, v, w] : ax === 0 ? [w, v, u] : [u, w, v] // (u, v) across the ring, w along its beam
+let ringCount = 0
 for (let x = 0; x < P[0]; x++) for (let y = 0; y < P[1]; y++) for (let z = 0; z < P[2]; z++) {
   const n = [x, y, z]
-  // the dark lattice: a faint ring at the node, beams of strands along all three axes, meeting end to end
-  rN.push(...n); rO.push(0, 0, 0); rD.push(-1, 0, 0, 0); rE.push(2, 0, 0, 0)
-  const cnt = [5, 3, 3]
-  for (let axis = 0; axis < 3; axis++) for (let i = 0; i < cnt[axis]; i++) {
-    const th = (i + rng() * 0.8) / cnt[axis], ang = th * Math.PI * 2, rr = R * (0.8 + rng() * 0.45)
-    const px = Math.sin(ang) * rr, py = Math.cos(ang) * rr, j = (rng() - 0.5) * 0.14
-    const ax = [2, 0, 1][axis], u = ax === 1 ? px : ax === 0 ? j : px, v = ax === 1 ? j : py
-    fibre(n, axisVec(ax, u, v, 0.5), axisVec(ax, u, v, -0.5), th, -1, 0, 0, 0, 0)
-  }
-  const sec = sections.get(key(x, y, z))
-  if (!sec) continue
-  // a section: eight rings, one per hour, along its axis; each caught at its own point of its
-  // countdown, its lit arc stretched along the axis into strands that fade both ways
-  const rings = sec.kind === 2 ? 1 : 8
-  for (let k = 0; k < rings; k++) {
-    const w = rings === 1 ? 0 : (k - 3.5) / 8.5, p0 = 0.1 + rng() * 0.85, rate = 1 / (30 + rng() * 60)
-    rN.push(...n); rO.push(...axisVec(sec.axis, 0, 0, w)); rD.push(sec.order, sec.kind, p0, rate); rE.push(sec.axis, 0, 0, 0)
-    const nf = sec.kind === 2 ? 30 : 22
-    for (let i = 0; i < nf; i++) {
-      const th = (i + rng() * 0.8) / nf, ang = th * Math.PI * 2, rr = R * (0.94 + rng() * 0.12)
-      const u = Math.sin(ang) * rr, v = Math.cos(ang) * rr, len = 0.35 + rng() * 1.3
-      fibre(n, axisVec(sec.axis, u, v, w + len), axisVec(sec.axis, u, v, w - len), th, sec.order, sec.kind, p0, rate, 3)
+  for (let ax = 0; ax < 3; ax++) {
+    // bare strands on every beam, meeting end to end
+    for (let i = 0; i < 4; i++) {
+      const ang = rng() * Math.PI * 2, rr = R * (0.8 + rng() * 0.5), u = Math.sin(ang) * rr, v = Math.cos(ang) * rr
+      fibre(n, axisVec(ax, u, v, 0.5), axisVec(ax, u, v, -0.5), 0, -1, 0, 0, 0, 0)
+    }
+    // ring density for this beam: the field, sharpened so most beams are bare and some are packed;
+    // a second, per-axis offset keeps the three beams through one node from always agreeing
+    const d = noise(x + ax * 0.37, y + ax * 0.21, z + ax * 0.53) * 0.8 + rng() * 0.2
+    const perCell = d < 0.5 ? 0 : d < 0.62 ? (rng() < 0.35 ? 1 : 0) : Math.round(1 + (d - 0.62) / 0.38 * 5)
+    for (let k = 0; k < perCell; k++) {
+      const w = (k + 0.2 + rng() * 0.6) / perCell - 0.5, p0 = rng(), rate = 1 / (25 + rng() * 70)
+      const gain = 0.3 + rng() ** 2 * 0.7, order = rng() * 127 // order: when it lights in the intro
+      rN.push(...n); rO.push(...axisVec(ax, 0, 0, w)); rD.push(order, 1, p0, rate); rE.push(ax, gain, 0, 0); ringCount++
+      for (let i = 0; i < STRANDS; i++) {
+        // strands start on the lit arc, so the beam reads as countdowns stretched along time
+        const th = rng() * p0, ang = th * Math.PI * 2, rr = R * (0.94 + rng() * 0.12)
+        const u = Math.sin(ang) * rr, v = Math.cos(ang) * rr, len = 0.3 + rng() * 0.9
+        fibre(n, axisVec(ax, u, v, w + len), axisVec(ax, u, v, w - len), th, order, 1, p0, rate, gain)
+      }
     }
   }
 }
@@ -146,7 +150,7 @@ const fibreMat = new THREE.ShaderMaterial({
       if (kind < 0.5) { I = 0.13; col = mix(vec3(0.55, 0.28, 0.08), orange, 0.45); }
       else if (kind < 1.5) {
         float l = litAmt(order), flash = l * (1.0 - l) * 4.0;
-        I = l * (0.05 + 0.7 * inArc + 1.6 * head) + flash * 0.9 * inArc;
+        I = iE.w * (l * (0.08 + 0.6 * inArc + 1.6 * head) + flash * 0.9 * inArc);
         col = mix(col, vec3(1.0, 0.95, 0.85), clamp(head * 0.8 + flash * 0.4, 0.0, 1.0));
       } else {
         float k = clamp(uLight - 130.0, 0.0, 1.0);
@@ -156,7 +160,7 @@ const fibreMat = new THREE.ShaderMaterial({
         col = mix(vec3(1.0, 0.38, 0.06), orange, 0.4);
       }
       float depth = -mix(va.z, vb.z, position.x);
-      I *= wrapFade(mix(wa, wb, position.x)) * exp(-depth * 0.07) * smoothstep(0.35, 1.6, depth);
+      I *= wrapFade(mix(wa, wb, position.x)) * exp(-depth * 0.16) * smoothstep(0.35, 1.6, depth);
       vCol = col * I;
     }`,
   fragmentShader: common + /* glsl */`
@@ -165,7 +169,8 @@ const fibreMat = new THREE.ShaderMaterial({
       float a = vAcross;
       float prof = exp(-a * a * 1.6) + 0.18 * exp(-a * a * 0.25);
       // dark beams meet end to end (no gap planes to read as seams); a ring's strands fade both ways
-      float ends = vFade > 2.5 ? smoothstep(0.0, 0.5, vAlong) * smoothstep(1.0, 0.5, vAlong) : 1.0;
+      // a ring's strands fade both ways; bare beam strands (gain 0) meet end to end, so no seam planes
+      float ends = vFade > 0.0 ? smoothstep(0.0, 0.5, vAlong) * smoothstep(1.0, 0.5, vAlong) : 1.0;
       // moments stretched into strands: slow streaks travelling along the strand
       float s = 0.62 + 0.25 * sin(vAlong * 23.0 + vSeed * 40.0 - uTime * 0.9) + 0.13 * sin(vAlong * 71.0 + vSeed * 90.0 + uTime * 0.4);
       gl_FragColor = vec4(vCol * prof * ends * s, 1.0);
@@ -196,7 +201,9 @@ const ringMat = new THREE.ShaderMaterial({
       vKind = kind; vP = arcP(kind, iD.z, iD.w);
       float l = kind < 0.5 ? 0.0 : kind < 1.5 ? litAmt(iD.x) : clamp(uLight - 130.0, 0.0, 1.0);
       vFlash = l * (1.0 - l) * 4.0;
-      vI = (kind < 0.5 ? 0.09 : l) * wrapFade(wp) * exp(-max(-v.z, 0.0) * 0.07) * smoothstep(0.35, 1.6, -v.z);
+      // fades read at the ring's centre: per-vertex depth on a ring crossing the camera smeared a straight-edged gradient across it
+      float cz = -(viewMatrix * vec4(wp, 1.0)).z;
+      vI = (kind < 0.5 ? 0.09 : l * iE.y) * wrapFade(wp) * exp(-max(cz, 0.0) * 0.16) * smoothstep(0.35, 1.6, cz);
     }`,
   fragmentShader: common + /* glsl */`
     varying vec2 vUv; varying float vI, vP, vKind, vFlash;
@@ -225,55 +232,73 @@ const ringMat = new THREE.ShaderMaterial({
 scene.add(Object.assign(new THREE.Mesh(rq, ringMat), { frustumCulled: false }))
 
 // ---- the flight ----------------------------------------------------------------------------
-// Corridor lines are where two coordinates are half-integers: no beam reaches them. The path runs
-// junction to junction along those lines, 2-4 cells at a time, then turns onto a perpendicular one;
-// a Catmull-Rom through the junctions rounds every turn. Generated lazily and deterministically, so
-// it never ends and ?t= always lands on the same frame.
+// Corridor lines are where two coordinates are half-integers: no ring reaches them. The route runs
+// along them in long straight runs (8-15 cells; vertical ones shorter), turning gently and rarely at
+// a junction onto a perpendicular line. Steady speed, eased turns, a slow roll; nothing sudden.
+// Generated lazily and deterministically, so it never ends and ?t= always gives the same frame.
 const pathRng = (() => { let s = 5; return () => (s = (s * 48271) % 2147483647) / 2147483647 })()
-const pts = [new THREE.Vector3(0.5, 0.5, P[2] + 4.5), new THREE.Vector3(0.5, 0.5, P[2] + 1.5)]
-let axis = 2, sign = -1
+const pts = [new THREE.Vector3(0.5, 0.5, 4.5), new THREE.Vector3(0.5, 0.5, -8.5)]
+let axis = 2
 function grow() {
   const last = pts[pts.length - 1]
-  const runs = pts.length < 3 ? 6 : 2 + Math.floor(pathRng() * 3)
-  if (pts.length >= 3) {
-    // turn: never back on itself; vertical turns are rarer, and a vertical run is always short
-    const opts = [0, 1, 2].filter(a => a !== axis)
-    axis = opts.length === 2 && opts.includes(1) && pathRng() < 0.6 ? opts.find(a => a !== 1) : opts[Math.floor(pathRng() * opts.length)]
-    sign = pathRng() < 0.5 ? -1 : 1
-  }
-  const n = axis === 1 ? Math.min(runs, 2) : runs
+  const opts = [0, 1, 2].filter(a => a !== axis)
+  axis = opts.includes(1) && pathRng() < 0.7 ? opts.find(a => a !== 1) : opts[Math.floor(pathRng() * opts.length)]
+  const sign = pathRng() < 0.5 ? -1 : 1
+  const n = axis === 1 ? 3 + Math.floor(pathRng() * 4) : 8 + Math.floor(pathRng() * 8)
   const p = last.clone(); p.setComponent(axis, p.getComponent(axis) + sign * n); pts.push(p)
 }
-while (pts.length < 8) grow()
-const SPEED = 1.15 // cells a second
-// arc-length lookup over the segment polyline (turns are rounded by the spline, close enough)
 const cum = [0]
-const ensure = s => { while (cum[cum.length - 1] < s + 12) { grow(); const i = pts.length - 1; cum.push(cum[cum.length - 1] + pts[i].distanceTo(pts[i - 1])) } while (cum.length < pts.length) { const i = cum.length; cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1])) } }
-const cr = (a, b, c, d, t) => { const t2 = t * t, t3 = t2 * t; return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3) }
+const ensure = s => { while (cum.length < pts.length || cum[cum.length - 1] < s + 20) { if (cum.length >= pts.length) grow(); const i = cum.length; cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1])) } }
+let seg = 1
+// a run is straight; within 1.2 cells of a junction the path eases round a quarter-circle-like
+// corner (quadratic Bezier through the junction), so turns are gentle and never overshoot
+const CORNER = 1.2
 const at = (s, out) => {
-  ensure(s)
-  let i = 1; while (cum[i] < s) i++
-  const t = (s - cum[i - 1]) / (cum[i] - cum[i - 1])
-  const a = pts[Math.max(0, i - 2)], b = pts[i - 1], c = pts[i], d = pts[Math.min(pts.length - 1, i + 1)]
-  return out.set(cr(a.x, b.x, c.x, d.x, t), cr(a.y, b.y, c.y, d.y, t), cr(a.z, b.z, c.z, d.z, t))
+  ensure(s + CORNER)
+  while (seg > 1 && cum[seg - 1] > s) seg--
+  while (cum[seg] < s) seg++
+  const i = seg, a = pts[i - 1], b = pts[i]
+  const toEnd = cum[i] - s, fromStart = s - cum[i - 1]
+  if (toEnd < CORNER && i + 1 < pts.length) { // entering the corner at b
+    const c = pts[i + 1], t = (CORNER - toEnd) / (2 * CORNER)
+    const p0 = tmpA.copy(b).lerp(a, CORNER / a.distanceTo(b)), p2 = tmpB.copy(b).lerp(c, CORNER / b.distanceTo(c))
+    return bez(p0, b, p2, t, out)
+  }
+  if (fromStart < CORNER && i > 1) { // leaving the corner at a
+    const z = pts[i - 2], t = 0.5 + fromStart / (2 * CORNER)
+    const p0 = tmpA.copy(a).lerp(z, CORNER / z.distanceTo(a)), p2 = tmpB.copy(a).lerp(b, CORNER / a.distanceTo(b))
+    return bez(p0, a, p2, t, out)
+  }
+  return out.copy(a).lerp(b, fromStart / (cum[i] - cum[i - 1]))
 }
-const ahead = new THREE.Vector3(), lookAt = new THREE.Vector3()
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3()
+const bez = (p0, p1, p2, t, out) => out.set(0, 0, 0).addScaledVector(p0, (1 - t) ** 2).addScaledVector(p1, 2 * (1 - t) * t).addScaledVector(p2, t * t)
+const ease = t => t * t * (3 - 2 * t)
+const SPEED = 1.6 // cells a second, 1.4x the first flight
+const st = { t: 0, d: new THREE.Vector3(0, 0, -1), up: new THREE.Vector3(0, 1, 0) }
+const pos = new THREE.Vector3(), ahead = new THREE.Vector3(), want = new THREE.Vector3()
+function step(t, dt) {
+  at(SPEED * t, pos); at(SPEED * t + 1.6, ahead)
+  want.subVectors(ahead, pos).normalize()
+  st.d.lerp(want, Math.min(1, dt * 3)).normalize() // the gaze follows the way ahead with a soft lag, never past it
+  st.up.addScaledVector(st.d, -st.up.dot(st.d)).normalize() // carried with the gaze, so a vertical run never flips the view
+}
 function place(t) {
-  const s = SPEED * t
-  at(s, camera.position); at(s + 1.4, ahead)
-  // a slow roll that never settles, so the lattice's planes run as diagonals
-  const roll = Math.sin(t * 0.21) * 0.16 + Math.sin(t * 0.083) * 0.08
-  camera.up.set(Math.sin(roll), Math.cos(roll), 0)
-  camera.lookAt(lookAt.copy(ahead))
+  if (t < st.t) { st.t = 0; st.d.set(0, 0, -1); st.up.set(0, 1, 0); seg = 1 }
+  const dt = 1 / 60
+  while (st.t + dt <= t) { st.t += dt; step(st.t, dt) }
+  at(SPEED * t, camera.position)
+  const roll = Math.sin(t * 0.21) * 0.16 + Math.sin(t * 0.083) * 0.08 // a slow roll that never settles
+  camera.up.copy(st.up).applyAxisAngle(st.d, roll)
+  camera.lookAt(ahead.copy(camera.position).add(st.d))
 }
 
 let t0 = performance.now()
 addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') t0 = performance.now() })
-const ease = t => t * t * (3 - 2 * t)
 function frame(now) {
   const t = frozen !== null ? parseFloat(frozen) : (now - t0) / 1000
   U.uTime.value = t + 30 // countdowns already running when we arrive
-  U.uLight.value = 131 * ease(THREE.MathUtils.clamp((t - 0.2) / 4.5, 0, 1)) // the sections light, a day at a time; the 0.1 kindles last
+  U.uLight.value = 131 * ease(THREE.MathUtils.clamp((t - 0.1) / 2.6, 0, 1)) // the rings light at random over the first seconds
   place(t)
   renderer.render(scene, camera)
   if (frozen === null) requestAnimationFrame(frame)

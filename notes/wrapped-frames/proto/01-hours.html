@@ -89,7 +89,7 @@ while (placed < 95000) { // disc: density follows two log-spiral arms, thinned a
   const z = gauss() * (0.018 + 0.02 * r) // a thick disc, flaring a little outward
   const near = arm > 0.5 && rnd() < 0.012 // young pink stars on the arm crests
   const c = near ? PINK : mix3(WARM, COOL, Math.min(1, Math.max(0, (r - 0.1) / 0.25)))
-  const b = (0.35 + 0.45 * rnd()) * (0.55 + 0.45 * arm) * Math.min(1, Math.max(0.1, (1.0 - r) / 0.45)) // the outer disc thins to faint dots, which is what reaches the type
+  const b = (0.35 + 0.45 * rnd()) * (0.55 + 0.45 * arm) * Math.min(1, Math.max(0.1, (0.98 - r) / 0.5)) // the outer disc thins to faint dots, which is what reaches the type
   push(field, r, th, z, c.map(v => v * b), 0.0038 + 0.0025 * rnd() + (near ? 0.002 : 0), reveal(r) + 0.3 * rnd())
 }
 // sessions in date order, dates drawn from each month's real hours
@@ -99,7 +99,7 @@ const dates = Array.from({ length: SESSIONS }, day).sort((a, b) => a - b)
 for (const f of dates) {
   const birth = 0.3 + (INTRO - 0.8) * f
   // land inside what has been revealed by then, mostly on the arms
-  const rMax = 0.1 + 0.7 * Math.min(1, (birth - 0.2) / (INTRO - 0.8)) + 0.04 // sessions stay in the bright disc, off the type
+  const rMax = 0.1 + 0.5 * Math.min(1, (birth - 0.2) / (INTRO - 0.8)) + 0.04 // sessions stay in the bright disc, off the type
   const r = 0.09 + (rMax - 0.09) * Math.sqrt(rnd())
   const th = rnd() < 0.8 ? armTheta(rnd() < 0.5 ? 0 : 1, r) + gauss() * (0.05 + 0.1 * r) / r : rnd() * 6.2832
   const warm = r < 0.18 ? 1 : 0
@@ -114,11 +114,17 @@ const VERT = /* glsl */`
     vec4 mv = modelViewMatrix * vec4(r * cos(th), r * sin(th), position.z, 1.0);
     float depth = -mv.z, age = uTime - birth;
     float pop = flash * step(0.0, age) * exp(-max(age, 0.0) * 4.0);  // a session flares once, then settles
-    float on = flash > 0.5 ? step(0.0, age) * 0.7 : smoothstep(0.0, 0.8, age);
+    float on = flash > 0.5 ? step(0.0, age) * 0.55 : smoothstep(0.0, 0.8, age);
     float fall = clamp(1.35 - 0.3 * (depth - 1.6), 0.5, 1.25);        // nearer dots brighter, far ones dimmer
     vC = color * on * fall + vec3(1.0, 0.97, 0.9) * pop * 1.4; vPop = pop;
     gl_PointSize = max(1.5, size * uScale / depth * (1.0 + 2.0 * pop));
     gl_Position = projectionMatrix * mv;
+    // over the type and the buttons a dot stays as faint as the outer disc: nothing is drawn dark, the light is only capped
+    vec2 sp = (gl_Position.xy / gl_Position.w * 0.5 + 0.5) * vec2(${W}.0, ${H}.0); sp.y = ${H}.0 - sp.y;
+    float te = length((sp - vec2(400.0, 432.0)) / vec2(400.0, 200.0)); // a soft oval round the type, no edge to see
+    vec2 e2 = max(vec2(30.0, 825.0) - sp, sp - vec2(1575.0, 890.0));
+    float over = max(1.0 - smoothstep(0.95, 1.6, te), 1.0 - smoothstep(-6.0, 60.0, max(e2.x, e2.y)));
+    vC = mix(vC, min(vC, vec3(0.05)), over);
   }`
 const STAR_FRAG = /* glsl */`
   varying vec3 vC; varying float vPop;
@@ -136,7 +142,7 @@ const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('art'
 renderer.setPixelRatio(DPR); renderer.setSize(W, H, false); renderer.setClearColor(0x0b0c10, 1); renderer.autoClear = false
 
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, W / H, 0.1, 50)
-camera.position.set(0, 0, 2.45); camera.setViewOffset(W, H, -375, 20, W, H) // fills the frame; the bright arms stay right of the text, the faint outer disc runs behind it
+camera.position.set(0, 0, 2.35); camera.setViewOffset(W, H, -360, 20, W, H) // fills the frame; the bright arms stay right of the text, the faint outer disc runs behind it
 const roll = new THREE.Group(), tilt = new THREE.Group()
 roll.rotation.z = -0.42; tilt.rotation.x = -1.05 // ~60 deg from face-on, tipped toward the viewer
 roll.add(tilt); scene.add(roll)
