@@ -2059,9 +2059,11 @@ app.whenReady().then(async () => {
         click('.tabs .tab:nth-child(3)'); await wait(1200);
         if (!$('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
         click('.wrapped-card'); await wait(1400);
-        for (let i = 0; i < ${Number(wrappedAt)}; i += 1) {
+        const want = '${Number(wrappedAt) + 1} /';
+        // A press during an intro only skips it, so press until the count arrives.
+        for (let i = 0; i < 80 && !($('.wrapped__count')?.textContent ?? '').trim().startsWith(want); i += 1) {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-          await wait(${Number(wrappedAt) > 0 ? 700 : 0});
+          await wait(500);
         }
         return $('.wrapped__count')?.textContent + ' ' + $('.wrapped__headline')?.textContent;
       })()`,
