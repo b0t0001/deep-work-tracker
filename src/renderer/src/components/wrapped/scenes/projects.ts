@@ -46,12 +46,12 @@ import {
   ShaderMaterial,
   Vector2,
   Vector3,
-  Vector4,
-  WebGLRenderTarget
+  Vector4
 } from 'three'
 import { PATH_GLSL, pathAt, pathVel, racers } from '@shared/wrappedScenes/race'
 import { capFor, lineRects, rgb } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
+import { warmUp } from '../sceneKitA'
 
 const MAX_TRAILS = 5
 /** Seconds of trail behind each head: the exposure. */
@@ -831,16 +831,10 @@ export default function projects(ctx: SceneContext): WrappedScene {
   const compiled = (): void => {
     ready = true
   }
-  const warm = new WebGLRenderTarget(1, 1)
-  const was = renderer.getRenderTarget()
-  renderer.setRenderTarget(warm)
-  const compiling = Promise.all([
-    renderer.compileAsync(world, camera),
-    renderer.compileAsync(overlay, flat)
-  ])
-  renderer.setRenderTarget(was)
-  compiling.then(compiled, compiled)
-  disposables.push(warm)
+  warmUp(renderer, [
+    [world, camera],
+    [overlay, flat]
+  ]).then(compiled, compiled)
 
   const draw = (t: number): void => {
     if (!ready && performance.now() < readyBy) return

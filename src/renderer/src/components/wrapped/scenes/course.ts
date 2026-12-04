@@ -39,10 +39,9 @@ import {
   ShaderMaterial,
   Vector2,
   Vector3,
-  Vector4,
-  WebGLRenderTarget
+  Vector4
 } from 'three'
-import { rng } from '../sceneKitA'
+import { rng, warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
 
 export const transitionIn = 'ink'
@@ -921,15 +920,10 @@ const course: SceneFactory = (ctx) => {
    * already cleared to this slide's paper.
    */
   let ready = false
-  const warm = new WebGLRenderTarget(1, 1)
-  const was = renderer.getRenderTarget()
-  renderer.setRenderTarget(warm)
   const done = (): void => {
     ready = true
-    warm.dispose()
   }
-  renderer.compileAsync(scene, camera).then(done, done)
-  renderer.setRenderTarget(was)
+  warmUp(renderer, [[scene, camera]]).then(done, done)
 
   const ease = (x: number, a: number, b: number): number => {
     const c = Math.min(1, Math.max(0, (x - a) / (b - a)))

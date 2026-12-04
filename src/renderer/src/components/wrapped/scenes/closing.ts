@@ -33,7 +33,7 @@ import {
   Vector3,
   Vector4
 } from 'three'
-import { rng } from '../sceneKitA'
+import { rng, warmUp } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 3000
@@ -413,7 +413,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
   const done = (): void => {
     ready = true
   }
-  renderer.compileAsync(scene, camera).then(done, done)
+  warmUp(renderer, [[scene, camera]]).then(done, done)
 
   /*
    * The three lines' boxes, from main.css: `.wrapped__advance` centres the

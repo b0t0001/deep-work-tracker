@@ -14,7 +14,10 @@ import {
   Scene,
   ShaderMaterial,
   SRGBColorSpace,
+  WebGLRenderTarget,
   type BufferGeometry,
+  type Camera as Camera3D,
+  type WebGLRenderer,
   type PerspectiveCamera as Camera,
   type Material,
   type Texture
@@ -305,3 +308,39 @@ float hash11(float p) {
   return fract(p);
 }
 `
+
+/**
+ * Compile a scene's programs off the main thread, so a heavy shader does not
+ * freeze the story while it builds.
+ *
+ * **It has to be compiled with a render target bound.** The host draws every
+ * scene into one, and three.js keys a program partly on where it writes, so
+ * compiling against the screen produces programs the first real frame throws
+ * away and compiles again - which moves the block rather than removing it.
+ * Measured on `course`: 1,426 ms inside `compileAsync`, then 1,337 ms in the
+ * first render, 9 programs becoming 14. A 1x1 target is enough to match.
+ *
+ * Found independently by two builders on 12/04/2026 after `closing` shipped
+ * without it, which is why it lives here rather than being written out a
+ * fourth time.
+ *
+ * Resolves when every pair is ready; a scene draws nothing until then, over
+ * the ground the host has already cleared to the slide's own colour. Give the
+ * caller a deadline too, so a promise that never settles (no parallel-compile
+ * extension, a lost context) means drawing on the old terms rather than not
+ * at all.
+ */
+export function warmUp(
+  renderer: WebGLRenderer,
+  pairs: readonly (readonly [Scene, Camera3D])[]
+): Promise<void> {
+  const warm = new WebGLRenderTarget(1, 1)
+  const was = renderer.getRenderTarget()
+  renderer.setRenderTarget(warm)
+  const all = Promise.all(pairs.map(([s, c]) => renderer.compileAsync(s, c)))
+  renderer.setRenderTarget(was)
+  return all.then(
+    () => warm.dispose(),
+    () => warm.dispose()
+  )
+}
