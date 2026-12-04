@@ -1,354 +1,369 @@
 /**
- * `closing`: the pull-back. The story ends inside the year - among this
- * year's sessions, one star each, on the same geometry as the Analytics
- * panel's Sphere (`buildConstellation`, radius is time, longitude is the
- * project) - close on the last session, where the year ended. Then the camera
- * tears backward out of it, stars rushing past and shrinking, until the whole
- * year is one object turning in the dark: a sphere with one hot light at its
- * heart, the first sessions of the year.
+ * `closing`: an aurora over a ridge, as photographed
+ * (`notes/wrapped-frames/refs/aurora-abisko.jpg`). The story ends at rest.
  *
- * Direction B: Rui Huang's look. Stars near-monochrome (the project colours
- * kept only as a tint), haze, and one hot light. It replaced a Powers of Ten
- * pull-out in labelled steps, which needed explaining.
+ * Three curtains of light hang across the sky. Each is drawn as rays, never
+ * a wash: thin vertical strands, each with its own length and brightness, on
+ * a bright cyan hem that fades up through cobalt into pink fringes. One
+ * curtain hangs high over the type and sweeps down to the ridge on the right,
+ * a fainter one rides behind it, and a low one burns just over the ridge on
+ * the left, below the type. Stars show through everything, a black ridge cuts
+ * the sky off, and a still lake takes the colour back below it in broken
+ * horizontal strands.
  *
- * The camera never moves: the sphere is scaled instead. A hundredfold dolly
- * would fall outside `LENS`'s clipping range at one end or the other, and a
- * scaled scene projects exactly as a moved camera does.
+ * The whole picture is one fullscreen fragment shader in device pixels, so
+ * every ray and star is crisp at the renderer's resolution. The lake is the
+ * same sky function evaluated at the mirrored point, so it cannot disagree
+ * with the sky.
  *
- * Draw calls: dust 1, rim 1, core 1, links 1, stars 1.
+ * Text: the slide's three lines are measured with main.css's sizes, and the
+ * scene's own light (aurora and stars) is dimmed in a tight soft margin round
+ * each line. Nothing is drawn behind them.
+ *
+ * Motion: the curtains light from the hem upward over the intro; then the
+ * folds drift sideways slowly and the rays shimmer, each on its own clock.
  */
 import {
-  AdditiveBlending,
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  CustomBlending,
-  Group,
-  LineBasicMaterial,
-  LineSegments,
   Mesh,
-  OneFactor,
-  OneMinusSrcColorFactor,
+  OrthographicCamera,
   PlaneGeometry,
-  Points,
-  PointsMaterial,
-  SphereGeometry,
-  BackSide,
   Scene,
   ShaderMaterial,
+  Vector2,
   Vector3,
   Vector4
 } from 'three'
-import {
-  RADIUS,
-  armColours,
-  buildConstellation,
-  colourRanks,
-  hash01,
-  starRows
-} from '@shared/constellation'
-import { DRIFT, HAZE, HERO_GLOW } from '../look'
-import { frameAt, freeCentre, houseCamera } from '../houseCamera'
-import type { SceneFactory } from '../scene'
+import { rng } from '../sceneKitA'
+import type { SceneContext, WrappedScene } from '../scene'
 
-const DISTANCE = 30
-const TILT = 0.32 // radians above the equator
-const PULL_MS = 4600
-/** The frame's height, in unscaled world units, where the pull-back starts. */
-const START_SPAN = 5
-/** Faint motes round each star: they carry no data, and make the year dense enough to be inside. */
-const MIST = 4
-/** How far the project colours are washed towards white: near-monochrome. */
-const WASH = 0.6
-const DUST = 900
+const INTRO_MS = 2600
+const STILL_AT = INTRO_MS + 4000
 
-const VERT = `
-attribute vec3 color;
-attribute float size;
-attribute float bright;
-uniform float uPixelRatio;
-varying vec3 vColor;
-varying float vAlpha;
+/** A palette hex as the display value a target must hold (the finish copies without encoding). */
+const rgb = (hex: string): Vector3 =>
+  new Vector3(
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255
+  )
+
+const VERT = /* glsl */ `
 void main() {
-  vColor = color;
-  vAlpha = 0.45 + 0.55 * bright;
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  // Perspective size, so stars the camera passes close to rush by large.
-  gl_PointSize = clamp(size * ${DISTANCE.toFixed(1)} / max(0.5, -mv.z), 1.5, 90.0) * uPixelRatio;
-  gl_Position = projectionMatrix * mv;
-}
-`
-const FRAG = `
-uniform vec4 uText;
-uniform float uFeather;
-varying vec3 vColor;
-varying float vAlpha;
-// 0 inside a screen rectangle (x0, y0, x1, y1 in device pixels), rising to 1
-// a feather's width outside it.
-float clear(vec4 r) {
-  vec2 p = gl_FragCoord.xy;
-  vec2 d = max(max(r.xy - p, p - r.zw), 0.0);
-  return smoothstep(0.0, uFeather, length(d));
-}
-void main() {
-  vec2 p = gl_PointCoord * 2.0 - 1.0;
-  float d = dot(p, p);
-  if (d > 1.0) discard;
-  float core = exp(-d * 30.0);
-  float body = exp(-d * 9.0) * 0.55;
-  float halo = exp(-d * 2.6) * 0.16 * (1.0 - d);
-  // Stars passing behind the slide's text sink to a glimmer, so it holds its
-  // contrast while the year rushes past.
-  float a = (core + body + halo) * vAlpha * mix(0.12, 1.0, clear(uText));
-  vec3 c = mix(vColor * 1.1, vec3(1.0), clamp(core * 0.45, 0.0, 1.0));
-  gl_FragColor = vec4(c * a, a);
+  gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `
 
-const GLOW_VERT = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  // A billboard: the quad faces the camera wherever it is.
-  vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-  vec2 scale = vec2(length(modelViewMatrix[0].xyz), length(modelViewMatrix[1].xyz));
-  gl_Position = projectionMatrix * (centre + vec4(position.xy * scale, 0.0, 0.0));
+const FRAG = /* glsl */ `
+precision highp float;
+uniform vec2 uRes;
+uniform float uRatio;
+uniform vec2 uSize;
+uniform float uT;
+uniform float uGrow;
+uniform float uHorizon;
+uniform float uTextEnd;
+uniform float uHem0;
+uniform vec4 uLine[3];
+uniform float uSoft;
+uniform vec3 uSeed;
+uniform vec3 uNight;
+uniform vec3 uLight;
+uniform vec3 uCyan;
+uniform vec3 uCobalt;
+uniform vec3 uPink;
+
+float hash(vec2 q) {
+  return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);
 }
-`
-const RIM_VERT = `
-varying vec3 vNormal;
-varying vec3 vView;
-void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vNormal = normalize(normalMatrix * normal);
-  vView = normalize(-mv.xyz);
-  gl_Position = projectionMatrix * mv;
+// A hash of an integer in exact float arithmetic (every step stays under 2^24).
+// The usual fract(sin(x) * 43758) is not safe for noise: the GPU compiler may
+// rewrite sin((i + 1) * k) as sin(i * k + k), and the multiplier turns that
+// rounding into a different value, so neighbouring cells disagree and the
+// noise breaks into hard vertical seams.
+float perm(float x) {
+  return mod((x * 34.0 + 1.0) * x, 289.0);
 }
-`
-// The year's edge, seen from outside: a thin limb of light, as an atmosphere
-// is lit at the horizon, so the cloud reads as one object.
-const RIM_FRAG = `
-uniform float uLevel;
-varying vec3 vNormal;
-varying vec3 vView;
-void main() {
-  float rim = 1.0 - abs(dot(vNormal, vView));
-  float a = pow(rim, 7.0) * 0.4 * uLevel;
-  gl_FragColor = vec4(vec3(0.72, 0.78, 0.92) * a, 1.0);
+float ihash(float i) {
+  return perm(perm(mod(i, 289.0)) + mod(floor(i / 289.0), 289.0)) / 289.0;
 }
-`
-const GLOW_FRAG = `
-uniform vec3 uHot;
-uniform float uLevel;
-varying vec2 vUv;
+float vnoise(float x) {
+  float i = floor(x);
+  float f = fract(x);
+  return mix(ihash(i), ihash(i + 1.0), f * f * (3.0 - 2.0 * f));
+}
+float fbm(float x) {
+  return 0.5 * vnoise(x) + 0.3 * vnoise(x * 2.03 + 7.1) + 0.2 * vnoise(x * 4.11 + 3.3);
+}
+float cover(float sd) {
+  return clamp(sd * uRatio + 0.5, 0.0, 1.0);
+}
+
+// Rays of one width: strands w CSS px apart, each with its own brightness,
+// flickering on its own clock. Returns brightness (x) and the strand's length factor (y).
+vec2 rays(float x, float w, float salt, float rate) {
+  float s = x / w;
+  float i = floor(s);
+  float f = fract(s);
+  float tt = uT * rate + ihash(i + salt) * 7.0;
+  float k = fract(tt);
+  float n = floor(tt);
+  float b = mix(ihash(i * 7.0 + n + salt), ihash(i * 7.0 + n + 1.0 + salt), k * k * (3.0 - 2.0 * k));
+  // Each strand is a thin core in its cell, not a filled stripe.
+  float off = 0.25 + 0.5 * ihash(i + salt + 501.0);
+  float prof = exp(-pow((f - off) * 3.6, 2.0));
+  return vec2(pow(b, 1.6) * prof, 0.45 + 0.75 * ihash(i + salt + 907.0));
+}
+
+// One curtain. hem0/hem1: the hem's height (fraction of H) at the left and the
+// right; len: the rays' length (fraction of H); pink: how far the top turns pink.
+vec3 curtain(vec2 p, float hem0, float hem1, float bend, float len, float gain, float pink, float salt) {
+  float u = p.x / uSize.x;
+  float H = uSize.y;
+  float drift = uT * 0.035;
+  float hem = H * mix(hem0, hem1, smoothstep(bend, 1.05, u));
+  hem += H * 0.035 * sin(u * 6.3 + salt + drift * 3.0);
+  hem += H * 0.018 * sin(u * 15.0 - salt * 2.0 - drift * 5.0);
+  hem += H * 0.03 * (fbm(u * 5.0 + salt) - 0.5);
+  float d = hem - p.y;
+  float L = H * len;
+  if (d < -12.0 || d > L * 1.4) return vec3(0.0);
+  // Rays lean a touch and slide with the fold, so the curtain ripples sideways.
+  float rx = p.x + d * 0.08 * sin(u * 3.0 + salt) + H * 0.02 * sin(u * 9.0 + drift * 4.0 + salt);
+  vec2 fine = rays(rx, 3.2, salt, 0.9);
+  vec2 mid = rays(rx, 11.0, salt + 1319.0, 0.45);
+  float broad = 0.25 + 0.75 * smoothstep(0.25, 0.75, fbm(rx / 110.0 + salt * 3.0 + drift * 6.0));
+  broad *= broad;
+  float v = d / (L * mid.y * (0.7 + 0.3 * fine.y) * uGrow + 1.0);
+  // Sharp lower edge, a hot hem, then a long fade up the ray.
+  // A faint scatter of light just under the hem, then nothing.
+  float lower = d >= 0.0 ? 1.0 : exp(d / 7.0) * 0.6;
+  float body = exp(-v * 2.0) * (1.0 - smoothstep(0.75, 1.0, v));
+  float fringe = exp(-pow((v - 0.72) * 4.0, 2.0)) * 0.3 * pink;
+  float strand = (0.55 * fine.x + 0.45 * mid.x * 1.3 + 0.08);
+  float I = gain * broad * strand * lower;
+  vec3 c = mix(uCyan, uCobalt, smoothstep(0.12, 0.6, v));
+  c = mix(c, uPink, smoothstep(0.35, 0.85, v) * pink);
+  vec3 col = c * I * body + uPink * I * fringe;
+  // The hem burns nearly white where the ray meets it.
+  // Folds catch more light: brighter knots travel along the hem.
+  float knot = 0.6 + 0.9 * smoothstep(0.45, 0.85, vnoise(u * 22.0 + salt - drift * 8.0));
+  col += mix(uCyan, uLight, 0.5) * I * knot * (exp(-abs(d) / 4.0) * 1.6 + exp(-max(d, 0.0) / 22.0) * 0.8);
+  return col;
+}
+
+float ridgeY(float x) {
+  float u = x / uSize.x;
+  float H = uSize.y;
+  float rise = smoothstep(0.42, 1.0, u);
+  float y = uHorizon - H * (0.02 + 0.03 * fbm(u * 6.0 + 2.0) + 0.17 * rise * (0.6 + 0.5 * fbm(u * 3.2 + 5.0)));
+  // Birch scrub along the crest: fine jagged teeth.
+  y -= 2.0 + 5.0 * pow(ihash(floor(x / 2.0)), 6.0) * smoothstep(0.35, 0.7, vnoise(x / 40.0));
+  return y;
+}
+
+vec3 stars(vec2 p) {
+  vec3 col = vec3(0.0);
+  for (int layer = 0; layer < 2; layer++) {
+    float cs = layer == 0 ? 15.0 : 7.0;
+    vec2 cell = floor(p / cs);
+    float h = hash(cell + float(layer) * 31.0);
+    if (h > (layer == 0 ? 0.45 : 0.3)) continue;
+    vec2 at = (cell + 0.2 + 0.6 * vec2(hash(cell + 3.7), hash(cell + 9.1))) * cs;
+    float b = pow(hash(cell + 5.3), 5.0);
+    float r = (layer == 0 ? 0.6 + 1.3 * b : 0.45);
+    float tw = 0.8 + 0.2 * sin(uT * (1.0 + 2.0 * h) + h * 40.0);
+    float a = cover(r - length(p - at)) * (layer == 0 ? 0.3 + 0.7 * b : 0.18) * tw;
+    col += mix(uLight, mix(uCyan, uLight, 0.6), hash(cell + 1.1)) * a;
+  }
+  return col;
+}
+
+// Light the scene adds at p (above the horizon): stars, curtains, cut by the ridge.
+vec3 sky(vec2 p, bool withStars) {
+  if (p.y > ridgeY(p.x)) return vec3(0.0);
+  vec3 col = withStars ? stars(p) : vec3(0.0);
+  col += curtain(p, 0.13, 0.2, 0.0, 0.22, 1.0, 0.9, uSeed.y);
+  col += curtain(p, uHem0, 0.8, uTextEnd / uSize.x - 0.08, 0.4, 2.0, 1.0, uSeed.x);
+  // The low curtain over the ridge on the left, under the type; it fades out to the right.
+  float lowFade = 1.0 - smoothstep(uTextEnd / uSize.x, uTextEnd / uSize.x + 0.5, p.x / uSize.x);
+  col += curtain(p, 0.74, 0.74, 0.0, 0.14, 2.0, 0.6, uSeed.z) * lowFade;
+  return col;
+}
+
+float boxDist(vec2 p, vec4 r) {
+  vec2 d = max(r.xy - p, p - r.zw);
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+}
+
 void main() {
-  float r = length(vUv - 0.5) * 2.0;
-  float a = exp(-r * 9.0) * 1.4 + exp(-r * 3.2) * 0.35;
-  gl_FragColor = vec4(uHot * a * uLevel, 1.0);
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
+  vec3 light;
+  if (p.y < uHorizon) {
+    light = sky(p, true);
+  } else {
+    // The lake: the sky at the mirrored point, compressed, broken into strands by a breath of wind.
+    float dy = p.y - uHorizon;
+    float row = floor(dy / 2.0);
+    float wob = (vnoise(row * 0.21 + uT * 0.3) - 0.5) * (1.5 + dy * 0.05);
+    vec2 q = vec2(p.x + wob, uHorizon - 1.0 - dy * 1.7);
+    float streak = vnoise(p.x / (40.0 + dy) + floor(dy / 2.0) * 13.7 + uT * 0.05);
+    float lines = 0.35 + 0.65 * smoothstep(0.2, 0.8, streak);
+    light = sky(q, false) * 1.0 * lines;
+    light += stars(vec2(p.x, uHorizon - dy * 1.7)) * 0.25 * lines;
+  }
+
+  // Dim only the scene's own light, in a tight soft margin round each line of type.
+  float m = 1.0;
+  for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(p, uLine[i])));
+  light *= mix(0.03, 1.0, m);
+
+  // Additive light, rolled off so dense rays saturate rather than clip.
+  vec3 col = uNight + (1.0 - exp(-light * 1.25));
+  // Film grain: a fixed speckle per device pixel.
+  col += (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.012;
+  gl_FragColor = vec4(col, 1.0);
 }
 `
 
-const createScene: SceneFactory = (ctx) => {
-  const stars = starRows(ctx.rows, [])
-  const cloud = buildConstellation(stars, stars, 'sphere')
-  const accent = Object.values(ctx.palette.hues)[0] ?? '#5eead4'
-  const colours = armColours(cloud.wedges, accent, colourRanks(stars))
-  const n = cloud.stars.length
+const clampPx = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
-  const total = n * (1 + MIST)
-  const pos = new Float32Array(total * 3)
-  const col = new Float32Array(total * 3)
-  const size = new Float32Array(total)
-  const bright = new Float32Array(total)
-  const c = new Color()
-  const white = new Color('#e8ecf4')
-  cloud.stars.forEach((s, i) => {
-    const y = s.y - cloud.centreY
-    pos.set([s.x, y, s.z], i * 3)
-    c.set(colours[s.wedge]).lerp(white, WASH)
-    col.set([c.r, c.g, c.b], i * 3)
-    size[i] = 7 + 10 * (s.output ?? 0.3)
-    bright[i] = s.recency
-    for (let k = 0; k < MIST; k += 1) {
-      const j = n + i * MIST + k
-      const jitter = (salt: number): number => (hash01(i, salt + k) - 0.5) * 0.9
-      pos.set([s.x + jitter(20), y + jitter(40), s.z + jitter(60)], j * 3)
-      col.set([c.r, c.g, c.b], j * 3)
-      size[j] = 3
-      bright[j] = -0.3
-    }
-  })
-  const starGeo = new BufferGeometry()
-  starGeo.setAttribute('position', new BufferAttribute(pos, 3))
-  starGeo.setAttribute('color', new BufferAttribute(col, 3))
-  starGeo.setAttribute('size', new BufferAttribute(size, 1))
-  starGeo.setAttribute('bright', new BufferAttribute(bright, 1))
-  const starMat = new ShaderMaterial({
+export default function closing(ctx: SceneContext): WrappedScene {
+  const { renderer, palette, slide } = ctx
+  const P = palette.hues
+  const r = rng(1402)
+  const seed = (): number => Math.floor(r() * 4000)
+  let width = Math.max(1, ctx.width)
+  let height = Math.max(1, ctx.height)
+
+  const uniforms = {
+    uRes: { value: new Vector2(1, 1) },
+    uRatio: { value: 1 },
+    uSize: { value: new Vector2(width, height) },
+    uT: { value: 0 },
+    uGrow: { value: 0 },
+    uHorizon: { value: 0 },
+    uTextEnd: { value: 0 },
+    uHem0: { value: 0.27 },
+    uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
+    uSoft: { value: 18 },
+    // Whole numbers: the shader's hash is exact only on integers.
+    uSeed: { value: new Vector3(seed(), seed(), seed()) },
+    uNight: { value: rgb(palette.background) },
+    uLight: { value: rgb(P.light) },
+    uCyan: { value: rgb(P.cyan) },
+    uCobalt: { value: rgb(P.cobalt) },
+    uPink: { value: rgb(P.pink) }
+  }
+  const material = new ShaderMaterial({
+    uniforms,
     vertexShader: VERT,
     fragmentShader: FRAG,
-    uniforms: {
-      uPixelRatio: { value: ctx.renderer.getPixelRatio() },
-      uText: { value: new Vector4() },
-      uFeather: { value: 60 }
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: CustomBlending,
-    blendSrc: OneFactor,
-    blendDst: OneMinusSrcColorFactor
-  })
-
-  const linkPos = new Float32Array(cloud.links.length * 6)
-  cloud.links.forEach((l, i) =>
-    linkPos.set(
-      [...pos.subarray(l.a * 3, l.a * 3 + 3), ...pos.subarray(l.b * 3, l.b * 3 + 3)],
-      i * 6
-    )
-  )
-  const linkGeo = new BufferGeometry()
-  linkGeo.setAttribute('position', new BufferAttribute(linkPos, 3))
-  const linkMat = new LineBasicMaterial({
-    color: '#9aa3b5',
-    transparent: true,
-    opacity: 0.08,
+    depthTest: false,
     depthWrite: false
   })
-
-  // The one hot light: the year's first sessions, at the heart of the sphere.
-  const hot = new Color(HERO_GLOW)
-  const glowGeo = new PlaneGeometry(1, 1)
-  const glowMat = new ShaderMaterial({
-    vertexShader: GLOW_VERT,
-    fragmentShader: GLOW_FRAG,
-    uniforms: { uHot: { value: new Vector3(hot.r, hot.g, hot.b) }, uLevel: { value: 1 } },
-    blending: AdditiveBlending,
-    transparent: true,
-    depthWrite: false
-  })
-  const core = new Mesh(glowGeo, glowMat)
-  core.scale.setScalar(RADIUS * 0.9)
-  core.frustumCulled = false
-
-  const rimGeo = new SphereGeometry(RADIUS * 1.04, 64, 32)
-  const rimMat = new ShaderMaterial({
-    vertexShader: RIM_VERT,
-    fragmentShader: RIM_FRAG,
-    uniforms: { uLevel: { value: 0 } },
-    blending: AdditiveBlending,
-    transparent: true,
-    depthWrite: false,
-    side: BackSide
-  })
-  const rim = new Mesh(rimGeo, rimMat)
-
-  const world = new Group()
-  world.add(rim)
-  world.add(core)
-  world.add(new LineSegments(linkGeo, linkMat))
-  world.add(new Points(starGeo, starMat))
-  // Far dust on a shell behind everything, fixed: the sky the year turns against.
-  const dustPos = new Float32Array(DUST * 3)
-  for (let i = 0; i < DUST; i += 1) {
-    const u = hash01(i, 11) * 2 - 1
-    const a = hash01(i, 12) * Math.PI * 2
-    const r = Math.sqrt(1 - u * u) * 180
-    dustPos.set([Math.cos(a) * r, u * 180, Math.sin(a) * r], i * 3)
-  }
-  const dustGeo = new BufferGeometry()
-  dustGeo.setAttribute('position', new BufferAttribute(dustPos, 3))
-  const dustMat = new PointsMaterial({
-    color: '#8d95a8',
-    size: 1.3,
-    sizeAttenuation: false,
-    transparent: true,
-    opacity: 0.4,
-    depthWrite: false
-  })
+  const geometry = new PlaneGeometry(2, 2)
   const scene = new Scene()
-  scene.background = new Color(HAZE)
-  scene.add(new Points(dustGeo, dustMat))
-  scene.add(world)
+  scene.add(new Mesh(geometry, material))
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
-  const camera = houseCamera()
-  camera.position.set(0, Math.sin(TILT) * DISTANCE, Math.cos(TILT) * DISTANCE)
-  camera.lookAt(0, 0, 0)
-  const centre = freeCentre(ctx.textBox)
-
-  const frameHeight = (): number => 2 * DISTANCE * Math.tan(((camera.fov / 2) * Math.PI) / 180)
-  // The whole year fits round the point it is centred on, clear of the text.
-  const room = {
-    x: 2 * Math.min(centre.x, 1 - centre.x) * 0.84,
-    y: 2 * Math.min(centre.y, 1 - centre.y) * 0.84
-  }
-  const startScale = (): number => frameHeight() / START_SPAN
-  const wholeScale = (): number =>
-    Math.min(frameHeight() * room.y, frameHeight() * camera.aspect * room.x) / (RADIUS * 2)
-  // Where it starts: the year's last session, on the rim where the year ended.
-  const last = n > 0 ? n - 1 : 0
-  const startAt = new Vector3(pos[last * 3] ?? 0, pos[last * 3 + 1] ?? 0, pos[last * 3 + 2] ?? 0)
-  const middle = new Vector3()
-
-  function resize(w: number, h: number): void {
-    frameAt(camera, w, h, centre)
-    const box = ctx.textBox
-    const pr = ctx.renderer.getPixelRatio()
-    starMat.uniforms.uFeather.value = 60 * pr
-    ;(starMat.uniforms.uText.value as Vector4).set(
-      box.left * w * pr,
-      (1 - box.bottom) * h * pr,
-      box.right * w * pr,
-      (1 - box.top) * h * pr
-    )
-  }
-  resize(ctx.width, ctx.height)
-
-  const pivot = new Vector3()
-  const up = new Vector3(0, 1, 0)
-  /**
-   * The pull-back at time t: the sphere's scale, eased on a log scale so the
-   * rush is as fast at a thousand times as at ten, and the point it is held
-   * on - the last session, sliding to the heart as the year comes into view.
+  /*
+   * The three lines' boxes, from main.css: `.wrapped__advance` centres the
+   * slide between the progress bars (17px) and the footer, with padding
+   * clamp(28px, 6vw, 120px) on the left; the headline's line box is 0.88 of
+   * its size, the caption's 1.15 after a 10px margin, the detail's ~1.25
+   * after 18px.
    */
-  function place(t: number): void {
-    const u = Math.min(1, Math.max(0, t / PULL_MS))
-    // Hard away, then braking: a cubic in and out, weighted to the start.
-    const k = u < 0.4 ? 0.5 * Math.pow(u / 0.4, 3) : 1 - 0.5 * Math.pow((1 - u) / 0.6, 3)
-    const from = startScale()
-    const to = wholeScale()
-    const s = Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * k)
-    const slide = k * k * (3 - 2 * k)
-    pivot.copy(startAt).lerp(middle, slide)
-    world.scale.setScalar(s)
-    world.rotation.y = -(t / 1000) * DRIFT.orbit * 2
-    pivot.applyAxisAngle(up, world.rotation.y).multiplyScalar(s)
-    world.position.copy(pivot).negate()
-    // The heart lights as the year comes into view.
-    const out = Math.min(1, Math.max(0, (k - 0.5) / 0.5))
-    glowMat.uniforms.uLevel.value = 0.25 + 0.75 * out
-    // The edge only once outside it: from within, a shell is fog, not a horizon.
-    rimMat.uniforms.uLevel.value = out * out
+  const layout = (): void => {
+    const ratio = renderer.getPixelRatio()
+    const buf = renderer.getDrawingBufferSize(new Vector2())
+    uniforms.uRes.value.copy(buf)
+    uniforms.uRatio.value = ratio
+    uniforms.uSize.value.set(width, height)
+    uniforms.uHorizon.value = 0.8 * height
+    uniforms.uSoft.value = Math.max(12, 0.014 * width)
+
+    const lines: [string, number, number, number, number, number][] = [
+      [slide.headline, 900, clampPx(56, 0.105 * width, 184), -0.045, 0.88, 0],
+      [slide.caption, 600, clampPx(19, 0.023 * width, 40), -0.015, 1.15, 10],
+      [slide.detail ?? '', 500, clampPx(13, 0.011 * width, 18), 0, 1.25, 18]
+    ]
+    const g = document.createElement('canvas').getContext('2d')
+    const left = clampPx(28, 0.06 * width, 120)
+    const foot = 37 + clampPx(16, 0.03 * height, 32)
+    const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
+    let y = (17 + height - foot) / 2 - block / 2
+    let textEnd = left
+    lines.forEach(([text, weight, size, track, lh, margin], i) => {
+      y += margin
+      let w = 0.6 * size * text.length
+      if (g !== null) {
+        g.font = `${weight} ${size}px Archivo`
+        g.letterSpacing = `${track * size}px`
+        w = g.measureText(text).width
+      }
+      const box = lh * size
+      // Glyphs overhang a tight line box (0.88) above and below; pad by a share of the size.
+      const pad = i === 0 ? 0.1 * size : 0.05 * size
+      if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
+      else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
+      textEnd = Math.max(textEnd, left + w)
+      y += box
+    })
+    uniforms.uTextEnd.value = textEnd
+    // The main curtain's hem hangs clear above the headline's margin, so the margin never cuts it.
+    const top = uniforms.uLine.value[0].y - uniforms.uSoft.value
+    uniforms.uHem0.value = clampPx(0.12, top / height - 0.07, 0.3)
+  }
+  layout()
+
+  let alive = true
+  document.fonts
+    ?.load('900 18px Archivo')
+    .then(() => {
+      if (alive) layout()
+    })
+    .catch(() => {})
+
+  const draw = (t: number): void => {
+    const u = Math.min(1, Math.max(0, t / INTRO_MS))
+    uniforms.uGrow.value = 0.05 + 0.95 * u * u * (3 - 2 * u)
+    uniforms.uT.value = t / 1000
+    renderer.render(scene, camera)
   }
 
-  let skipped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let skip = false
+  let offset = 0
   return {
-    introMs: 0,
-    frame(t) {
-      place(skipped ? t + PULL_MS : t)
-      ctx.renderer.render(scene, camera)
+    introMs: INTRO_MS,
+    frame(t: number): void {
+      if (skip) {
+        skip = false
+        offset = Math.max(0, INTRO_MS - t)
+      }
+      draw(t + offset)
     },
-    still() {
-      place(PULL_MS)
-      ctx.renderer.render(scene, camera)
+    still(): void {
+      draw(STILL_AT)
     },
-    resize,
-    skipIntro() {
-      skipped = true
+    skipIntro(): void {
+      skip = true
     },
-    dispose() {
-      for (const g of [starGeo, linkGeo, dustGeo, glowGeo, rimGeo]) g.dispose()
-      for (const m of [starMat, linkMat, dustMat, glowMat, rimMat]) m.dispose()
+    resize(w: number, h: number): void {
+      width = Math.max(1, w)
+      height = Math.max(1, h)
+      // The buffer size changes now; the line boxes follow on a short trailing debounce.
+      uniforms.uRes.value.copy(renderer.getDrawingBufferSize(new Vector2()))
+      uniforms.uSize.value.set(width, height)
+      uniforms.uHorizon.value = 0.8 * height
+      clearTimeout(timer)
+      timer = setTimeout(layout, 150)
+    },
+    dispose(): void {
+      alive = false
+      clearTimeout(timer)
+      geometry.dispose()
+      material.dispose()
     }
   }
 }
-
-export default createScene
