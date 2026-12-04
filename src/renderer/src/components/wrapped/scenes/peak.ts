@@ -1,10 +1,10 @@
 /**
- * `peak`: a moonrise over water, late at night (frame 09). A warm moon stands
- * half out of the sea at the right, its glade broken into thousands of flecks
- * of yellow, orange and pink that each glitter on their own clock, narrow at
- * the horizon and widening toward the viewer. Cobalt rises off the horizon
- * into the night, thin cloud strands are lit from below, a few stars show and
- * a low headland sits on the left.
+ * `peak`: a moonrise over water, late at night (frame 09). A pale, almost-white
+ * moon stands half out of the sea at the right, its glade broken into thousands
+ * of flecks of that same moonlight and a few of pink that each glitter on their
+ * own clock, narrow at the horizon and widening toward the viewer. Cobalt rises
+ * off the horizon into the night, thin cloud strands are lit from below, a few
+ * stars show and a low headland sits on the left.
  *
  * The slide draws no data: the headline names the hours.
  *
@@ -66,7 +66,12 @@ const NOISE = /* glsl */ `
   float fbm(vec2 p) { float s = 0.0; float a = 0.5; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 11.7; a *= 0.5; } return s / 0.9375; }
 `
 
-const COLOURS = /* glsl */ `uniform vec3 cNight, cCobalt, cPink, cOrange, cYellow, cLight;`
+const COLOURS = /* glsl */ `
+  uniform vec3 cNight, cCobalt, cPink, cOrange, cYellow, cLight;
+  // Moonlight is very nearly white with the faintest warm cast, as a moonrise photograph shows.
+  // The disc, the halo of dots round it and the glade on the water all read from this one value.
+  #define MOON_PALE mix(cYellow, cLight, 0.88)
+`
 // uS: device pixels per design pixel (the design is 900 tall); uHor, uMoon, uMR in device pixels.
 const LAYOUT = /* glsl */ `uniform vec2 uRes; uniform float uS, uT, uHor, uMR, uLift; uniform vec2 uMoon;`
 
@@ -108,7 +113,7 @@ const SKY_FRAG = /* glsl */ `
       c = mix(cNight, cCobalt, 0.62 * pow(1.0 - hy, 2.2));
       // The moon's halo is the sky's one light: fine dots, dense by the moon, thinning out.
       float halo = exp(-max(rm - 1.0, 0.0) * 2.4) * smoothstep(3.0, 1.7, rm);
-      vec3 hc = mix(mix(cYellow, cOrange, 0.25), mix(cPink, cOrange, 0.4), smoothstep(0.0, 1.4, rm - 1.0));
+      vec3 hc = mix(MOON_PALE, mix(cPink, cOrange, 0.4), smoothstep(0.0, 1.4, rm - 1.0));
       c += hc * stip(p, cell, halo * 0.36, 7.0) * uLift;
       // Cloud strands lit from below, thick near the moon's height, warm near it.
       float band = exp(-pow((p.y - uHor - 0.26 * uRes.y) / (0.11 * uRes.y), 2.0));
@@ -134,15 +139,15 @@ const SKY_FRAG = /* glsl */ `
       if (rm < 1.02) {
         vec2 q = dm / uMR;
         float t = q.y * 0.5 + 0.5;
-        // Pale: yellow mixed toward light, a little warmer low down, soft orange maria.
-        vec3 m = mix(mix(cYellow, cLight, 0.3), mix(cYellow, cLight, 0.6), smoothstep(0.0, 1.0, t));
+        // Almost white, a trace warmer at the lower limb; maria are a dimmer grey, not a hue.
+        vec3 m = mix(mix(cYellow, cLight, 0.78), mix(cYellow, cLight, 0.94), smoothstep(0.0, 1.0, t));
         float mare = smoothstep(0.48, 0.74, fbm(q * 2.6 + vec2(3.1, 7.4)));
-        m = mix(m, mix(cOrange, cYellow, 0.55), mare * 0.38);
+        m = mix(m, MOON_PALE * 0.82, mare * 0.42);
         m *= 0.93 + 0.07 * vn(q * 34.0);
         m *= 0.8 + 0.2 * sqrt(max(0.0, 1.0 - dot(q, q)));
-        // Extinction: the low limb, through more air, is redder and dimmer.
+        // Extinction: the low limb, through more air, is a touch warmer and dimmer.
         float low = exp(-(p.y - uHor) / (0.35 * uMR));
-        m = mix(m, mix(cOrange, cYellow, 0.4) * 0.9, low * 0.4);
+        m = mix(m, mix(cYellow, cLight, 0.6) * 0.92, low * 0.28);
         m *= 0.45 + 0.55 * uLift;
         c = mix(c, m, smoothstep(uMR + 0.8, uMR - 0.8, length(dm)));
       }
@@ -182,7 +187,7 @@ const GLADE_VERT = /* glsl */ `
     float swell = 0.65 + 0.35 * sin(y / (11.0 * uS) * (0.2 + 0.8 * d) + uT * 1.6 + aP.x * 0.3);
     float core = 1.0 - 0.65 * abs(aF.y);
     float a = (0.03 + 1.5 * glint) * swell * core * (1.0 - 0.4 * d) * uLift;
-    vec3 col = aF.w < 0.6 ? cYellow : (aF.w < 0.9 ? mix(cYellow, cLight, 0.75) : cPink);
+    vec3 col = aF.w < 0.6 ? MOON_PALE : (aF.w < 0.9 ? mix(cYellow, cLight, 0.5) : cPink);
     vCol = mix(col, vec3(1.0), glint * glint * 0.4) * a;
     vUv = position.xy;
     vec2 at = vec2(x, y) + position.xy * vec2(w, h) * 0.5;
