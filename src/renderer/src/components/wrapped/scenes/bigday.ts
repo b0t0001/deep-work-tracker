@@ -530,9 +530,11 @@ function linear(hex: string): [number, number, number] {
 const luma = (c: number[]): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 /** The ink never gets the gloss of a mirror: this much of the light's colour. */
 const GLOSS = 0.92
-/** Calibration renders at this fraction of each dimension; the bias is in design pixels. */
-const CAL_SCALE = 0.5
+/** Calibration renders at this fraction of each dimension (1/16 the pixels); the bias is in design pixels. */
+const CAL_SCALE = 0.25
 const RESIZE_DEBOUNCE_MS = 150
+/** Found biases, keyed on size, pixel ratio and type margins: the search is deterministic. */
+const biasCache = new Map<string, number>()
 
 const createScene: SceneFactory = (ctx) => {
   const { renderer } = ctx
@@ -664,6 +666,12 @@ const createScene: SceneFactory = (ctx) => {
    */
   function calibrate(cw: number, ch: number): void {
     const ratio = renderer.getPixelRatio()
+    const key = `${cw}x${ch}@${ratio}|${cacheKey}`
+    const known = biasCache.get(key)
+    if (known !== undefined) {
+      u.uBias.value = known
+      return
+    }
     const target = new WebGLRenderTarget(Math.round(cw * CAL_SCALE), Math.round(ch * CAL_SCALE), {
       type: UnsignedByteType,
       format: RGBAFormat,
@@ -682,6 +690,7 @@ const createScene: SceneFactory = (ctx) => {
     }
     u.uBias.value = (lo + hi) / 2
     if (Math.abs(u.uBias.value) > 29) console.warn('bigday: area bias hit its limit', u.uBias.value)
+    biasCache.set(key, u.uBias.value)
     u.uDpr.value = ratio
     renderer.setRenderTarget(before)
     target.dispose()
