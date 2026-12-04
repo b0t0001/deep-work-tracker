@@ -1,8 +1,13 @@
 /**
  * Exercises `src/shared/wrapped.ts` on a year small enough to total by hand.
  *
- *   npx esbuild scripts/wrapped-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/w.mjs
+ *   npx esbuild scripts/wrapped-check.ts --bundle --platform=node --format=esm --alias:@shared=./src/shared --outfile=<tmp>/w.mjs
  *   node <tmp>/w.mjs
+ *
+ * The alias is not optional: this file imports a scene for the fireworks
+ * arithmetic, and scenes reach shared code through the `@shared` path that
+ * electron-vite defines. Without it esbuild cannot resolve that import, and a
+ * stale bundle left in `out/` will run instead and report an older pass count.
  *
  * Every expected figure below was worked out on paper from the fixture, not
  * read back out of the implementation - a table copied from the code only
