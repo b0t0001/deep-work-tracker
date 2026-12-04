@@ -31,6 +31,7 @@ images are in `refs/`.
 | 03 | projects | paper | cobalt | 5.5 / 14.5 / 7.0 |
 | 04 | newprojects | night | orange | 7.6 / 16.4 / 9.4 |
 | 05 | month | paper | cobalt | 5.7 / 14.8 / 7.1 |
+| 05 | years *(replaces month)* | night | pink | 5.8 / 17.5 / 10.0 |
 | 06 | week | night | cyan | 9.6 / 17.4 / 9.9 |
 | 07 | bigday | night | orange | 8.1 / 17.3 / 9.9 |
 | 08 | streak | paper | cobalt | 5.6 / 14.7 / 7.1 |
@@ -86,6 +87,32 @@ images are in `refs/`.
   (`refs/muller-brockmann-musica-viva.jpg`).
 - **Motion:** the columns rise left to right and the sun slides in behind January. Then it
   holds.
+
+### 05 years: "4.4x" — replaces month
+- **Ground:** night.
+- **Style:** four black holes, one per year of the history, Interstellar's Gargantua with the
+  two effects Nolan's team took out put back. Mass is hours worked and a Schwarzschild radius
+  is linear in mass, so the horizons are honestly sized: 2023 is 0.214 of 2025, 2024 is 0.510,
+  2026 is 0.942. The disk is cobalt through cyan; the approaching limb runs to white, the
+  receding one is nearly extinguished with a pink fringe where it still reads. No gold.
+- **The physics is computed, not painted.** `u'' = -u + 3u²` is integrated once per impact
+  parameter to give r(ψ; b); each disk particle solves that table for its direct image and
+  again for the image lensed round the far side, which is what throws the back of the disk
+  over the top of the shadow and under the bottom. Doppler and gravitational shift are both
+  on — `g = sqrt(1 - 3M/r) / (1 + Ω α sin i)` — with the brightness band-limited rather than
+  bolometric, which is why the receding side goes to almost nothing. Shadow and photon ring
+  are Bardeen's exact Kerr critical curve at a/M = 0.98, so the shadow is flattened on the
+  prograde side and sits 2.3 M off centre. The star field is lensed by the same deflection
+  integral, which smears the stars into arcs round each Einstein ring.
+- **References:** Thorne, James, von Tunzelmann & Franklin, arXiv:1502.03808, figures 15a–c
+  (`refs/gargantua-thorne-fig15a-no-shifts.jpg`,
+  `refs/gargantua-thorne-fig15b-doppler-hue.jpg`,
+  `refs/gargantua-thorne-fig15c-full-shift.jpg`) — 15a is the geometry the film used, 15c is
+  the fully shifted render the user asked for. Also the EHT images (`refs/eht-m87.jpg`,
+  `refs/eht-sgr-a-star.jpg`) for how asymmetric a real ring is.
+- **Motion:** the disks turn. Every strand is a real orbit, so advancing the particles in φ
+  moves them along their own lensed paths — the arch shears, the bright limb boils, and the
+  shadow and ring stay put. Slow: about one inner orbit in six seconds.
 
 ### 06 week: "49.0 h"
 - **Ground:** night.

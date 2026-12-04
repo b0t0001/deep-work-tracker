@@ -162,7 +162,7 @@ function paint(ctx, W, H) {
     // is extinguished rather than merely tinted, which is the whole point of the slide.
     const shade = g => g >= 1
       ? mix(PAL.cyan, PAL.light, Math.min(1, (g - 1) * 1.6))
-      : mix(mix(PAL.cyan, PAL.pink, Math.min(1, (1 - g) * 2.6)), PAL.night, Math.min(0.78, (1 - g) * 1.9))
+      : mix(mix(PAL.cyan, PAL.pink, Math.min(1, (1 - g) * 2.6)), PAL.night, Math.min(0.7, (1 - g) * 1.8))
 
     // --- lensed star field: solve b - D*deflection(b) = rho for the two images --------
     ctx.globalCompositeOperation = 'lighter'
@@ -198,9 +198,9 @@ function paint(ctx, W, H) {
       const th = r() * 6.283, R = KC(th) * (1 + (r() - 0.5) * 0.016)
       const X = R * Math.cos(th), Y = R * Math.sin(th)
       const g = Math.sqrt(1 - 3 / 8) / Math.max(0.16, 1 + Math.pow(4.2, -1.5) * X * si * 2.1)
-      const I = bright(g) * 0.16 * gain * (0.35 + r())
+      const I = bright(g) * 0.13 * gain * (0.3 + r())
       if (!(I > 0.012)) continue
-      ctx.strokeStyle = rgba(shade(g), Math.min(0.62, I))
+      ctx.strokeStyle = rgba(shade(g), Math.min(0.5, I))
       ctx.lineWidth = (0.35 + Rpx / 420) * (0.7 + r() * 0.7)
       const d = 0.01 + r() * 0.026, R2 = KC(th + d)
       ctx.beginPath(); ctx.moveTo(cx + X * S, cy - Y * S)
@@ -215,7 +215,10 @@ function paint(ctx, W, H) {
       const dph = 0.3 * Math.pow(6 / rd, 1.5) * (0.6 + r() * 0.9)
       // filaments: a noise field frozen into the disk, so light is strands, never a wash
       const fil = N.fbm(Math.cos(ph0) * rd * 0.42, Math.sin(ph0) * rd * 0.42, 4)
-      const em = Math.pow(rIn / rd, 1.9) * (0.2 + Math.pow(Math.max(0, fil - 0.3) * 1.8, 1.5))
+      // feather both rims: a disk that stops dead draws a cut-out, not an arch
+      const u = (rd - rIn) / (rOut - rIn)
+      const edge = Math.min(1, u / 0.07) * (1 - u * u * u)
+      const em = edge * Math.pow(rIn / rd, 1.9) * (0.2 + Math.pow(Math.max(0, fil - 0.3) * 1.8, 1.5))
       for (let n = 0; n < 2; n++) {
         const pts = []
         for (let j = 0; j < NSEG; j++) { const p = img(rd, ph0 + dph * j / (NSEG - 1), n); if (p) pts.push(p) }
