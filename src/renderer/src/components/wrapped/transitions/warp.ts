@@ -1,34 +1,34 @@
 /**
  * `warp`: the default move between slides, and so the most-seen piece of the
- * story. It is the house camera accelerating: it punches forward into the
- * outgoing scene, which smears past in motion blur and drains to grey, the
- * frame fills with white speed streaks round one hot light dead ahead, the
- * light swells until the frame burns out to white, and the white thins away on
- * the incoming scene.
+ * story. One long dolly: the camera keeps travelling forward, the outgoing
+ * scene swells gently past it, and the next one is already coming at you and
+ * decelerating to rest. The handover is a cross-dissolve two thirds of the way
+ * in, so the last third is the arrival settling - one direction, longer.
  *
- * The white burnout is the part the user liked (12/03/2026). It replaced a
- * spectrum-coloured corridor they called corny, and a scan-line glitch was
- * taken out for strobing: the move is calm, one continuous swell, no cuts.
+ * It used to punch forward, drain the world to grey, fill the frame with white
+ * speed streaks round one hot light and burn out to WHITE before thinning away
+ * on the next slide. The user cut it on 12/04/2026: *"the time jump transition
+ * no longer is very good... it's too like flashy, yk? i need something buttery
+ * smooth"*. So the move is carried entirely by motion now. **Nothing here may
+ * spike the frame's brightness** - no burnout, no bloom, no hot light, no
+ * streaks exploding from the centre. The mean luminance only ever walks
+ * between the two scenes' own levels, which is what a dolly looks like.
  *
- * The flight heads for the point the scenes frame their subject on (the
- * centre of the space the text leaves), so the camera flies at the thing the
- * slide was about and arrives at the next one's. The streaks and the light
- * dim under the text box, which stays up through the move.
+ * Both scenes are magnified throughout (z >= 1), never minified. A z below 1
+ * samples outside the picture and paints a black border round the incoming
+ * slide, which is a luminance dip at the edges and reads as a frame dropping
+ * in rather than a camera arriving.
+ *
+ * The flight heads for the point the scenes frame their subject on (the centre
+ * of the space the text leaves), so the camera travels at the thing the slide
+ * was about and arrives at the next one's.
  *
  * A pure function of `progress`: Back plays the same move with progress
  * running 1 to 0, which is the flight in reverse.
  *
  * One full-screen quad, one draw call, no allocation per frame.
  */
-import {
-  Mesh,
-  OrthographicCamera,
-  PlaneGeometry,
-  Scene,
-  ShaderMaterial,
-  Vector2,
-  Vector4
-} from 'three'
+import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2 } from 'three'
 import type { Texture } from 'three'
 import { freeCentre } from '../houseCamera'
 import type { TransitionFactory } from '../scene'
@@ -45,108 +45,51 @@ const FRAG = `
 uniform sampler2D uFrom;
 uniform sampler2D uTo;
 uniform float uP;
-uniform vec2 uAspect;
 uniform vec2 uCentre;
-uniform float uSeed;
-// The text box in uv (left, bottom, right, top): streaks and light dim under it.
-uniform vec4 uText;
 varying vec2 vUv;
 
-float hash(float n) { return fract(sin(n * 12.9898 + uSeed) * 43758.5453); }
-
-// A scene seen at speed: zoomed by z about the vanishing point and smeared
-// along the line of flight, eight taps deep. Outside the picture is dark.
-vec3 rush(sampler2D tex, vec2 uv, float z, float smear) {
+// A scene moving toward the camera: magnified by z about the vanishing point
+// and smeared a little along the line of flight. z is never below 1, so no tap
+// ever leaves the picture and there is no dark edge to fade.
+vec3 travel(sampler2D tex, vec2 uv, float z, float smear) {
   vec2 c = uv - uCentre;
   vec3 acc = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    float f = float(i) / 7.0;
-    vec2 q = uCentre + c / (z * (1.0 + smear * f));
-    vec2 edge = smoothstep(0.0, 0.02, q) * smoothstep(0.0, 0.02, 1.0 - q);
-    acc += texture2D(tex, clamp(q, 0.0, 1.0)).rgb * edge.x * edge.y;
+  for (int i = 0; i < 6; i++) {
+    float f = float(i) / 5.0;
+    acc += texture2D(tex, uCentre + c / (z * (1.0 + smear * f))).rgb;
   }
-  return acc / 8.0;
-}
-
-// One layer of streaks: n lanes round the vanishing point, each a dash flying
-// outward, travelled d along the flight so far.
-float streaks(float ang, float r, float n, float d, float len, float salt) {
-  float lane = floor(ang * n);
-  float across = fract(ang * n) - 0.5;
-  float h = hash(lane + salt);
-  // Not every lane has a dash, and each has its own thickness.
-  if (h < 0.35) return 0.0;
-  float width = mix(0.06, 0.22, hash(lane + salt + 3.0));
-  float line = smoothstep(width, 0.0, abs(across));
-  // The dash: its head flies out, accelerating with distance (perspective).
-  float head = pow(fract(h * 7.31 + d * mix(1.2, 2.4, hash(lane + salt + 5.0))), 2.0) * 1.7;
-  float body = smoothstep(head - len, head, r) * step(r, head);
-  return line * body * smoothstep(0.03, 0.2, r) * mix(0.4, 1.0, hash(lane + salt + 9.0));
+  return acc / 6.0;
 }
 
 void main() {
   float p = clamp(uP, 0.0, 1.0);
-  // Speed: a hard punch, a long top, a brake.
-  float speed = pow(sin(3.14159265 * p), 0.7);
-  // Distance flown so far, for the streaks.
-  float d = 0.5 - 0.5 * cos(3.14159265 * p);
+  // Smootherstep: zero velocity at both ends, so the move eases in and out
+  // with no stutter where it meets a slide sitting still.
+  float e = p * p * p * (p * (p * 6.0 - 15.0) + 10.0);
+  // One gentle bell for the smear. Zero at both ends for the same reason.
+  float speed = sin(3.14159265 * p);
 
-  // No glitch or scan lines: the user wants the move calm, nothing strobing.
-  vec2 uv = vUv;
+  // The outgoing scene accelerates past; the incoming one is already rushing
+  // at the camera and brakes to rest. Same direction, so the move is one
+  // continuous travel through the handover rather than two gestures.
+  vec3 from = travel(uFrom, vUv, mix(1.0, 2.2, e), 0.10 * speed);
+  vec3 to = travel(uTo, vUv, mix(1.5, 1.0, e), 0.08 * speed);
 
-  // Leaving: the outgoing scene swells past the camera. Arriving: the
-  // incoming one opens ahead and settles.
-  float outZ = 1.0 + 6.0 * pow(smoothstep(0.0, 0.6, p), 2.0);
-  float inZ = mix(0.4, 1.0, smoothstep(0.35, 1.0, p));
-  vec3 from = rush(uFrom, uv, outZ, 0.45 * speed);
-  vec3 to = rush(uTo, uv, inZ, 0.35 * speed);
-  vec3 scene = mix(from, to, smoothstep(0.38, 0.62, p));
-  // At speed the world drains to grey: only the hot light keeps colour.
-  float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
-  scene = mix(scene, vec3(luma), 0.85 * speed) * (1.0 - 0.35 * speed);
-
-  vec2 c = (uv - uCentre) * uAspect;
-  float r = length(c);
-  float ang = atan(c.y, c.x) / 6.28318530 + 0.5;
-  float len = 0.04 + 0.5 * speed;
-  float s = streaks(ang, r, 220.0, d * 3.0, len, 0.0)
-          + 0.6 * streaks(ang, r, 90.0, d * 2.0, len * 1.4, 41.0);
-
-  // The one hot light, dead ahead: a white core, a warm halo, and a thin
-  // horizontal flare through it, as a lens draws a light that bright.
-  vec3 hot = vec3(1.0, 0.93, 0.82);
-  vec3 light = vec3(0.93, 0.95, 1.0) * s * 0.85;
-  light += hot * (exp(-r * 70.0) * 1.6 + exp(-r * 7.0) * 0.35);
-  light += hot * exp(-abs(c.y) * 220.0) * exp(-abs(c.x) * 2.2) * 0.45;
-
-  vec2 inT = smoothstep(uText.xy - 0.06, uText.xy, vUv) * (1.0 - smoothstep(uText.zw, uText.zw + 0.06, vUv));
-  float underText = inT.x * inT.y;
-  light *= 1.0 - 0.8 * underText;
-
-  vec3 col = scene + light * speed;
-  // The burnout: the hot light swells from dead ahead until the whole frame
-  // is white at the top of the speed, then the white thins away to show the
-  // next slide already there.
-  float rise = smoothstep(0.2, 0.48, p);
-  float reach = rise * 2.4;
-  float burn = smoothstep(reach, reach - 0.7, r) * rise * (1.0 - smoothstep(0.52, 0.82, p));
-  col = mix(col, vec3(1.0, 0.985, 0.96), clamp(burn, 0.0, 1.0));
-  gl_FragColor = vec4(col, 1.0);
+  // The handover is done by 0.65, leaving the last third to the arrival
+  // settling - the "one direction, longer" the user asked for. A dissolve
+  // always shows both scenes, so there is no moment with neither on screen.
+  gl_FragColor = vec4(mix(from, to, smoothstep(0.25, 0.65, p)), 1.0);
 }
 `
 
 const createTransition: TransitionFactory = (ctx) => {
-  const box = ctx.textBox
-  const centre = freeCentre(box)
+  const centre = freeCentre(ctx.textBox)
   const uniforms = {
     uFrom: { value: null as Texture | null },
     uTo: { value: null as Texture | null },
     uP: { value: 0 },
-    uAspect: { value: new Vector2(1, 1) },
     // uv is y up; the free centre is y down.
-    uCentre: { value: new Vector2(centre.x, 1 - centre.y) },
-    uSeed: { value: 0 },
-    uText: { value: new Vector4(box.left, 1 - box.bottom, box.right, 1 - box.top) }
+    uCentre: { value: new Vector2(centre.x, 1 - centre.y) }
   }
   const material = new ShaderMaterial({
     vertexShader: VERT,
@@ -160,35 +103,19 @@ const createTransition: TransitionFactory = (ctx) => {
   scene.add(new Mesh(geometry, material))
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
-  function resize(width: number, height: number): void {
-    const a = width / Math.max(1, height)
-    uniforms.uAspect.value.set(a >= 1 ? a : 1, a >= 1 ? 1 : 1 / a)
-  }
-  resize(ctx.width, ctx.height)
-
-  // A new move - new streaks and tears - whenever the textures change or
-  // progress jumps, since a host may reuse one pair of targets for every move.
-  let lastFrom: Texture | null = null
-  let lastTo: Texture | null = null
-  let lastP = Number.NaN
-  let move = 0
-
   return {
     durationMs: 1100,
     frame(progress, from, to) {
-      if (from !== lastFrom || to !== lastTo || !(Math.abs(progress - lastP) < 0.4)) {
-        lastFrom = from
-        lastTo = to
-        move += 1
-        uniforms.uSeed.value = (move * 17.17) % 100
-      }
       uniforms.uFrom.value = from
       uniforms.uTo.value = to
-      lastP = progress
       uniforms.uP.value = progress
       ctx.renderer.render(scene, camera)
     },
-    resize,
+    // Nothing here is sized in pixels: the move is in uv, about the same
+    // vanishing point at every aspect.
+    resize() {
+      // Nothing to do.
+    },
     dispose() {
       geometry.dispose()
       material.dispose()
