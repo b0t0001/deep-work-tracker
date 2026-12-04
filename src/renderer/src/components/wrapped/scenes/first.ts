@@ -42,7 +42,19 @@ import {
   Vector3,
   Vector4
 } from 'three'
+import { capFor, lineRects, placeRects } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
+
+/**
+ * How deep the scene's light piles on one pixel under a word: six additive
+ * draws of thousands of overlapping strands, heads and motes, so a fragment
+ * gets a quarter of the budget and the core of a break lands on it. Both
+ * numbers are read back out of the story check rather than reasoned about -
+ * see `cap`.
+ */
+const STACK = 4
+/** What that core piles up to out of the shader, which the multiply divides. */
+const PILE = 1.35
 
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
 const INTRO = 3.0
@@ -277,7 +289,9 @@ const rgb = (hex: string): Rgb =>
 const COMMON = /* glsl */ `
   uniform float uTime, uPR, uMirror, uCapK;
   uniform vec2 uRes;
-  uniform vec4 uBox;
+  uniform vec4 uLine[3];  // the three text lines, device px, y up (placeRects)
+  uniform vec3 uCeil;     // what the whole scene may write under each, 0-1
+  uniform vec3 uDim;      // and what its light is multiplied by there
   uniform vec3 uCam;      // what sits at the centre of the screen, in wide-shot pixels, and the zoom
   float hash(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
   float hash2(vec2 p) { return hash(p.x * 17.0 + p.y * 289.0); }
@@ -311,9 +325,8 @@ const COMMON = /* glsl */ `
     return view(px);
   }`
 const CAP = /* glsl */ `
-  // Over the words the scene's own light is held down - a ceiling, not a
-  // multiply, so the night itself is untouched and only what crosses the type
-  // is dimmed - and the falloff is wide, because a short one reads as a box.
+  // Over the words the scene's own light is held down, over a falloff several
+  // times wider than the holding is deep, because a short one reads as a box.
   float boxIn(vec2 p, vec4 b, float soft) {
     vec2 d = max(b.xy - p, p - b.zw);
     return 1.0 - smoothstep(-2.0, soft, max(d.x, d.y));
@@ -321,14 +334,39 @@ const CAP = /* glsl */ `
   vec3 cap(vec3 c) {
     vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
     vec2 r = uRes;
-    // uCapK: nothing is held down while the drone shot is running, since there
-    // are no words on screen yet to protect.
-    float text = boxIn(p, uBox, 0.075 * uRes.y) * uCapK;
+    /*
+     * What the words sit on is the *sum* of everything drawn there, and this
+     * scene is six additive draws of thousands of overlapping strands and
+     * heads. So a ceiling on a fragment cannot bound it: one ceiling of 0.1
+     * over the whole text box left the pink headline on a mid grey, 1.00:1,
+     * and dropping that ceiling to a line's own budget still left 2.2:1 in
+     * the core of the one shell that breaks on the words, where fifty strands
+     * each write their allowance.
+     *
+     * Two things together, in this order. **A multiply**, which an additive
+     * pile obeys exactly - dim every contribution by a fifth and the pile is
+     * a fifth - so the strands stay strands and only go quiet; the factor is
+     * the line's budget over what a break's core actually piles up to
+     * (uDim). Then **the ceiling**, which catches whatever a brighter break
+     * than that one would still write.
+     *
+     * The budget is the grey that line's colour holds 4.5:1 against, less the
+     * night underneath, and a fragment may write a STACKth of it. Per line,
+     * not per box: the box is a third of the frame and holding all of it this
+     * far down would be a hole in the show. uCapK: nothing is held down while
+     * the drone shot runs, since there are no words yet to protect.
+     */
+    float soft = max(110.0, 0.12 * uRes.y) * uPR;
+    for (int i = 0; i < 3; i++) {
+      vec2 d = max(uLine[i].xy - gl_FragCoord.xy, gl_FragCoord.xy - uLine[i].zw);
+      float w = (1.0 - smoothstep(0.0, soft, length(max(d, vec2(0.0))))) * uCapK;
+      vec3 q = c * mix(1.0, uDim[i], w);
+      c = mix(q, min(q, vec3(uCeil[i] / ${STACK.toFixed(1)})), w);
+    }
     float btn = max(max(boxIn(p, vec4(0.015, 0.915, 0.095, 0.985) * r.xyxy, 18.0),
                         boxIn(p, vec4(0.9, 0.915, 0.985, 0.985) * r.xyxy, 18.0)),
                     max(boxIn(p, vec4(0.46, 0.925, 0.54, 0.975) * r.xyxy, 18.0),
                         boxIn(p, vec4(0.935, 0.02, 0.995, 0.075) * r.xyxy, 18.0)));
-    c = mix(c, min(c, vec3(0.1)), text);
     return mix(c, min(c, vec3(0.25)), btn);
   }
   // The lake breaks every reflection into rippling dashes.
@@ -588,10 +626,34 @@ const LAKE_FRAG = /* glsl */ `
   }`
 
 export default function first(ctx: SceneContext): WrappedScene {
-  const { renderer, palette, textBox } = ctx
+  const { renderer, palette } = ctx
   let width = ctx.width
   let height = ctx.height
   const hue = (h: Hue): Rgb => rgb(palette.hues[h])
+  /*
+   * What the whole scene may write under each line, as a value these shaders
+   * output: the brightest grey that line's colour holds 4.5:1 against, less
+   * the night it is already standing on. Pink leaves 0.09 of that, which is
+   * why a firework crossing the headline has to go so quiet; the caption's
+   * near-white leaves 0.33 and keeps the show nearly intact under it. The
+   * floor is there so a dark headline colour can never ask for black.
+   */
+  const night = Math.max(...rgb(palette.background))
+  const ceil = (hex: string, opacity: number): number =>
+    Math.max(0.02, Math.pow(capFor(hex, opacity), 1 / 2.2) - night)
+  const ceiling = new Vector3(
+    ceil(palette.headline, 1),
+    ceil(palette.text, 1),
+    ceil(palette.text, 0.75)
+  )
+  /*
+   * And how far the light is turned down to get there: a line's budget over
+   * what the scene piles up at the core of a break. PILE is measured, not
+   * guessed: it is what the story check reads back out of the core of the
+   * shell that breaks on the headline, which is the brightest thing in the
+   * show that ever lands on a word. Halve it and that core returns.
+   */
+  const dimming = new Vector3(...ceiling.toArray().map((c) => Math.min(1, c / PILE)))
   // Cobalt is too dark to burn on night alone: lifted toward cyan, still blue.
   const shellColour = (h: Hue): Rgb => {
     const c = hue(h)
@@ -604,7 +666,9 @@ export default function first(ctx: SceneContext): WrappedScene {
     uTime: { value: 0 },
     uPR: { value: renderer.getPixelRatio() },
     uRes: { value: new Vector2(width, height) },
-    uBox: { value: new Vector4() },
+    uLine: { value: [0, 1, 2].map(() => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
+    uCeil: { value: ceiling },
+    uDim: { value: dimming },
     uMirror: { value: 0 },
     uCapK: { value: 0 },
     uCam: { value: new Vector3(0, 0, 1) },
@@ -613,12 +677,6 @@ export default function first(ctx: SceneContext): WrappedScene {
   }
   const sizeUniforms = (): void => {
     U.uRes.value.set(width, height)
-    U.uBox.value.set(
-      textBox.left * width,
-      textBox.top * height,
-      textBox.right * width,
-      textBox.bottom * height
-    )
   }
   sizeUniforms()
 
@@ -813,6 +871,9 @@ export default function first(ctx: SceneContext): WrappedScene {
     U.uCam.value.set(...droneCam(t, e, width, height))
     // Nothing is held down while the drone shot runs: no words are on screen.
     U.uCapK.value = e
+    // Where the words are this frame. Absent - the whole intro - they park off
+    // screen and nothing is held down at all.
+    placeRects(renderer, width, height, lineRects(), U.uLine.value)
     lightLake(t + PRE)
     // The host has already cleared to the night ground in display values; a
     // clear of our own would use the linear clear colour and paint near-black.
