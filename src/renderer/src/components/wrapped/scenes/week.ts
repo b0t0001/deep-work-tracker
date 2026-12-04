@@ -80,15 +80,27 @@ const X0 = 0.02
 const ORIGIN_SPAN = 0.055
 /** One trace's own width. x0 + span + this leaves the month names a gutter. */
 const RIDGE_W = 0.845
-/** Week 0's zero line, and how far the zero lines climb over the year. */
-const BASE_Y = 0.88
-const RISE = 0.84
 /**
- * Half the height of a full week's trace, as a fraction of the frame. About
- * eight rows: enough that the biggest week towers, few enough that it does not
- * swallow a season.
+ * The band the stack is fitted into, as fractions of the frame: clear of the
+ * progress bars above and of Back / 6 of 13 / Next below. The footer is
+ * chrome, and the art stays out of it.
  */
-const LIFT = 0.115
+const TOP_PAD = 0.03
+const BOTTOM_PAD = 0.095
+/**
+ * Half the height of a full week's trace, against the span the zero lines
+ * cover - about eight rows, so the biggest week towers without swallowing a
+ * season. It is a ratio to the stack rather than to the frame because the
+ * stack is then fitted to the band as a whole (see `layout`).
+ */
+const AMP = 0.137
+/**
+ * The most the carrier can lift a strand past its envelope. The bound has to
+ * come from a trace's full excursion, not from its zero line: a trace is
+ * symmetric, so the lowest point of the tallest one is what decides whether
+ * the stack clips the bottom edge. It did.
+ */
+const JAG_CEIL = 1.1
 /** Device px between strands. Close enough that a loud week reads as a band. */
 const STRAND_GAP = 3
 const MAX_COLS = 640
@@ -100,8 +112,21 @@ const ZOOM = 3.6
  * camera is heading into is still empty black.
  */
 const REVEAL_BY = 0.7
-/** The soft margin, CSS px, over which the scene's light fades into a text line. */
-const MARGIN = 46
+/**
+ * The soft margin, CSS px, over which the scene's light fades into a text
+ * line. It is long on purpose, and longer than the dimming is deep: at 46 px
+ * the field went from gone to full over a twentieth of the frame and the eye
+ * read the result as a black card laid on the art. A gradient with no step in
+ * it anywhere is the only form of this that is not a plate.
+ */
+const MARGIN = 150
+/*
+ * `textLines` pads each rect by 2.5% W to the right and 1.2% H above and
+ * below. The deep core gives that back (`insetX` / `insetY` in `layout`), so
+ * what is fully dimmed is the line itself and the clearance becomes the first
+ * part of the feather. With a 150 px falloff a pixel just outside a glyph is
+ * still dimmed to within a thousandth of the floor, so nothing is lost.
+ */
 const RESIZE_DEBOUNCE_MS = 160
 
 const COMMON = /* glsl */ `
@@ -385,15 +410,45 @@ const week: SceneFactory = (ctx) => {
         b: textBox.bottom * height
       }
     ]
-    keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
+    /* Dim against each line's own rect, never their union: the headline is
+       short and the detail line is long, and one rectangle covering both is
+       most of what made the dimming read as a shape. */
+    const insetX = 0.025 * width
+    const insetY = 0.012 * height
+    keeps.forEach((k, i) =>
+      common.uKeep.value[i].set(
+        k.l,
+        Math.min(k.t + insetY, (k.t + k.b) / 2),
+        Math.max(k.r - insetX, k.l + 1),
+        Math.max(k.b - insetY, (k.t + k.b) / 2)
+      )
+    )
     common.uKeepN.value = keeps.length
 
-    lay.base = height * BASE_Y
     lay.x0 = width * X0
     lay.dx = (width * ORIGIN_SPAN) / Math.max(1, n - 1)
-    lay.dy = (height * RISE) / Math.max(1, n - 1)
     lay.ridgeW = width * RIDGE_W
-    lay.lift = height * LIFT
+    /* Fit the stack to the band by its traces' **excursions**, not by its zero
+       lines. Each trace runs as far below its own zero line as above it, so a
+       stack laid out on its zero lines puts the tallest week's lower half off
+       the bottom edge - which is what it was doing. In stack units a week sits
+       at `z`, 1 at the foot and 0 at the head, and reaches `AMP * amp * ceiling`
+       either side; the lowest and highest points of the whole year are then
+       mapped onto the band. */
+    const top = height * TOP_PAD
+    const bot = height * (1 - BOTTOM_PAD)
+    let loZ = 0
+    let hiZ = 1
+    amps.forEach((a, w) => {
+      const z = n > 1 ? 1 - w / (n - 1) : 0.5
+      const e = AMP * a * JAG_CEIL
+      loZ = Math.min(loZ, z - e)
+      hiZ = Math.max(hiZ, z + e)
+    })
+    const scale = (bot - top) / Math.max(1e-6, hiZ - loZ)
+    lay.base = top + (1 - loZ) * scale
+    lay.dy = scale / Math.max(1, n - 1)
+    lay.lift = AMP * scale
     lay.gutter = width * (X0 + ORIGIN_SPAN + RIDGE_W) + 12
     common.uLay.value = [lay.x0, lay.dx, lay.base, lay.dy]
     common.uRidge.value = [lay.ridgeW, lay.lift, Math.max(1, n), data.peak]
