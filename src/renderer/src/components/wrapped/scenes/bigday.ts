@@ -36,6 +36,7 @@ import {
   ShaderMaterial,
   UnsignedByteType,
   Vector2,
+  Vector3,
   Vector4,
   WebGLRenderTarget
 } from 'three'
@@ -49,6 +50,10 @@ const SPREAD = 5.2
 const AREA = 15 / 24
 /** Seconds at which the stain is fully spread and calibrated. */
 const CAL_T = 12
+/** The text waits at most this long; the spread carries on under it. */
+const INTRO_MS = 3000
+/** Where a skipped intro lands: the spread complete. */
+const SKIP_T = SPREAD
 
 // ---- seeded noise (CPU, once, for the coarse arrival field) ----
 function hash(ix: number, iy: number, s: number): number {
@@ -457,6 +462,7 @@ uniform sampler2D uF, uP, uX;
 uniform float uThr, uT, uBias, uWet, uRim, uCreep, uDpr;
 uniform vec2 uRes, uLight, uScale;
 uniform vec4 uK[8];
+uniform vec3 uPaper, uAbs, uGloss;
 const vec2 DS = vec2(${DW}., ${DH}.);
 float smin(float a, float b, float k){ float h = clamp(.5 + .5*(b-a)/k, 0., 1.); return mix(b, a, h) - k*h*(1.-h); }
 float sdR(vec2 p, vec4 r){ vec2 d = max(r.xy - p, p - r.zw); return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
@@ -498,8 +504,8 @@ void main(){
   D *= 1. - smoothstep(.6, .62, P4.r + .1 * (P4.b - .5)) * exp(-ins / 12.);
   vec3 L = normalize(vec3(-.6, .75, .4));
   float shade = 1. + clamp(3. * dot(vec2(hx, -hy), L.xy), -.03, .03);
-  vec3 Pc = vec3(.896, .862, .799) * shade;
-  vec3 col = Pc * exp(-vec3(4.72, 4.55, 4.23) * min(D, 1.) - vec3(2.4) * max(D - 1., 0.));
+  vec3 Pc = uPaper * shade;
+  vec3 col = Pc * exp(-uAbs * min(D, 1.) - vec3(2.4) * max(D - 1., 0.));
   // water runs ahead of the pigment and darkens the sheet while wet, leaving a faint tide line
   float nr = clamp(near, 0., 1.) * (1. - cov);
   col *= 1. - nr * (.11 * uWet * exp(-out_ / 9.) + .07 * (1. - uWet) * smoothstep(4., 6., out_) * smoothstep(10., 7., out_));
@@ -508,7 +514,7 @@ void main(){
   vec3 N = normalize(vec3(tilt, 1.)), P3 = vec3(p.x, DS.y - p.y, 0.);
   vec3 Lp = normalize(vec3(uLight.x, DS.y - uLight.y, 900.) - P3), V = normalize(vec3(800., 450., 1700.) - P3), Hh = normalize(Lp + V);
   float nh = max(dot(N, Hh), 0.);
-  col += vec3(.82, .85, .9) * cov * uWet * .3 * pow(nh, 300.) * smoothstep(.4, 1.4, D) * smoothstep(.03, .15, length(tilt));
+  col += uGloss * cov * uWet * .3 * pow(nh, 300.) * smoothstep(.4, 1.4, D) * smoothstep(.03, .15, length(tilt));
   outColor = vec4(toS(clamp(col, 0., 1.)), 1.);
 }`
 
@@ -516,13 +522,27 @@ const LUT = new Float32Array(256).map((_, i) => {
   const c = i / 255
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 })
-/** Luminance below which a pixel counts as ink: 0.6 of the paper's. */
-const INK_CUT = 0.6 * (0.2126 * LUT[0xf3] + 0.7152 * LUT[0xef] + 0.0722 * LUT[0xe6])
+/** A palette hex as linear-light [r, g, b]. */
+function linear(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16)
+  return [LUT[(n >> 16) & 255], LUT[(n >> 8) & 255], LUT[n & 255]]
+}
+const luma = (c: number[]): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+/** The ink never gets the gloss of a mirror: this much of the light's colour. */
+const GLOSS = 0.92
+/** Calibration renders at this fraction of each dimension; the bias is in design pixels. */
+const CAL_SCALE = 0.5
+const RESIZE_DEBOUNCE_MS = 150
 
 const createScene: SceneFactory = (ctx) => {
   const { renderer } = ctx
   renderer.extensions.get('OES_texture_float_linear')
 
+  // Every colour comes from the slide's palette: paper is its ground, ink its ink, gloss its light.
+  const paper = linear(ctx.palette.background)
+  const ink = linear(ctx.palette.hues.ink)
+  const gloss = linear(ctx.palette.hues.light).map((c) => c * GLOSS)
+  const inkCut = 0.6 * luma(paper)
   const keep = keepRegions(ctx.textBox)
   const cacheKey = JSON.stringify(keep)
   let field = fieldCache.get(cacheKey)
@@ -559,7 +579,11 @@ const createScene: SceneFactory = (ctx) => {
     uRes: { value: new Vector2(1, 1) },
     uScale: { value: new Vector2(1, 1) },
     uLight: { value: new Vector2() },
-    uK: { value: rects }
+    uK: { value: rects },
+    uPaper: { value: new Vector3(...paper) },
+    // Beer-Lambert: D = 1 is exactly the palette's ink on the palette's paper.
+    uAbs: { value: new Vector3(...paper.map((c, i) => Math.log(c / ink[i]))) },
+    uGloss: { value: new Vector3(...gloss) }
   }
   const inkMat = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -583,9 +607,11 @@ const createScene: SceneFactory = (ctx) => {
   pass.add(mesh)
 
   let paperRT: WebGLRenderTarget | null = null
-  let calRT: WebGLRenderTarget | null = null
-  let detailTex: CanvasTexture | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let skipAt: number | null = null
   let skipped = false
+  let disposed = false
+  let detailTex: CanvasTexture | null = null
 
   function chrome(w: number, h: number): void {
     // The chrome keeps its CSS-pixel size and its corner, so it is placed from the edges.
@@ -626,8 +652,7 @@ const createScene: SceneFactory = (ctx) => {
     renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, buf)
     let ink = 0
     for (let i = 0; i < buf.length; i += 4) {
-      if (LUT[buf[i]] * 0.2126 + LUT[buf[i + 1]] * 0.7152 + LUT[buf[i + 2]] * 0.0722 < INK_CUT)
-        ink++
+      if (LUT[buf[i]] * 0.2126 + LUT[buf[i + 1]] * 0.7152 + LUT[buf[i + 2]] * 0.0722 < inkCut) ink++
     }
     return ink / (rt.width * rt.height)
   }
@@ -637,12 +662,17 @@ const createScene: SceneFactory = (ctx) => {
    * the finished stain is measured on a rendered frame and the bias found that
    * makes it 15/24. It reads the render target, never the screen.
    */
-  function calibrate(): void {
-    const target = calRT
-    if (target === null) return
+  function calibrate(cw: number, ch: number): void {
+    const ratio = renderer.getPixelRatio()
+    const target = new WebGLRenderTarget(Math.round(cw * CAL_SCALE), Math.round(ch * CAL_SCALE), {
+      type: UnsignedByteType,
+      format: RGBAFormat,
+      depthBuffer: false
+    })
     const before = renderer.getRenderTarget()
     let lo = -30
     let hi = 30
+    u.uDpr.value = ratio * CAL_SCALE
     renderer.setRenderTarget(target)
     for (let i = 0; i < 9; i++) {
       u.uBias.value = (lo + hi) / 2
@@ -651,29 +681,26 @@ const createScene: SceneFactory = (ctx) => {
       else hi = u.uBias.value
     }
     u.uBias.value = (lo + hi) / 2
+    if (Math.abs(u.uBias.value) > 29) console.warn('bigday: area bias hit its limit', u.uBias.value)
+    u.uDpr.value = ratio
     renderer.setRenderTarget(before)
+    target.dispose()
   }
 
-  function resize(w: number, h: number): void {
+  /** The size-dependent textures and the calibration; the expensive part of a resize. */
+  function rebuild(w: number, h: number): void {
     const ratio = renderer.getPixelRatio()
     const cw = Math.round(w * ratio)
     const ch = Math.round(h * ratio)
-    u.uDpr.value = ratio
-    u.uRes.value.set(w, h)
-    u.uScale.value.set(DW / w, DH / h)
-    chrome(w, h)
     paperRT?.dispose()
-    calRT?.dispose()
     detailTex?.dispose()
-    const opts = {
+    paperRT = new WebGLRenderTarget(cw, ch, {
       type: UnsignedByteType,
       format: RGBAFormat,
       minFilter: LinearFilter,
       magFilter: LinearFilter,
       depthBuffer: false
-    }
-    paperRT = new WebGLRenderTarget(cw, ch, opts)
-    calRT = new WebGLRenderTarget(cw, ch, opts)
+    })
     const before = renderer.getRenderTarget()
     // The sheet, rendered once into a texture the size of the canvas.
     mesh.material = paperMat
@@ -687,16 +714,47 @@ const createScene: SceneFactory = (ctx) => {
     detailTex.generateMipmaps = false
     u.uP.value = paperRT.texture
     u.uX.value = detailTex
-    calibrate()
+    calibrate(cw, ch)
   }
-  resize(ctx.width, ctx.height)
+
+  /*
+   * A resize updates what is cheap at once (the picture just stretches) and
+   * rebuilds the textures and bias once the size has settled; the last bias
+   * stands in meanwhile.
+   */
+  function resize(w: number, h: number): void {
+    u.uDpr.value = renderer.getPixelRatio()
+    u.uRes.value.set(w, h)
+    u.uScale.value.set(DW / w, DH / h)
+    chrome(w, h)
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      if (!disposed) rebuild(w, h)
+    }, RESIZE_DEBOUNCE_MS)
+  }
+  u.uDpr.value = renderer.getPixelRatio()
+  u.uRes.value.set(ctx.width, ctx.height)
+  u.uScale.value.set(DW / ctx.width, DH / ctx.height)
+  chrome(ctx.width, ctx.height)
+  rebuild(ctx.width, ctx.height)
 
   return {
-    introMs: SPREAD * 1000,
+    introMs: INTRO_MS,
     frame(t) {
-      draw(t / 1000 + (skipped ? SPREAD : 0))
+      if (skipped) {
+        // A skip lands on one fixed post-spread moment, then carries on from it.
+        skipAt ??= t
+        draw(SKIP_T + (t - skipAt) / 1000)
+      } else draw(t / 1000)
     },
     still() {
+      // Reduced motion redraws straight after a resize, so do the pending rebuild now.
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+        rebuild(u.uRes.value.x, u.uRes.value.y)
+      }
       draw(CAL_T)
     },
     resize,
@@ -708,8 +766,9 @@ const createScene: SceneFactory = (ctx) => {
       inkMat.dispose()
       paperMat.dispose()
       fieldTex.dispose()
+      disposed = true
+      if (timer !== null) clearTimeout(timer)
       paperRT?.dispose()
-      calRT?.dispose()
       detailTex?.dispose()
     }
   }
