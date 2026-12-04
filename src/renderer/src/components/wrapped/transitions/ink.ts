@@ -42,47 +42,57 @@ const ink: TransitionFactory = (ctx) => {
       vec3 b = texture2D(to, uv).rgb;
       if (progress <= 0.0) { gl_FragColor = vec4(a, 1.0); return; }
       if (progress >= 1.0) { gl_FragColor = vec4(b, 1.0); return; }
+      // The spill and the soak take SPILL of the move; the drain and the brush
+      // stroke share the rest. SPILL of a 2500 ms move is 1600 ms against the
+      // 900 ms they had in an 1800 ms one, and 1 - SPILL is 900 ms either way -
+      // so the ink spreads slower and nothing else changed pace. The user,
+      // 12/04/2026: *"the ink should spill a little slower on the page"*; the
+      // spreading is the part worth seeing, and slowing it all made it drag.
+      const float SPILL = 0.64;
+      float t = progress < SPILL
+        ? progress * (0.5 / SPILL)
+        : 0.5 + (progress - SPILL) * (0.5 / (1.0 - SPILL));
       vec3 sumi = vec3(0.025, 0.027, 0.032);
       vec3 paper = vec3(0.80, 0.77, 0.70) * (0.92 + 0.1 * fbm(uv * vec2(aspect, 1.0) * 40.0));
 
       // ---- the wave: x of its face at this height ----
-      float pa = ease(0.0, 0.5, progress);
+      float pa = ease(0.0, 0.5, t);
       float front = mix(-0.45, 1.65, pa);
       float y = uv.y;
-      float crest = 0.6 + 0.05 * sin(progress * 6.0);
+      float crest = 0.6 + 0.05 * sin(t * 6.0);
       float lead = front
         + 0.2 * exp(-pow((y - crest) / 0.17, 2.0))          // the crest thrown forward
         - 0.28 * smoothstep(crest + 0.08, 1.0, y)            // hollow above it, the curl
-        + 0.035 * fbm(vec2(y * 9.0, progress * 4.0));         // a ragged face
+        + 0.035 * fbm(vec2(y * 9.0, t * 4.0));         // a ragged face
       // Foam claws reaching out of the crest.
       float claws = pow(abs(sin(y * 70.0 + fbm(vec2(y * 5.0, 1.0)) * 6.0)), 5.0)
         * exp(-pow((y - crest) / 0.1, 2.0)) * 0.06;
       float behind = lead + claws - uv.x;
       float inWave = step(0.0, behind);
       // Inside: a wash that is never flat, with the swell's lines drawn in it.
-      vec3 wave = sumi + vec3(0.07) * fbm(vec2(uv.x * aspect * 3.0 - progress * 2.0, y * 5.0));
+      vec3 wave = sumi + vec3(0.07) * fbm(vec2(uv.x * aspect * 3.0 - t * 2.0, y * 5.0));
       float swell = smoothstep(0.75, 1.0, sin(behind * 90.0 + fbm(uv * 8.0) * 5.0));
       wave = mix(wave, paper * 0.35, swell * exp(-behind * 7.0) * 0.6);
       // The foam rim: a white edge broken into spray.
       float rim = (1.0 - smoothstep(0.0, 0.012 + claws * 0.4, behind)) * step(0.45, noise(uv * vec2(30.0, 90.0)));
       wave = mix(wave, paper, rim * inWave);
       // Ahead of it, the outgoing scene darkens as ink soaks through.
-      float soak = (1.0 - smoothstep(0.0, 0.25, -behind)) * smoothstep(0.0, 0.08, progress)
-        * (0.6 + 0.4 * fbm(uv * 12.0 + progress));
+      float soak = (1.0 - smoothstep(0.0, 0.25, -behind)) * smoothstep(0.0, 0.08, t)
+        * (0.6 + 0.4 * fbm(uv * 12.0 + t));
       vec3 c = mix(a, mix(a * 0.25, sumi, 0.5), soak * 0.8);
       c = mix(c, wave, inWave);
 
       // ---- the ink drains onto rice paper, pulling back to the left ----
-      float pb = (progress - 0.5) / 0.24;
+      float pb = (t - 0.5) / 0.24;
       float n = fbm(uv * vec2(aspect, 1.0) * 3.0);
       float drained = smoothstep(n - 0.12, n + 0.12, pb * 1.5 - 0.35 + (uv.x - 0.5) * 0.5);
       // A tide line where the wash dried.
       float tide = (1.0 - smoothstep(0.0, 0.05, abs(drained - 0.5))) * step(0.0, pb) * (1.0 - step(1.2, pb));
-      c = mix(c, paper, drained * step(0.5, progress));
+      c = mix(c, paper, drained * step(0.5, t));
       c = mix(c, sumi, tide * 0.35);
 
       // ---- one dry brush stroke back across, leaving the next slide ----
-      float pc = ease(0.62, 1.0, progress);
+      float pc = ease(0.62, 1.0, t);
       float brush = mix(1.35, -0.4, pc);
       float bristle = 0.12 * noise(vec2(y * 55.0, 3.0)) + 0.05 * noise(vec2(y * 160.0, 9.0));
       float past = uv.x - (brush + bristle);
@@ -100,7 +110,7 @@ const ink: TransitionFactory = (ctx) => {
   scene.add(quad)
 
   return {
-    durationMs: 1800,
+    durationMs: 2500,
     frame: (progress, from, to) => {
       uniforms.progress.value = progress
       uniforms.from.value = from
