@@ -27,7 +27,7 @@ export type Ground = 'night' | 'paper'
 export const SLIDE_LOOK: Record<string, { ground: Ground; headline: keyof typeof PALETTE }> = {
   hours: { ground: 'night', headline: 'yellow' },
   first: { ground: 'night', headline: 'pink' },
-  projects: { ground: 'paper', headline: 'cobalt' },
+  projects: { ground: 'night', headline: 'cyan' },
   newprojects: { ground: 'night', headline: 'orange' },
   month: { ground: 'paper', headline: 'cobalt' },
   week: { ground: 'night', headline: 'cyan' },
