@@ -284,6 +284,85 @@ interface Box {
 const hits = (a: Box, b: Box, pad = 0): boolean =>
   a.l < b.r + pad && a.r > b.l - pad && a.t < b.b + pad && a.b > b.t - pad
 
+/** See the probe in `layoutLabels`. Only a check ever defines this. */
+type ProbeWindow = Window & { __raceProbe?: number[][] }
+
+/**
+ * Clear `box` of `rect` by the shallowest way out that stays in frame, so the
+ * move is the penetration depth and falls to zero as the two part. Moving it
+ * to one named edge instead - `l = rect.r + pad`, which is what this replaced
+ * - is a jump of the rect's whole width the frame a box touches the rect's
+ * *far* side.
+ *
+ * This is only continuous because a label's drawn position is carried between
+ * frames and rate limited (see `FOLLOW`): a box that was clear last frame can
+ * only have entered this one by a step, so the shallowest way out is the way
+ * it came in and the push is about a step deep. With none of the ways out left
+ * the box is moved the way `fall` names, which is the old behavior.
+ */
+type Way = 'r' | 'l' | 'd' | 'u'
+/** Clearing the slide's own text: any way out that stays in frame. */
+const WAYS: readonly Way[] = ['r', 'l', 'd', 'u']
+/**
+ * Clearing another label, down first so a tie still reads as the standing.
+ *
+ * Sideways has to be on the list. The lanes are a flat stack and every label
+ * sits at the same offset from its own head, so two labels converge **side by
+ * side**: by the frame they touch, they already overlap vertically from top to
+ * bottom, and both ways up or down are a full `cell.h + 8` - the 46 px step
+ * measured here, and 89 px where it crossed two. Across is the way they met,
+ * so across is the way that parts them by the depth they have grown into each
+ * other. A label shifted off its own head is what the tie hairline below is
+ * for.
+ */
+const STACK: readonly Way[] = ['d', 'u', 'r', 'l']
+/**
+ * How far the eased direction of travel may turn in one frame, as a chord of
+ * the unit circle. It reaches the anchor below multiplied by `gap + cell.w /
+ * 2` - about 120 px at 1150 - so this is what keeps a turn inside a few
+ * pixels a frame however fast the direction underneath it swings.
+ */
+const MAX_TURN = 0.06
+/**
+ * On top of whatever its own head moved, how far a label may travel in one
+ * frame, in CSS px. The head's own step is the allowance because that is the
+ * motion the eye reads the label as having; the floor is for the anchor's own
+ * swing through a turn, which happens at the moment the head is barely moving.
+ */
+const FOLLOW = 9
+const clearOf = (
+  box: Box,
+  rect: Box,
+  pad: number,
+  ways: readonly Way[],
+  room: (w: Way) => boolean,
+  was: Way | null,
+  fall: Way
+): { l: number; t: number; way: Way } => {
+  const to = (w: Way): number => {
+    if (w === 'r') return rect.r + pad - box.l
+    if (w === 'l') return rect.l - pad - box.r
+    if (w === 'd') return rect.b + pad - box.t
+    return rect.t - pad - box.b
+  }
+  // The way out is chosen while the overlap is shallow and held until the two
+  // part. Taking the shallowest afresh every frame flips side the moment
+  // another way becomes shallower, which is its own jump: measured at
+  // 1900x1000, a label pinned to its neighbor's left side for several seconds
+  // crossed to above it in one frame, 55 px with its head moving 1.5 px.
+  let way = was !== null && ways.includes(was) && room(was) ? was : null
+  if (way === null) {
+    for (const w of ways) {
+      if (!room(w)) continue
+      if (way === null || Math.abs(to(w)) < Math.abs(to(way))) way = w
+    }
+  }
+  if (way === null) way = fall
+  const d = to(way)
+  const flat = way === 'r' || way === 'l'
+  return { l: box.l + (flat ? d : 0), t: box.t + (flat ? 0 : d), way }
+}
+
 export default function projects(ctx: SceneContext): WrappedScene {
   const { renderer, palette } = ctx
   let width = Math.max(1, ctx.width)
@@ -715,6 +794,24 @@ export default function projects(ctx: SceneContext): WrappedScene {
   }
 
   const boxes: (Box | null)[] = []
+  /**
+   * Per label, carried between frames: the eased direction of travel, where
+   * its head and its own box were last frame. All of it is here so that
+   * nothing about a label's placement can change by a step its head did not
+   * take - see the notes in `layoutLabels`.
+   */
+  const mem = Array.from({ length: MAX_TRAILS }, () => ({
+    dx: 1,
+    dy: 0,
+    live: false,
+    hx: 0,
+    hy: 0,
+    l: 0,
+    top: 0,
+    lines: [] as (Way | null)[],
+    pack: [] as (Way | null)[]
+  }))
+  let wasAt = 0
   const layoutLabels = (t: number, lines: readonly Box[]): void => {
     const alpha = Math.min(1, Math.max(0, (t - 0.9) / 0.7))
     const mT = 26
@@ -722,6 +819,14 @@ export default function projects(ctx: SceneContext): WrappedScene {
     const mL = 12
     const mR = 12
     boxes.length = 0
+    // A label's box is a GL quad, so there is nothing in the DOM to sample: a
+    // check that wants to know whether a label moved smoothly has to be handed
+    // the numbers. `scripts/wrapped-hwlabel-check.ts` defines the array before
+    // the bundle loads and reads it back; the app never defines it, so this is
+    // one property read a frame.
+    const probe = (window as ProbeWindow).__raceProbe
+    const row = probe === undefined ? null : [t]
+    probe?.push(row as number[])
     let quads = 0
     let tieN = 0
     for (let i = 0; i < n; i++) {
@@ -731,6 +836,10 @@ export default function projects(ctx: SceneContext): WrappedScene {
       const behind = head.z > 1 || !Number.isFinite(head.x) || cell === undefined || cell.w === 0
       if (behind || alpha <= 0) {
         boxes.push(null)
+        row?.push(NaN, NaN, NaN, NaN, NaN, NaN)
+        // Nothing to carry forward: a label that comes back is placed where it
+        // belongs rather than crawling there from wherever it went.
+        mem[i].live = false
         continue
       }
       const hx = (head.x * 0.5 + 0.5) * width
@@ -746,51 +855,146 @@ export default function projects(ctx: SceneContext): WrappedScene {
       let dx = (ahead.x * 0.5 + 0.5) * width - hx
       let dy = (1 - (ahead.y * 0.5 + 0.5)) * height - hy
       const len = Math.hypot(dx, dy)
-      if (!(len > 1) || ahead.z > 1) {
-        dx = 1
-        dy = 0
-      } else {
+      const m = mem[i]
+      if (len > 1 && ahead.z <= 1) {
         dx /= len
         dy /= len
+      } else {
+        // Where a lane runs nearly along the view axis the projected step is
+        // too short to take a direction from, and this used to snap to +x - a
+        // reversal in one frame, which swings the anchor below by the whole of
+        // `2 * gap + cell.w`. Holding what it was heading for keeps it smooth.
+        dx = m.dx
+        dy = m.dy
+      }
+      // And ease it: a direction read off two projected points is noisy where
+      // the step is short, and the noise is multiplied by `gap + cell.w / 2`
+      // on its way into the anchor.
+      const k = m.live ? 1 - Math.exp(-Math.min(0.25, Math.max(0, t - wasAt)) / 0.18) : 1
+      let tx = (dx - m.dx) * k
+      let ty = (dy - m.dy) * k
+      // Easing on its own is not a bound: a frame that took 200 ms, or a
+      // direction that swings most of the way round between two of them, still
+      // moves it far in one step. Measured at 1150x700 before this: -0.97 to
+      // 0.28 in one frame, which carried the anchor 55 px.
+      const turn = Math.hypot(tx, ty)
+      if (m.live && turn > MAX_TURN) {
+        tx *= MAX_TURN / turn
+        ty *= MAX_TURN / turn
+      }
+      m.dx += tx
+      m.dy += ty
+      const eased = Math.hypot(m.dx, m.dy)
+      if (eased > 1e-3) {
+        dx = m.dx / eased
+        dy = m.dy / eased
       }
       const gap = Math.max(34, 0.021 * width)
-      let l = dx >= 0 ? hx + dx * gap : hx + dx * gap - cell.w
+      // Continuous in `dx`: `hx + gap` travelling right, `hx - gap - cell.w`
+      // travelling left, sliding across the head in between. It branched on
+      // `dx >= 0` until 12/04/2026, so a turn carrying `dx` through zero moved
+      // the anchor by the label's entire width - 89 to 200 px, measured - in
+      // one frame, at the moment the head itself was barely moving. That was
+      // *"whenever the path has a turn the callout around it jerks"*.
+      let l = hx + dx * gap - cell.w * (0.5 - 0.5 * dx)
       let top = hy + dy * gap - cell.h * 0.5
+      const anchorL = l
+      // The drawn position, not the anchor: it is carried between frames and
+      // may travel toward the anchor at whatever speed its own head is
+      // travelling, plus `FOLLOW`.
+      //
+      // This is what makes the three passes below continuous as well, and it
+      // is the only thing that can. Each of them is a hard constraint, so
+      // releasing one is a jump too: a label held below the headline snapped
+      // back to its anchor the frame the anchor cleared the line on the other
+      // side - 88 px measured, with the head moving 1.4 px. With the position
+      // carried, a box that was clear of an obstacle last frame can only have
+      // entered it by one step this frame, so clearing it exactly costs about
+      // one step rather than the obstacle's whole height.
+      const run = Math.hypot(hx - m.hx, hy - m.hy) + FOLLOW
+      const away = Math.hypot(l - m.l, top - m.top)
+      if (m.live && away > run) {
+        l = m.l + ((l - m.l) * run) / away
+        top = m.top + ((top - m.top) * run) / away
+      }
+      m.hx = hx
+      m.hy = hy
       const fit = (): void => {
         l = Math.min(Math.max(l, mL), Math.max(mL, width - mR - cell.w))
         top = Math.min(Math.max(top, mT), Math.max(mT, height - mB - cell.h))
       }
       fit()
-      // Off the slide's own text: to its right if there is room, below it if not.
+      // Off the slide's own text, the shallowest way out that stays in frame
+      // (`clearOf`). This moved the label to the right of the line whenever
+      // that fitted, which is a jump of the line's whole width for a label
+      // arriving from the *left* of it.
+      const room = (w: Way, rc: Box, pad: number): boolean =>
+        w === 'r'
+          ? rc.r + pad + cell.w <= width - mR
+          : w === 'l'
+            ? rc.l - pad - cell.w >= mL
+            : w === 'd'
+              ? rc.b + pad + cell.h <= height - mB
+              : rc.t - pad - cell.h >= mT
+      const ways: (Way | null)[] = []
       for (let pass = 0; pass < 2; pass++) {
-        for (const ln of lines) {
+        for (let j = 0; j < lines.length; j++) {
+          const ln = lines[j]
           const box = { l, t: top, r: l + cell.w, b: top + cell.h }
           if (!hits(box, ln, 10)) continue
-          if (ln.r + 14 + cell.w <= width - mR) l = ln.r + 14
-          else top = ln.b + 10
+          const out = clearOf(box, ln, 10, WAYS, (w) => room(w, ln, 10), m.lines[j] ?? null, 'd')
+          l = out.l
+          top = out.t
+          ways[j] = out.way
           fit()
         }
       }
+      // Committed after both passes, not inside them: the first can move the
+      // box clear and the second then sees no overlap, which would forget the
+      // way out every frame and leave the hold doing nothing.
+      for (let j = 0; j < lines.length; j++) m.lines[j] = ways[j] ?? null
       // And off each other. The leader is placed first and keeps its spot;
-      // everyone behind it moves *down*, never up, so the stack never implies
-      // a standing the hours do not support.
+      // everyone behind it parts from it the way the two met, down for a tie,
+      // so the pair separates by the depth they have grown into each other.
+      //
+      // This was down if down fitted and up if it did not, which is a jump of
+      // `cell.h + 8` - 46 px at 1150x700, and 89 px where it crossed two,
+      // measured - the frame two of them touch with their heads a pixel apart.
+      const packWays: (Way | null)[] = []
       for (let pass = 0; pass < 4; pass++) {
         let moved = false
-        for (const other of boxes) {
-          if (other === null) continue
+        for (let j = 0; j < boxes.length; j++) {
+          const other = boxes[j]
+          if (other === null || other === undefined) continue
           const box = { l, t: top, r: l + cell.w, b: top + cell.h }
           if (!hits(box, other, 5)) continue
-          // Down by default; up when down would run off the bottom, or the two
-          // simply pile up on the last pixel the clamp allows.
-          const down = other.b + 8
-          top = down + cell.h <= height - mB ? down : other.t - cell.h - 8
+          const out = clearOf(
+            box,
+            other,
+            8,
+            STACK,
+            (w) => room(w, other, 8),
+            m.pack[j] ?? null,
+            'd'
+          )
+          l = out.l
+          top = out.t
+          packWays[j] = out.way
           fit()
           moved = true
         }
         if (!moved) break
       }
+      for (let j = 0; j < boxes.length; j++) m.pack[j] = packWays[j] ?? null
+      m.live = true
+      m.l = l
+      m.top = top
       const box = { l, t: top, r: l + cell.w, b: top + cell.h }
       boxes.push(box)
+      // The anchor and the direction as well as the final box: a jump the head
+      // did not make came either from the anchor or from the passes that clear
+      // the text and each other, and the two are fixed in different places.
+      row?.push(hx, hy, dx, anchorL, box.l, box.t)
 
       const x0 = (box.l / width) * 2 - 1
       const x1 = (box.r / width) * 2 - 1
@@ -824,6 +1028,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
         tieN++
       }
     }
+    wasAt = t
     // The labels' own boxes, in the device pixels the shader works in, so a
     // trail passing in front of one is held down the way it is behind the slide's
     // own type. Set here because the boxes are only known once they are laid out.
@@ -906,6 +1111,10 @@ export default function projects(ctx: SceneContext): WrappedScene {
     resize(w: number, h: number): void {
       width = Math.max(1, w)
       height = Math.max(1, h)
+      // Every label's carried position is in the old window's pixels, and
+      // `FOLLOW` would walk it to the new one over a second and a half. A
+      // resize is the one time a label should simply be where it belongs.
+      for (const q of mem) q.live = false
       sizeUniforms()
       // Repainting the atlas is the only costly part; it waits for the drag to stop.
       window.clearTimeout(pending)
