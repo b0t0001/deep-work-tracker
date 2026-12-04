@@ -1249,6 +1249,20 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
 - **`introMs` is at most about 3 s**, and the text waits for it. **A skipped
   intro eases the remainder in over ~350 ms**; snapping is a visible pop and
   was a review finding on four scenes.
+- **`compileAsync` only caches with a render target bound**, so every scene
+  warms up through `warmUp()` in `sceneKitA.ts` rather than calling it
+  directly. three.js keys a program partly on where it writes: compiled
+  against the screen, the programs the first real frame needs are compiled
+  again and the block moves rather than goes. Measured on `course`: 1,426 ms
+  inside `compileAsync`, then 1,337 ms in the first render, 9 programs
+  becoming 14. A 1x1 target is enough to match. `closing` shipped without it,
+  so the aurora fix was only half working for a day, and two builders found
+  it independently - which is the argument for one helper rather than a
+  fourth copy of the six lines.
+- **GLSL inlines every call**, so count how many times `main()` calls an
+  expensive function: that many full copies are in the program. Loop over
+  repeats instead of unrolling them. Aurora went from 4,091 ms to 310 ms by
+  looping alone.
 - **Colours are cleared as given: `setClearColor(new Color(hex))`.** On 12/04
   a "fix" converted the clear through `convertLinearToSRGB`, and every night
   slide turned a flat grey (58,59,68 instead of 11,12,16) - the user caught
