@@ -1239,6 +1239,17 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   the shared `display`, `lineRects`, `placeRects` and `capFor`. Two scenes
   still find lines by the `.wrapped__*` class names - renaming those classes
   silently turns their dimming off.
+- **Abstract, never photoreal.** *"the tree ring looks too much like an
+  actual tree. it should be more abstract. remember, you are not very good at
+  creating realistic looking things"* (12/04/2026, of a `years` slide built
+  from photographs of real end grain). Reference research is for **structure
+  and behaviour**, not surface: get the anatomy and the physics right, then
+  draw them in the story's own language - strands, dots, lines, flat palette
+  colour. The instruction to research a reference, given alone, produces
+  photorealism, which lands in the uncanny zone and reads as cheap CGI. A
+  scene that could be mistaken for a photograph is a defect. Every other
+  slide is already drawn this way, so a photographic one is out of step with
+  its neighbours as well.
 - **The dots rule, and what it does not cover.** *Light is dots or strands,
   never flat patches* - a glow, halo, haze or bloom is drawn as particles or
   rays. It applies to **light only**: a sky, water or paper ground is a smooth
