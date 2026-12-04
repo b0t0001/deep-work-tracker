@@ -2,16 +2,17 @@
  * `first`: fireworks over water, as a photograph of them would look.
  *
  * Reference: `refs/fireworks-over-water.jpg` and `refs/fireworks-long-exposure.jpg`.
- * Shells rise as thin trails and break one at a time, 1.5 s apart, never
+ * Shells rise as thin trails and break one at a time, 0.85 s apart, never
  * together: peonies (some with a pistil inside), chrysanthemums with long
- * tails and gold willows that hang and glitter, in all five hues. Every star
+ * tails and yellow willows that hang and glitter, in all five hues. Every star
  * is a strand: its own path over the last fraction of a second, white-hot at
  * the head and the shell's hue behind it, bent down by drag and gravity. Each
  * break leaves a cloud of lit smoke made of faint dots that lingers and
  * drifts, and the whole sky is broken up in the lake below as rippling dashes.
  *
  * Everything is placed by the vertex shader from the time alone, so a frame
- * costs the CPU a few uniforms. Stars burn long, so four to six breaks
+ * costs the CPU a few uniforms. Stars burn long and shells come
+ * 0.85 s apart, so four or more breaks
  * overlap and fill the right 60% from the shore to the top edge; the lake
  * runs the full width. Over the text box and the buttons the scene caps its own light,
  * nothing is drawn dark behind the words.
@@ -38,7 +39,7 @@ import type { SceneContext, WrappedScene } from '../scene'
 /** Seconds: the first shell's rise and break, which the text waits for. */
 const INTRO = 1.7
 /** Seconds between shells. */
-const GAP = 1.5
+const GAP = 0.85
 /** Strand segments per star. */
 const TRAIL = 20
 /** Where the far shore sits, as a fraction of the height from the top. */
@@ -85,7 +86,11 @@ const SHOW: Plan[] = [
   { x: 0.91, y: 0.65, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
   { x: 0.77, y: 0.4, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
   { x: 0.62, y: 0.12, r: 0.11, kind: CHRYS, hue: 'yellow', tip: 'pink' },
-  { x: 0.88, y: 0.5, r: 0.2, kind: CHRYS, hue: 'cyan', tip: 'cobalt' }
+  { x: 0.88, y: 0.5, r: 0.2, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
+  { x: 0.77, y: 0.19, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
+  { x: 0.93, y: 0.3, r: 0.13, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
+  { x: 0.58, y: 0.15, r: 0.12, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.84, y: 0.69, r: 0.08, kind: CHRYS, hue: 'yellow', tip: 'orange' }
 ]
 const CYCLE = SHOW.length * GAP
 /** Drag, gravity (frame heights per s squared), strand length (s), life (s). */
@@ -146,6 +151,10 @@ const CAP = /* glsl */ `
     vec2 d = max(b.xy - p, p - b.zw);
     return 1.0 - smoothstep(-2.0, soft, max(d.x, d.y));
   }
+  float textIn() {
+    vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
+    return boxIn(p, uBox, 26.0);
+  }
   vec3 cap(vec3 c) {
     vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
     vec2 r = uRes;
@@ -202,9 +211,10 @@ const STRAND_VERT = /* glsl */ `
   ${COMMON}
   ${STAR}
   attribute vec2 aStrip;  // segment index 0..TRAIL, side -1/1
-  varying vec3 vC; varying float vSide;
+  varying vec3 vC; varying float vSide; varying float vRocket;
   void main() {
     clock();
+    vRocket = aShell.y > 2.5 ? 1.0 : 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vC = vec3(0.0); vSide = aStrip.y;
     bool rocket = aShell.y > 2.5;
@@ -225,7 +235,7 @@ const STRAND_VERT = /* glsl */ `
     vec2 d = (pa - pb) * uRes.y; float len = length(d);
     d = len > 1e-4 ? d / len : vec2(0.0, 1.0);
     float age = head / life;
-    float wide = rocket ? 0.7 : mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0);
+    float wide = (uRes.y / 900.0) * (rocket ? 0.7 : mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
     vec2 n = vec2(-d.y, d.x) * aStrip.y * wide / uRes.y;
     if (uMirror > 0.5) n *= 1.7;
     gl_Position = clip(pa + n);
@@ -235,14 +245,17 @@ const STRAND_VERT = /* glsl */ `
     vec3 c = mix(hot, body, smoothstep(0.0, 0.22 + 0.4 * age, u));
     // the exposure forgets: older stretches of a strand fade, so a late strand is its recent droop
     float fade = aShell.y < 0.5 ? 2.2 : aShell.y < 1.5 ? 3.0 : 0.95;
-    float b = exp(-(head - s0) / fade) * (1.0 - 0.5 * u) * (1.0 - smoothstep(0.6, 0.95, age));
+    // the whole strand goes out with its star, a little before the head does,
+    // so a star that has burned out leaves no headless tail behind
+    float b = exp(-(head - s0) / fade) * (1.0 - 0.5 * u) * (1.0 - smoothstep(0.42, 0.82, age));
+    b *= 1.0 - smoothstep(0.3, 0.8, age) * u;
     b *= 1.0 + 2.5 * exp(-head * 14.0);
     if (aShell.y > 1.5 && aShell.y < 2.5) {
-      // willow: gold strands that glitter as they hang
+      // willow: yellow strands that glitter as they hang
       b *= 0.55 + 1.3 * step(0.72, hash(aStrip.x * 13.1 + aShell.w * 0.37 + aDir.x * 91.0 + floor(uTime * 14.0)));
     }
     if (rocket) {
-      c = mix(vec3(1.0, 0.9, 0.7), aTip, 0.3);
+      c = mix(aHue, vec3(1.0), 0.7);
       b = pow(1.0 - u, 2.0) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
     }
     if (rocket && s0 <= 0.0 && aStrip.x > 0.5) b = 0.0;
@@ -251,9 +264,11 @@ const STRAND_VERT = /* glsl */ `
 const STRAND_FRAG = /* glsl */ `
   ${COMMON}
   ${CAP}
-  varying vec3 vC; varying float vSide;
+  varying vec3 vC; varying float vSide; varying float vRocket;
   void main() {
     float a = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
+    // a rocket climbing behind the type is not drawn there at all
+    a *= 1.0 - vRocket * textIn();
     gl_FragColor = vec4(cap(vC * a * water(0.5)), 1.0);
   }`
 
@@ -271,7 +286,7 @@ const HEAD_VERT = /* glsl */ `
     gl_Position = clip(at(head));
     float flick = aShell.y > 1.5 ? 0.5 + hash(aDir.x * 71.0 + floor(uTime * 18.0)) : 1.0;
     vC = mix(mix(aHue, vec3(1.0), 0.75), aTip, 0.5 * age) * (1.0 - smoothstep(0.5, 1.0, age)) * flick;
-    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * (uMirror > 0.5 ? 1.9 : 1.0);
+    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0);
     if (uMirror > 0.5) vC = mix(vC, aHue * min(0.8, max(vC.r, max(vC.g, vC.b))), 0.75);
   }`
 const HEAD_FRAG = /* glsl */ `
@@ -308,7 +323,7 @@ const SMOKE_VERT = /* glsl */ `
     gl_Position = clip(p);
     float lit = 0.9 * exp(-tau * 1.4) + 0.16 * (1.0 - smoothstep(2.0, 9.0, tau));
     vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau);
-    gl_PointSize = aOff.z * uPR;
+    gl_PointSize = aOff.z * uPR * uRes.y / 900.0;
   }`
 const SMOKE_FRAG = /* glsl */ `
   ${COMMON}
@@ -410,20 +425,20 @@ export default function first(ctx: SceneContext): WrappedScene {
   const sm: Record<string, number[]> = { aShell: [], aApex: [], aOff: [], aHue: [] }
   SHOW.forEach((s, i) => {
     const [drag, grav, strand, life] = PHYS[s.kind]
-    const height0 = 1 - s.y - (1 - HORIZON)
+    const lift = HORIZON - s.y // break height above the shore
     const id = i * 13.7 + 3.1
     const body = shellColour(s.hue)
     const tip = shellColour(s.tip)
     const add = (kind: number, dir: [number, number, number], lifeShare: number): void => {
       st.aShell.push(launchAt(i), kind, life, id)
-      st.aApex.push(s.x, height0, s.r)
+      st.aApex.push(s.x, lift, s.r)
       st.aDir.push(...dir)
       st.aPhys.push(drag, grav, kind === ROCKET ? 0.32 : strand, lifeShare)
       st.aHue.push(...body)
       st.aTip.push(...tip)
     }
     add(ROCKET, [0, 0, 0], 1)
-    const n = Math.round(s.r < 0.05 ? 70 : 120 + 900 * s.r)
+    const n = Math.round(150 + 1100 * s.r)
     const turn = rnd() * 6.28
     for (let k = 0; k < n; k++) {
       // a Fibonacci sphere, seen from the side: even stars, denser at the rim
@@ -440,7 +455,7 @@ export default function first(ctx: SceneContext): WrappedScene {
     }
     for (let k = 0; k < PUFF * Math.min(1, s.r / 0.12 + 0.2); k++) {
       sm.aShell.push(launchAt(i), s.r, life, id)
-      sm.aApex.push(s.x, height0)
+      sm.aApex.push(s.x, lift)
       // a cloud a little wider than the break, sagging below it
       sm.aOff.push(gauss() * 0.55, gauss() * 0.45 - 0.25, 1.4 + 2.2 * rnd())
       sm.aHue.push(...body)
@@ -573,10 +588,16 @@ export default function first(ctx: SceneContext): WrappedScene {
   }
 
   function draw(t: number): void {
-    U.uTime.value = t
+    // the show is already under way when the slide opens: earlier shells are
+    // still burning while the first one climbs
+    U.uTime.value = t + CYCLE
     U.uPR.value = renderer.getPixelRatio()
-    lightLake(t)
+    lightLake(t + CYCLE)
+    // The host has already cleared to the night ground in display values; a
+    // clear of our own would use the linear clear colour and paint near-black.
+    renderer.autoClear = false
     renderer.render(scene, camera)
+    renderer.autoClear = true
   }
 
   let offset = 0 // ms added after skipIntro, so the clock jumps once
