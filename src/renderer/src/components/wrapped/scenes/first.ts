@@ -55,14 +55,22 @@ const INTRO = 3.0
  * the shot - `PRE`, the handover, the pull-back's length - follows it.
  */
 export const CLIMB = 0.5
-/**
- * How far in the drone shot is: the shell fills the frame at this zoom, and
- * the climb into it is flown at the same one. A climb that tightened or
- * loosened as it went would be a zoom, and *"only then does it zoom out"* -
- * for the first half second the only movement is the camera going up with the
- * rocket, which is what makes the rise legible as a rise.
- */
+/** How far in the break is: the shell fills the frame at this zoom. */
 const ZOOM = 4.2
+/**
+ * Where the climb opens, and what carries it. A drone that tracks the rocket
+ * head exactly pins it in the middle of the screen, and then the only thing
+ * moving is an almost empty night sky - the shot reads as a still photograph,
+ * which was the first version of this and was the complaint about the version
+ * before that. So the camera starts **below** the rocket and wider, with the
+ * waterline near the bottom of frame and the whole trail standing on it, and
+ * climbs to the apex: the shore falls out of the bottom, the head drifts down
+ * into the middle as the rocket slows, and the push in to `ZOOM` grows
+ * everything by half again on the way. Three readings of the same rise.
+ */
+const CLIMB_ZOOM = 2.6
+/** The camera's height at the opening frame, as a share of the way to the apex. */
+const CLIMB_FROM = 0.42
 /** Seconds between shells. */
 const GAP = 0.85
 /** Strand segments per star. */
@@ -187,13 +195,15 @@ export const plannedProgress = (t: number): number =>
  * The drone camera at `t` seconds: what sits at the centre of the screen, in
  * wide-shot pixels, and the zoom. `e` is the pull-back's progress.
  *
- * Until the break it rides the rocket head, on the same `1 - (1 - k)²` curve
- * the vertex shader puts the head on, so the camera and the rocket cannot
- * disagree and the trail streams out of the bottom of frame. That curve brings
- * the head to *rest* at the apex, which is where the pull-back starts from and
- * where it leaves with `smooth`'s own zero slope - so the two halves meet in
- * the same place at the same speed, and the zoom does not move at all until
- * then. A kink there is exactly what the user meant by jerky, and it is the
+ * Until the break it climbs from `CLIMB_FROM` of the way up to the apex and
+ * pushes in from `CLIMB_ZOOM` to `ZOOM`, both on one `smooth`. It lags the
+ * rocket rather than tracking it: the rocket's own rise decelerates into its
+ * apex while this does not, so the head drifts down the frame instead of
+ * sitting nailed to the middle of it, and arrives in the middle exactly as it
+ * breaks. `smooth` is flat at 1, so the camera is at the apex, at `ZOOM`, and
+ * at rest when the pull-back takes over - and the pull-back leaves with
+ * `smooth`'s own zero slope too, so the two halves meet in the same place at
+ * the same speed. A kink there is what the user meant by jerky, and it is the
  * thing this gets right.
  */
 export function droneCam(
@@ -204,9 +214,13 @@ export function droneCam(
 ): [number, number, number] {
   const hero = SHOW[HERO]
   if (t < CLIMB) {
-    const k = clamp01((t + PRE - launchAt(HERO)) / RISE)
-    const up = 1 - (1 - k) * (1 - k)
-    return [hero.x * width, (HORIZON + (hero.y - HORIZON) * up) * height, ZOOM]
+    const s = smooth(clamp01(t / CLIMB))
+    const up = CLIMB_FROM + (1 - CLIMB_FROM) * s
+    return [
+      hero.x * width,
+      (HORIZON + (hero.y - HORIZON) * up) * height,
+      ZOOM * Math.pow(CLIMB_ZOOM / ZOOM, 1 - s)
+    ]
   }
   return [
     (hero.x + (0.5 - hero.x) * e) * width,
@@ -392,7 +406,11 @@ const STRAND_VERT = /* glsl */ `
     }
     if (rocket) {
       c = mix(aHue, vec3(1.0), 0.7);
-      b = pow(1.0 - u, 2.0) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
+      // The exposure keeps a floor along a rocket's trail rather than fading
+      // it to nothing a third of the way down: the climb is the one shot where
+      // the trail *is* the subject, and a line standing on the water reads
+      // where a bright tip with nothing under it does not.
+      b = (0.3 + 0.7 * pow(1.0 - u, 2.0)) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
     }
     if (rocket && s0 <= 0.0 && aStrip.x > 0.5) b = 0.0;
     vC = c * b * 1.9 * zoomDim();
@@ -413,9 +431,21 @@ const HEAD_VERT = /* glsl */ `
   void main() {
     clock();
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vC = vec3(0.0);
-    float head = tl - ${RISE.toFixed(2)};
+    bool rocket = aShell.y > 2.5;
+    float head = rocket ? tl : tl - ${RISE.toFixed(2)};
     float life = aShell.z * aPhys.w;
-    if (tl < 0.0 || aShell.y > 2.5 || head < 0.0 || head > life) return;
+    if (tl < 0.0 || head < 0.0 || (rocket && head > ${RISE.toFixed(2)}) || (!rocket && head > life)) return;
+    if (rocket) {
+      // The burning head of a rocket. A rising shell used to be a strand with
+      // nothing at the end of it, which in the wide shot is a hairline nobody
+      // looks at and in the drone shot left the slide's own subject dimmer
+      // than the chrysanthemum hanging behind it. One spark, smaller than a
+      // star's, and it is the brightest thing on screen for the climb.
+      gl_Position = clip(at(head));
+      vC = mix(aHue, vec3(1.0), 0.8) * (0.8 + 0.4 * hash(floor(uTime * 30.0) + aShell.w)) * zoomDim();
+      gl_PointSize = 7.0 * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
+      return;
+    }
     float age = head / life;
     gl_Position = clip(at(head));
     float flick = aShell.y > 1.5 ? 0.5 + hash(aDir.x * 71.0 + floor(uTime * 18.0)) : 1.0;
