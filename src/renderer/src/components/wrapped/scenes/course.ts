@@ -39,7 +39,8 @@ import {
   ShaderMaterial,
   Vector2,
   Vector3,
-  Vector4
+  Vector4,
+  WebGLRenderTarget
 } from 'three'
 import { rng } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
@@ -100,7 +101,12 @@ uniform float uT;
 uniform float uP;
 uniform vec4 uBox;
 uniform float uLift;
-uniform vec3 uPaper, uInk, uCyan, uCobalt, uPink;
+uniform vec3 uPaper, uInk, uPink;
+// Four masses a range: centre, crown, half-width, shoulder power.
+uniform vec4 uM[28];
+// base, seed, rough, how x is measured | dark, fall, rock, paint-in start
+// | paint-in end, band bottom, band top, band x edge
+uniform vec4 uRa[7], uRb[7], uRc[7];
 ${NOISE}
 vec3 toLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 vec3 toS(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -123,115 +129,122 @@ float sdBox(vec2 q, vec4 r) {
 }
 
 /*
- * One summit of a range: its top in y, or far below when x is off its flanks.
- * The two flanks are deliberately unequal - a mountain has a steep face and a
- * long shoulder, and a row of isoceles triangles is the thing that gives a
- * drawn range away. Which side is steep comes from the summit's own seed.
+ * One rocky mass of a range: a broad body with a rounded crown and shoulders
+ * that fall away steeply. m is (centre, crown height, half width, crown
+ * flatness). Deliberately not a cone - a cone drawn from an apex outward has
+ * two ruled flanks, which is exactly what reads as angular. The crown is cut
+ * about by crags below, so one mass carries several crests.
  */
-float summit(float x, vec3 pk, float base, float seed) {
-  float sk = 0.45 + 1.1 * noise(vec2(seed * 7.3, 1.7));
-  float w = pk.z * (x < pk.x ? sk : 2.0 - sk);
-  float u = abs(x - pk.x) / w;
-  if (u >= 1.0) return -9.0;
-  float k = pow(1.0 - u, x < pk.x ? 1.35 + 0.7 * sk : 2.05 - 0.7 * sk) * (0.9 + 0.2 * noise(vec2(x * 34.6, seed)));
-  return base + (pk.y - base) * k;
+float mass(float x, vec4 m, float base, float seed) {
+  float u = (x - m.x) / m.z;
+  if (abs(u) >= 1.0) return base;
+  return base + (m.y - base) * pow(1.0 - u * u, m.w);
 }
 
 /*
- * Ridged noise: creases rather than lumps, which is what a skyline of crags is.
- * Four octaves, so one mass carries peaks at four sizes the way a real range
- * does in the scrolls - a long ridge with shoulders, notches and teeth on it.
+ * The crag field: ridged noise (creases, not lumps) over five octaves starting
+ * low, so the crest line wanders and doubles back, carries shoulders, notches
+ * and secondary peaks, and only then small teeth. About -0.47 .. 0.47.
  */
 float crag(float x, float seed) {
   float v = 0.0;
   float a = 0.5;
-  float f = 9.0;
-  for (int i = 0; i < 4; i++) {
+  float f = 3.4;
+  for (int i = 0; i < 5; i++) {
     v += a * (1.0 - abs(noise(vec2(x * f, seed)) * 2.0 - 1.0));
-    f *= 2.23;
-    a *= 0.53;
+    f *= 2.17;
+    a *= 0.55;
   }
-  return v / 1.065 - 0.46;
+  return v / 1.12 - 0.47;
 }
 
 /*
- * A range's skyline at x: the envelope of up to four summits, roughened by
- * crags in proportion to how high the mass stands, so the detail gathers at
- * the peaks and dies out where the range meets its own base. Pass a summit
- * parked off the frame (x = 99) to use fewer than four.
+ * A range's skyline at x: the envelope of up to four masses, then crags taking
+ * a large share of the height - large, because a dome with small teeth on it is
+ * still a dome. Pass a mass parked off the frame (x = 99) to use fewer.
+ *
+ * Clamped to the range's own base where no mass reaches, never left to fall
+ * away: a skyline that drops off a cliff makes the slope's finite difference
+ * straddle it, and the ridge line spikes into a hairline one pixel wide. At the
+ * base nothing is laid anyway: foot is zero.
  */
-float skyline(float x, vec3 a, vec3 b, vec3 c, vec3 d, float base, float seed, float rough) {
-  /* Clamped to the range's own base where no summit reaches, never left to
-     fall away: a skyline that drops off a cliff makes the slope's finite
-     difference straddle it, and the ridge line spikes into a hairline column
-     one pixel wide. At the base nothing is laid anyway: foot is zero. */
-  float h = max(max(summit(x, a, base, seed), summit(x, b, base, seed + 1.3)),
-                max(summit(x, c, base, seed + 2.7), summit(x, d, base, seed + 4.1)));
+float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, float rough) {
+  float h = max(max(mass(x, a, base, seed), mass(x, b, base, seed + 1.3)),
+                max(mass(x, c, base, seed + 2.7), mass(x, d, base, seed + 4.1)));
   h = max(h, base);
   return h + (h - base) * rough * crag(x, seed * 3.1);
 }
 
 /*
- * A brushed range. top is its ridge at this x and slope the ridge's slope.
- * Pigment is strands parallel to the ridge (hemp-fiber texture strokes), over a
- * continuous wash, falling off with depth into mist; where it thins the brush
- * grain shows. r is the bloom, 0..1.
+ * A brushed range: an outlined mass filled with cun texture strokes, which is
+ * how rock is drawn in these paintings. A smooth gradient inside the form is
+ * the thing that reads as airbrush, however well its edges behave. Two kinds,
+ * mixed by rock:
  *
- * The wash behaves like water on paper rather than like a gradient, after the
- * three mechanisms of wet-in-wet: the wet front soaks down until the paper's
- * capillaries give out and halts on a jagged fibre line, not a curve; pigment
- * packs against that line as the front recedes (the backrun, the cauliflower
- * edge) and the middle of the wash is left lighter for it; and it pools where
- * the brush slowed, under the ridge and at the shallow saddles. Grain and
- * bleed - never white speckle punched through the pigment.
+ *  - hemp-fibre: a dry brush laid on and pulled along the fall line, long,
+ *    slightly sinuous and broken, for earthen slopes. The stroke phase runs
+ *    along the ridge direction, so the strokes themselves run down it.
+ *  - axe-cut: the side of the brush dragged obliquely, short blunt staccato
+ *    marks, for hard fissured faces. One to a cell, and not every cell.
+ *
+ * Under them a pale wash, never instead of them. The marks crowd under the
+ * crest and thin downslope until the mass dissolves into mist well above its
+ * own base: in the reference the mist is the subject and the mountains are what
+ * interrupt it. Everything here stays pale - only the near shore, the pines and
+ * the headland are allowed to go dark.
  */
-void range(float top, float slope, float base, vec3 wash, vec3 strandInk, float dark, float fall, float strandW, float r, float seed) {
+void range(float top, float slope, float base, float dark, float fall, float rock, float r, float seed) {
   if (top <= base) return;
   float depth = top - p.y;
   if (depth < -2.0 * px) return;
   float m = clamp(slope, -6.0, 6.0);
-  float dn = max(depth, 0.0) / sqrt(1.0 + m * m);
-  // The ridge sinks to nothing where it meets its own base.
-  float foot = smoothstep(0.0, 0.078, top - base) * smoothstep(base - fall * 2.5, base + fall * 0.5, p.y);
-  // Mist drifts over the lower slopes, so how far down the pigment reaches breathes.
-  // Frequency, not style: at 2.5 the value noise's lattice fell on whole pixel
-  // columns and drew a hairline down the wash.
-  float mistLine = 0.75 + 0.5 * noise(vec2(p.x * 9.3 - uT * 0.04, p.y * 11.0 + seed));
-  // How far the water got before the paper's capillaries gave out. The lobes of
-  // soak are broad - a stroke wets a wide patch, it does not stripe - so this is
-  // low frequency; the fine raggedness belongs to the edge, below.
-  float fibre = fbm(vec2(p.x * 20.0, p.y * 6.5) + seed * 5.0);
-  float reach = fall * mistLine * (0.55 + 0.9 * fibre);
-  float u = max(depth, 0.0) / reach;
-  float fade = exp(-u);
-  // Backrun: the front halts on a jagged fibre line, packs pigment against it,
-  // and leaves the middle of the wash lighter for what it carried out.
-  float tooth = noise(vec2(p.x * 320.0, p.y * 130.0) + seed * 9.0);
-  float ru = u + 0.16 * (tooth - 0.5) + 0.1 * (noise(vec2(p.x * 80.0, p.y * 30.0) + seed) - 0.5);
-  float rim = exp(-7.0 * (ru - 1.0) * (ru - 1.0));
-  float hollow = 1.0 - 0.32 * exp(-4.5 * (u - 0.5) * (u - 0.5));
-  // Pooling: the brush slows under the ridge, and more where the ridge runs level.
-  float pool = exp(-dn / (fall * 0.3)) * (0.3 + 0.7 * smoothstep(2.2, 0.25, abs(m)));
-  // Bloom: a wet front spreads down from the ridge, darker at its edge.
-  float v = u * 0.6 + 0.3 * (fibre - 0.5);
-  float laid = smoothstep(v - 0.05, v + 0.05, r * 1.35 - 0.1);
-  float wet = exp(-abs(r * 1.35 - 0.1 - v) / 0.06) * (1.0 - r);
-  // The wash, as the frame brushes it: blotchy, with short vertical dry streaks.
-  float t = fbm(vec2(p.x * 900.0 / (strandW * 14.0), p.y * 900.0 / (strandW * 22.0)) + seed);
-  float streak = noise(vec2(gl_FragCoord.x / (2.6 * uDpr), gl_FragCoord.y / (13.0 * uDpr)) + seed);
-  float body = (0.35 + 1.1 * pow(t, 1.4)) * (0.86 + 0.28 * streak);
-  // Texture strokes: a few long fibres parallel to the ridge, close under it.
-  float s1 = noise(vec2(dn / (strandW * px), (p.x + p.y) * 14.0 + seed));
-  float strands = smoothstep(0.64, 0.85, s1) * exp(-max(depth, 0.0) / (fall * 0.45));
-  float ridgeLine = exp(-dn / (1.4 * px)) * (0.75 + 0.25 * streak);
-  // Granules: where the wash runs thin it survives only in the paper's tooth.
-  float g = noise(gl_FragCoord.xy / (0.9 * uDpr) + seed * 17.0);
-  // Brush grain where the wash runs thin at the foot: pigment, never holes punched through it.
-  float gran = mix(0.55 + 0.45 * g, 1.0, smoothstep(0.06, 0.3, fade));
+  float sc = sqrt(1.0 + m * m);
+  float dn = max(depth, 0.0) / sc;
+  float foot = smoothstep(0.0, 0.05, top - base);
+
+  // How far down the rock is drawn before the mist takes it: a wandering line,
+  // so a mass dissolves unevenly rather than ending.
+  float mistLine = 0.62 + 0.78 * fbm(vec2(p.x * 7.3 - uT * 0.03, p.y * 9.0 + seed));
+  float u = max(depth, 0.0) / (fall * mistLine);
+  float fade = exp(-u * 2.1);
+
+  // Hemp-fibre: long sinuous broken strokes down the fall line.
+  float wav = 0.0075 * (fbm(vec2(p.x * 17.0, p.y * 5.0 + seed)) - 0.5);
+  float q = ((p.x + m * p.y) / sc + wav) / 0.0062;
+  float sid = floor(q);
+  float jit = hash(vec2(sid, seed));
+  float hemp = 1.0 - smoothstep(0.14 + 0.19 * jit, 0.3 + 0.42 * jit, abs(fract(q) - 0.5) * 2.0);
+  hemp *= smoothstep(0.3, 0.66, noise(vec2(sid * 4.1 + seed, dn * 46.0)));
+  hemp *= smoothstep(0.34, 0.62, noise(vec2(sid * 1.7 + seed * 2.0, dn * 11.0)));
+
+  // Axe-cut: a short blunt slanted mark, one to a cell, in about two cells of three.
+  vec2 g = vec2(p.x / 0.0145, p.y / 0.0082) + seed;
+  vec2 cl = floor(g);
+  // Jittered well inside its cell and varied in size and slant, or the lattice
+  // itself shows and the rock reads as a halftone screen.
+  vec2 fr = fract(g) - 0.5 - (vec2(hash(cl + 5.0), hash(cl + 7.0)) - 0.5) * 0.62;
+  float ang = -1.0 + 1.0 * hash(cl + 3.0);
+  float len = 0.26 + 0.3 * hash(cl + 13.0);
+  vec2 dd = vec2(fr.x * cos(ang) - fr.y * sin(ang), fr.x * sin(ang) + fr.y * cos(ang));
+  float axe = (1.0 - smoothstep(0.07, 0.22, abs(dd.y))) * (1.0 - smoothstep(len * 0.55, len, abs(dd.x)));
+  axe *= step(0.52, hash(cl + 11.0));
+
+  // Cun comes in patches with bare paper between them. Even coverage over a
+  // whole form is what turns texture strokes into engraver's hatching.
+  float cover = smoothstep(0.38, 0.68, fbm(vec2(p.x * 12.0, p.y * 15.0) + seed * 3.0));
+  float cun = mix(hemp, axe, rock) * cover;
+  // The wash the strokes sit on: pale, blotchy, and it dies with them.
+  float wash = (0.35 * fade + 0.45 * exp(-u * 0.55)) * (0.4 + 0.5 * fbm(vec2(p.x * 11.0, p.y * 16.0) + seed));
+  // The outline: the form is drawn before it is filled, so the crest keeps its line.
+  float ridgeLine = exp(-dn / (1.7 * px)) * (0.6 + 0.4 * noise(vec2(p.x * 190.0, seed)));
+  // Pigment pools where the brush slowed: under the crest, and at the saddles.
+  float pool = exp(-dn / (fall * 0.22)) * (0.3 + 0.7 * smoothstep(2.2, 0.25, abs(m)));
+
+  // Painted in: the brush works down from the crest.
+  float laid = smoothstep(u * 0.6 - 0.05, u * 0.6 + 0.05, r * 1.35 - 0.1);
   float edge = smoothstep(-2.0 * px, 0.0, depth);
   float D = dark * foot * laid * edge;
-  lay(wash, D * (body * fade * gran * hollow + 0.5 * rim * gran + 0.3 * wet));
-  lay(strandInk, D * (strands * 0.5 + ridgeLine * 0.75 + 0.4 * pool + 0.3 * rim + 0.45 * wet * fade));
+  lay(uInk, D * (0.5 * wash + 1.25 * cun * fade + 0.62 * ridgeLine + 0.4 * pool * fade));
 }
 
 void main() {
@@ -269,66 +282,42 @@ void main() {
   float sunF = 0.8 + 0.12 * noise(vec2(css.x / 1.5, css.y / 30.0)) + 0.08 * tooth;
   lay(uPink, sunD * sunF * 0.92);
 
-  // The ranges, far to near, each guarded by the band of the frame it can reach,
-  // so a pixel pays for the two or three standing over it rather than all seven.
-
-  // ---- 1. the farthest haze: a low ridge right across, almost all mist ----
-  if (p.y > 0.49 && p.y < 0.86) {
-    float x = p.x / aspect * 1.778;
-    float b = 0.681;
-    float t0 = skyline(x, vec3(0.16, 0.792, 0.42), vec3(0.63, 0.760, 0.36), vec3(1.08, 0.806, 0.40), vec3(1.56, 0.772, 0.38), b, 1.0, 0.17);
-    float t1 = skyline(x + 0.003, vec3(0.16, 0.792, 0.42), vec3(0.63, 0.760, 0.36), vec3(1.08, 0.806, 0.40), vec3(1.56, 0.772, 0.38), b, 1.0, 0.17);
-    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.5), uInk, 0.5), mix(uCobalt, uInk, 0.6), 0.2, 0.062, 5.6, rev(0.0, 0.95), 1.0);
-  }
-  // ---- 2. the left peaks, high and small, over the headline ----
-  if (p.y > 0.49 && p.y < 0.92 && p.x < 0.92) {
-    float b = 0.655;
-    float t0 = skyline(p.x, vec3(0.211, 0.878, 0.206), vec3(0.478, 0.783, 0.172), vec3(0.044, 0.772, 0.133), vec3(0.639, 0.728, 0.128), b, 4.0, 0.25);
-    float t1 = skyline(p.x + 0.003, vec3(0.211, 0.878, 0.206), vec3(0.478, 0.783, 0.172), vec3(0.044, 0.772, 0.133), vec3(0.639, 0.728, 0.128), b, 4.0, 0.25);
-    range(t0, (t1 - t0) / 0.003, b, mix(uCobalt, uInk, 0.5), mix(uCobalt, uInk, 0.72), 0.42, 0.048, 2.9, rev(0.55, 1.5), 4.0);
-  }
-  // ---- 3. a distant cluster in the middle, behind the flock ----
-  if (p.y > 0.46 && p.y < 0.84) {
-    float x = p.x / aspect * 1.778;
-    float b = 0.628;
-    float t0 = skyline(x, vec3(0.86, 0.744, 0.167), vec3(1.03, 0.789, 0.139), vec3(1.20, 0.728, 0.122), vec3(99.0, 0.7, 0.1), b, 12.0, 0.27);
-    float t1 = skyline(x + 0.003, vec3(0.86, 0.744, 0.167), vec3(1.03, 0.789, 0.139), vec3(1.20, 0.728, 0.122), vec3(99.0, 0.7, 0.1), b, 12.0, 0.27);
-    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.55), uInk, 0.42), mix(uCobalt, uInk, 0.6), 0.3, 0.052, 3.6, rev(0.55, 1.5), 12.0);
-  }
-  // ---- 4. a middle range on the left, across the far shore of the lake ----
-  if (p.y > 0.18 && p.y < 0.42 && p.x < 1.25) {
-    float x = p.x / aspect * 1.778;
-    float b = 0.289;
-    float t0 = skyline(x, vec3(0.06, 0.350, 0.25), vec3(0.33, 0.372, 0.22), vec3(0.60, 0.342, 0.21), vec3(99.0, 0.3, 0.1), b, 14.0, 0.3);
-    float t1 = skyline(x + 0.003, vec3(0.06, 0.350, 0.25), vec3(0.33, 0.372, 0.22), vec3(0.60, 0.342, 0.21), vec3(99.0, 0.3, 0.1), b, 14.0, 0.3);
-    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.3), uInk, 0.3), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.45), 0.3, 0.04, 4.3, rev(1.2, 2.15), 14.0);
-  }
-  // ---- 5. the qinglu range, blue-green, under the caption's right ----
-  if (p.y > 0.18 && p.y < 0.5) {
-    float x = p.x / aspect * 1.778;
-    float b = 0.289;
-    float t0 = skyline(x, vec3(0.956, 0.400, 0.244), vec3(1.244, 0.417, 0.267), vec3(1.511, 0.444, 0.222), vec3(0.800, 0.356, 0.15), b, 1.0, 0.3);
-    float t1 = skyline(x + 0.003, vec3(0.956, 0.400, 0.244), vec3(1.244, 0.417, 0.267), vec3(1.511, 0.444, 0.222), vec3(0.800, 0.356, 0.15), b, 1.0, 0.3);
-    range(t0, (t1 - t0) / 0.003, b, mix(mix(uCyan, uCobalt, 0.28), uInk, 0.14), mix(mix(uCyan, uCobalt, 0.5), uInk, 0.35), 0.42, 0.045, 4.3, rev(1.2, 2.15), 21.0);
-  }
-  // ---- 6. the great peak at the right ----
-  if (p.y > 0.0 && p.x > aspect - 0.68) {
-    float x = p.x - aspect;
-    float b = 0.244;
-    float t0 = skyline(x, vec3(-0.156, 0.889, 0.3), vec3(0.14, 0.62, 0.34), vec3(-0.4, 0.578, 0.16), vec3(99.0, 0.5, 0.1), b, 7.0, 0.34);
-    float t1 = skyline(x + 0.003, vec3(-0.156, 0.889, 0.3), vec3(0.14, 0.62, 0.34), vec3(-0.4, 0.578, 0.16), vec3(99.0, 0.5, 0.1), b, 7.0, 0.34);
-    range(t0, (t1 - t0) / 0.003, b, mix(uCobalt, uInk, 0.6), mix(uCobalt, uInk, 0.82), 0.75, 0.085, 2.1, rev(1.9, 2.85), 7.0);
-  }
-  // ---- 7. the ink headland standing in the water, right ----
-  if (p.y < 0.42 && p.x > aspect - 0.42) {
-    float x = p.x - aspect;
-    float b = 0.144;
-    float t0 = skyline(x, vec3(-0.078, 0.389, 0.211), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), b, 9.0, 0.36);
-    float t1 = skyline(x + 0.003, vec3(-0.078, 0.389, 0.211), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), vec3(99.0, 0.3, 0.1), b, 9.0, 0.36);
-    float lift = smoothstep(0.1, 0.19, p.y);
+  /*
+   * The ranges, far to near, as one loop over uniform arrays rather than seven
+   * written-out blocks. GLSL inlines every call at compile time, so fourteen
+   * skyline calls meant fourteen copies of its four masses and its five-octave
+   * ridged noise - the shape that cost the aurora slide a four-second block of
+   * the main thread while the program compiled. One call site is one copy.
+   *
+   * Each range still pays only for the band of the frame it can reach, so a
+   * pixel is tested against seven cheap rectangles and shaded by the two or
+   * three standing over it.
+   *
+   * All of it is ink on paper: the blue-green was the original intent and the
+   * user has overruled it by pointing at actual drawings, which carry no colour
+   * at all. The pink sun and the pink seal are the only colour in the frame,
+   * and a red seal is traditional.
+   */
+  for (int i = 0; i < 7; i++) {
+    vec4 a = uRa[i];
+    vec4 bb = uRb[i];
+    vec4 c = uRc[i];
+    if (p.y < c.y || p.y > c.z) continue;
+    // c.w: positive is a right edge, negative an offset from the frame's own.
+    if (c.w > 0.0 && p.x > c.w) continue;
+    if (c.w < 0.0 && p.x < aspect + c.w) continue;
+    float x = a.w < 0.5 ? p.x : (a.w < 1.5 ? p.x / aspect * 1.778 : p.x - aspect);
+    vec4 m1 = uM[i * 4];
+    vec4 m2 = uM[i * 4 + 1];
+    vec4 m3 = uM[i * 4 + 2];
+    vec4 m4 = uM[i * 4 + 3];
+    float t0 = skyline(x, m1, m2, m3, m4, a.x, a.y, a.z);
+    float t1 = skyline(x + 0.003, m1, m2, m3, m4, a.x, a.y, a.z);
+    // The headland stands in the water in front of the words, so it alone is
+    // allowed through the guard at the bottom of the frame.
     float keepH = guard;
-    guard = max(guard, 1.0 - lift);
-    range(t0, (t1 - t0) / 0.003, b, uInk, uInk, 1.25, 0.065, 1.0, rev(2.6, 3.45), 9.0);
+    if (i == 6) guard = max(guard, 1.0 - smoothstep(0.1, 0.19, p.y));
+    range(t0, (t1 - t0) / 0.003, a.x, bb.x, bb.y, bb.z, rev(bb.w, c.x), a.y);
     guard = keepH;
   }
 
@@ -355,11 +344,13 @@ void main() {
     // the near edge, and a fraction-of-a-row thickness would blur into bands.
     float w = clamp(0.42 * sqrt(clamp(yy / 0.3, 0.0, 1.0)), 0.07, 0.8);
     float line = 1.0 - smoothstep(w * 0.45, w, abs(rowY - 0.5) * 2.0);
+  // Dry brush skips: a stroke that ran the full width would be a ruled line.
+  line *= smoothstep(0.3, 0.64, noise(vec2(sx * 2.6, row * 7.3)));
     // Flying white: the bristles skip, so the stroke is broken all along its length.
     float skip = 0.3 + 0.7 * smoothstep(0.38, 0.6, noise(vec2(p.x * 210.0, row * 7.0)));
     float on = step(0.4, h) * inStroke * line * skip;
     on *= smoothstep(0.3, 0.27, p.y) * rev(3.1, 4.0);
-    lay(mix(uCobalt, uInk, 0.6), on * (0.1 + 0.24 * fract(h * 31.1)));
+    lay(uInk, on * (0.05 + 0.13 * fract(h * 31.1)));
   }
 
   // ---- the near shore, lower left: an ink bank in dry horizontal strokes ----
@@ -701,6 +692,85 @@ const course: SceneFactory = (ctx) => {
   }
   setSize(ctx.width, ctx.height)
 
+  /*
+   * The seven ranges' numbers, far to near, lifted out of the shader so there
+   * is one `skyline` call site rather than fourteen. Masses first: a mass is a
+   * centre, a crown height, a half-width and a shoulder power, and a range is
+   * the highest of four of them - which is what gives one body several crests
+   * and a wandering ridge instead of a cone. [99, 0, 1, 1] is no mass.
+   */
+  const MASSES = [
+    // 1 the farthest haze
+    [0.16, 0.6856, 0.3, 0.7],
+    [0.66, 0.6744, 0.24, 0.75],
+    [1.1, 0.6936, 0.27, 0.7],
+    [1.58, 0.68, 0.26, 0.8],
+    // 2 the left peaks
+    [0.195, 0.742, 0.17, 1.05],
+    [0.455, 0.6678, 0.13, 0.7],
+    [0.035, 0.6612, 0.12, 0.8],
+    [0.625, 0.6402, 0.11, 0.75],
+    // 3 the middle cluster
+    [0.88, 0.6686, 0.12, 1.2],
+    [1.04, 0.6882, 0.11, 0.6],
+    [1.22, 0.6581, 0.1, 0.75],
+    [99.0, 0.0, 1.0, 1.0],
+    // 4 the middle range on the left
+    [0.05, 0.344, 0.19, 0.7],
+    [0.33, 0.358, 0.16, 0.65],
+    [0.6, 0.336, 0.15, 0.75],
+    [99.0, 0.0, 1.0, 1.0],
+    // 5 the middle range at the right
+    [0.96, 0.386, 0.18, 0.65],
+    [1.26, 0.398, 0.19, 0.6],
+    [1.53, 0.414, 0.17, 0.7],
+    [0.81, 0.348, 0.11, 0.8],
+    // 6 the great peak
+    [-0.15, 0.6059, 0.2, 0.62],
+    [0.12, 0.4778, 0.22, 0.8],
+    [-0.368, 0.4518, 0.12, 0.75],
+    [99.0, 0.0, 1.0, 1.0],
+    // 7 the ink headland
+    [-0.075, 0.362, 0.17, 0.7],
+    [99.0, 0.0, 1.0, 1.0],
+    [99.0, 0.0, 1.0, 1.0],
+    [99.0, 0.0, 1.0, 1.0]
+  ]
+  // base, seed, rough, how x is measured (0 frame, 1 normalised, 2 from the right edge)
+  const RA = [
+    [0.64, 1, 0.7, 1],
+    [0.6, 4, 1.25, 0],
+    [0.6, 12, 1.15, 1],
+    [0.289, 14, 1.0, 1],
+    [0.289, 21, 1.05, 1],
+    [0.4, 7, 1.3, 2],
+    [0.144, 9, 1.2, 2]
+  ]
+  // dark, fall (how far down before the mist takes it), rock (hemp to axe-cut), paint-in start
+  const RB = [
+    [0.085, 0.049, 0.1, 0.0],
+    [0.2, 0.079, 0.55, 0.55],
+    [0.15, 0.063, 0.45, 0.55],
+    [0.17, 0.049, 0.3, 1.2],
+    [0.22, 0.056, 0.5, 1.2],
+    [0.26, 0.085, 0.7, 1.9],
+    [0.9, 0.086, 0.8, 2.6]
+  ]
+  // paint-in end, then the band of the frame the range can reach: bottom, top,
+  // and an x edge (positive a right edge, negative an offset from the frame's).
+  const RC = [
+    [0.95, 0.52, 0.78, 0],
+    [1.5, 0.47, 0.78, 0.95],
+    [1.5, 0.47, 0.78, 0],
+    [2.15, 0.2, 0.45, 1.25],
+    [2.15, 0.2, 0.52, 0],
+    [2.85, 0.33, 0.72, -0.62],
+    [3.45, -1, 0.45, -0.62]
+  ]
+  const v4 = (rows: number[][]): { value: Vector4[] } => ({
+    value: rows.map((r) => new Vector4(r[0], r[1], r[2], r[3]))
+  })
+
   const owned: { dispose(): void }[] = []
   const add = (geo: BufferGeometry, mat: ShaderMaterial, order: number, points: boolean): void => {
     owned.push(geo, mat)
@@ -745,9 +815,11 @@ const course: SceneFactory = (ctx) => {
         uBox: { value: new Vector4(box.left, box.top, box.right, box.bottom) },
         uPaper: paper,
         uInk: ink,
-        uCyan: { value: rgb(hues.cyan) },
-        uCobalt: { value: rgb(hues.cobalt) },
-        uPink: { value: rgb(hues.pink) }
+        uPink: { value: rgb(hues.pink) },
+        uM: v4(MASSES),
+        uRa: v4(RA),
+        uRb: v4(RB),
+        uRc: v4(RC)
       },
       false
     ),
@@ -824,13 +896,50 @@ const course: SceneFactory = (ctx) => {
     true
   )
 
+  /*
+   * The program is large - the paper, the wash, the cun strokes and the lake are
+   * all one fragment shader - and GLSL compiles on the first `render`, blocking
+   * the main thread while it does. The aurora slide cost four seconds that way:
+   * nothing drew and the footer's buttons stopped answering. Compiling here
+   * takes it off the thread; until it resolves the scene draws nothing, over a
+   * ground the host has already cleared to this slide's paper.
+   */
+  /*
+   * The program is large - the paper, the wash, the cun strokes and the lake are
+   * all one fragment shader - and GLSL compiles on the first render, blocking the
+   * main thread while it does. The aurora slide cost four seconds that way:
+   * nothing drew and the footer's buttons stopped answering.
+   *
+   * It has to be compiled against a render target, not against the screen. The
+   * host draws every scene into one, and three.js keys a program partly on where
+   * it writes: compiling with nothing bound produced five programs that the
+   * first real frame then threw away and compiled again, so the block moved
+   * rather than went (measured: 1,426 ms in compileAsync, then 1,337 ms in the
+   * first render, 9 programs becoming 14). A 1x1 target is enough to match.
+   *
+   * Until it resolves the scene draws nothing, over a ground the host has
+   * already cleared to this slide's paper.
+   */
+  let ready = false
+  const warm = new WebGLRenderTarget(1, 1)
+  const was = renderer.getRenderTarget()
+  renderer.setRenderTarget(warm)
+  const done = (): void => {
+    ready = true
+    warm.dispose()
+  }
+  renderer.compileAsync(scene, camera).then(done, done)
+  renderer.setRenderTarget(was)
+
   const ease = (x: number, a: number, b: number): number => {
     const c = Math.min(1, Math.max(0, (x - a) / (b - a)))
     return c * c * (3 - 2 * c)
   }
   let skipped = false
+  let begun: number | null = null
   let skipFrom: { s: number; p: number } | null = null
-  const draw = (paintS: number, driftS: number): void => {
+  const draw = (paintS: number, driftS: number, force: boolean): void => {
+    if (!ready && !force) return
     paintClock.value = paintS
     clock.value = driftS
     grow.value = ease(paintS, 4.6, 6.1)
@@ -842,16 +951,21 @@ const course: SceneFactory = (ctx) => {
   return {
     introMs: INTRO_MS,
     frame: (t) => {
-      const s = Math.max(0, t) / 1000
+      if (!ready) return
+      // The program compiles in the background for around two seconds. The paint
+      // clock starts at the first frame that can be drawn, so the painting is
+      // watched rather than happening behind a blank sheet.
+      begun ??= Math.max(0, t)
+      const s = Math.max(0, t - begun) / 1000
       let paint = Math.min(PAINTED, s * PAINT_RATE)
       if (skipped) {
         skipFrom ??= { s, p: paint }
         const k = ease(s, skipFrom.s, skipFrom.s + SKIP_S)
         paint = Math.max(paint, skipFrom.p + (PAINTED - skipFrom.p) * k)
       }
-      draw(paint, s)
+      draw(paint, s, false)
     },
-    still: () => draw(PAINTED, STILL_T),
+    still: () => draw(PAINTED, STILL_T, true),
     skipIntro: () => {
       skipped = true
     },
