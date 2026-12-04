@@ -17,8 +17,8 @@
  *   another tab in front there is nothing to draw for.
  *
  * **The pipeline is always scene -> target -> finish -> screen**, because the
- * finish is a property of the story rather than of a scene: grain, vignette and
- * a soft glow, from `FINISH`. Mid-transition it is scene -> A, scene -> B,
+ * finish is a property of the story rather than of a scene (now a plain copy:
+ * grain, vignette and glow are zeroed). Mid-transition it is scene -> A, scene -> B,
  * transition -> target, finish -> screen. Nothing draws straight to the screen,
  * so a scene cannot accidentally skip the finish or apply its own.
  */
@@ -37,8 +37,7 @@ import {
 import type { Texture } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
-import { slideLook } from '@shared/wrappedPalette'
-import { FINISH, HAZE } from './look'
+import { PALETTE, slideLook } from '@shared/wrappedPalette'
 import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
 
@@ -272,7 +271,7 @@ export default function Stage({
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO))
     renderer.toneMapping = NoToneMapping
-    renderer.setClearColor(new Color(HAZE), 1)
+    renderer.setClearColor(new Color(PALETTE.night), 1)
     const width = host.clientWidth || 1
     const height = host.clientHeight || 1
     renderer.setSize(width, height, false)
@@ -287,13 +286,16 @@ export default function Stage({
     const finish = makePass(FINISH_FRAG, {
       uTex: { value: null },
       uTexel: { value: [1 / width, 1 / height] },
-      uGrain: { value: FINISH.grain },
+      // The finish adds nothing now: no grain, vignette or glow over the art.
+      // A vignette is a darkening layer, which palette C's rules forbid, and the
+      // approved prototypes were judged without any of the three.
+      uGrain: { value: 0 },
       uGrainT: { value: 0 },
-      uVignette: { value: FINISH.vignette },
-      uThreshold: { value: FINISH.glow.threshold },
-      uGlow: { value: FINISH.glow.strength }
+      uVignette: { value: 0 },
+      uThreshold: { value: 1 },
+      uGlow: { value: 0 }
     })
-    const fill = makePass(FILL_FRAG, { uColour: { value: new Color(HAZE) } })
+    const fill = makePass(FILL_FRAG, { uColour: { value: new Color(PALETTE.night) } })
 
     gl.current = {
       renderer,
@@ -421,6 +423,11 @@ export default function Stage({
       state.current = null
       state.transition?.dispose()
       state.transition = null
+
+      // Clear to the slide's own ground, so a paper slide is never a dark canvas.
+      const ground = slideLook(slide.id).background
+      state.renderer.setClearColor(new Color(ground), 1)
+      ;(state.fill.material.uniforms.uColour.value as Color).set(ground)
 
       if (module !== null) {
         /*

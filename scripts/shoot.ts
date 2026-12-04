@@ -2039,6 +2039,47 @@ app.whenReady().then(async () => {
 
   registerHandlers()
 
+  /*
+   * `--wrapped-at N --times 800,4000,12000 [--size 1900x1000]`: open Wrapped,
+   * step to slide N (0-based) with the arrow key, and capture at each time
+   * after arriving, from one continuous visit, so an intro can be seen at
+   * several moments. Run with `--live`: a hidden window draws about one frame
+   * a second, so its captures are of whatever frame happened to be drawn.
+   */
+  const wrappedAt = arg('wrapped-at')
+  if (wrappedAt !== null) {
+    const [w, h] = (arg('size') ?? '1900x1000').split('x').map(Number)
+    const times = (arg('times') ?? '1000,4000,12000').split(',').map(Number)
+    const win = surface()
+    win.setContentSize(w, h)
+    await win.loadFile(join(__dirname, '../renderer/index.html'), { hash: '/dashboard' })
+    await new Promise((done) => setTimeout(done, 800))
+    const head = await win.webContents.executeJavaScript(
+      `(async () => { ${DRIVE_HELPERS}
+        click('.tabs .tab:nth-child(3)'); await wait(1200);
+        if (!$('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+        click('.wrapped-card'); await wait(1400);
+        for (let i = 0; i < ${Number(wrappedAt)}; i += 1) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+          await wait(${Number(wrappedAt) > 0 ? 700 : 0});
+        }
+        return $('.wrapped__count')?.textContent + ' ' + $('.wrapped__headline')?.textContent;
+      })()`,
+      true
+    )
+    console.log(`  slide ${wrappedAt}: ${head}`)
+    const start = Date.now()
+    for (const t of times) {
+      await new Promise((done) => setTimeout(done, Math.max(0, start + t - Date.now())))
+      const image = await win.webContents.capturePage()
+      const file = join(outDir, `wrapped-${wrappedAt}-${w}-${t}.png`)
+      writeFileSync(file, image.toPNG())
+      console.log(`  ${t} ms  ${file}`)
+    }
+    app.exit(0)
+    return
+  }
+
   const wanted = only ? SHOTS.filter((s) => only.includes(s.id)) : SHOTS
   for (const shot of wanted) {
     try {
