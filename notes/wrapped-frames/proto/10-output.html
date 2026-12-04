@@ -55,7 +55,7 @@ const TASKS = [
 ]
 const PAL = { night: '#0b0c10', light: '#f2f4f7', pink: '#ff3d8b', cyan: '#2ec5ff', cobalt: '#1f4fd1' }
 
-const COLUMNS = 620, ROWS = 64, SPAN = 90, ROW_GAP = 1.06
+const COLUMNS = 1000, ROWS = 64, SPAN = 90, ROW_GAP = 1.06
 const W = 1600, H = 900, DPR = Math.min(1.5, window.devicePixelRatio || 1)
 const params = new URLSearchParams(location.search)
 const frozen = params.has('t') ? parseFloat(params.get('t')) : null
@@ -98,8 +98,8 @@ for (let c = 0; c < COLUMNS; c++) {
   const text = TASKS[Math.floor(rnd() * TASKS.length)] + '  '
   const start = Math.floor(rnd() * text.length)
   const z = rnd() * SPAN
-  // Mostly right of centre; anything that drifts left is faded out in screen space anyway.
-  const x = -6 + Math.pow(rnd(), 0.8) * 46
+  // the whole frame: the text is kept readable per pixel in the fragment shader, not by emptying the left
+  const x = -55 + rnd() * 110
   const yTop = 18 + rnd() * 30
   const tint = rnd() < 0.74 ? hue.cyan : hue.pink
   const speed = 5.5 + rnd() * 8
@@ -174,17 +174,10 @@ const mat = new THREE.ShaderMaterial({
       col = mix(col, uWhite, isHead);
       // depth: near columns fade as they pass the lens, far ones sink into cobalt and dark
       float fogF = smoothstep(${(SPAN - 2).toFixed(1)}, 8.0, depth);
-      float nearF = smoothstep(5.0, 10.0, depth);
+      float nearF = smoothstep(3.5, 9.0, depth);
       col = mix(col, uCobalt * 0.8, (1.0 - isHead) * smoothstep(${(SPAN * 0.4).toFixed(1)}, ${(SPAN * 0.9).toFixed(1)}, depth) * 0.35);
       float a = lit * fogF * nearF * (isHead > 0.5 ? 1.6 * headFlick : 1.25);
       vec4 clip = projectionMatrix * (mv + vec4(position.xy * (1.0 + isHead * 0.9), 0.0, 0.0));
-      // keep the left of the frame (the text box) clear by composition
-      float ndcX = clip.x / clip.w;
-      a *= smoothstep(0.0, 0.3, ndcX);
-      // and leave the Close and Next buttons on clean ground
-      float ndcY = clip.y / clip.w;
-      a *= 1.0 - smoothstep(0.86, 0.9, ndcX) * smoothstep(0.84, 0.88, ndcY);
-      a *= 1.0 - smoothstep(0.80, 0.84, ndcX) * smoothstep(-0.82, -0.86, ndcY);
       if (g < 0.0 || a < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
       vGlyph = g; vCol = col * a; vHalo = isHead; vHaloC = hueC * a;
       vUv = (position.xy * (1.0 + isHead * 0.9)) / 1.0 + 0.5;
@@ -214,6 +207,47 @@ const mesh = new THREE.Mesh(geo, mat)
 mesh.frustumCulled = false
 scene.add(mesh)
 
+// The rain is drawn to its own target, then composited. Behind each line of type (and each
+// button) its displayed luminance is capped at exactly what 4.5:1 allows, inside a tight soft
+// margin round the line box; everywhere else it passes through untouched. Capping the sum,
+// not each glyph, is what makes the figure exact however many glyphs overlap.
+const rt = new THREE.WebGLRenderTarget(W * DPR, H * DPR, { depthBuffer: false })
+const comp = new THREE.ShaderMaterial({
+  uniforms: {
+    uRain: { value: rt.texture },
+    uRects: { value: Array.from({ length: 8 }, () => new THREE.Vector4(-1e4, -1e4, -1e4, -1e4)) },
+    uCaps: { value: new Array(8).fill(1) }, uSize: { value: new THREE.Vector2(W, H) }
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: /* glsl */`
+    uniform sampler2D uRain; uniform vec4 uRects[8]; uniform float uCaps[8]; uniform vec2 uSize;
+    varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(uRain, vUv).rgb;
+      vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uSize;
+      float L = dot(pow(c, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
+      float k = 1.0;
+      for (int i = 0; i < 8; i++) {
+        vec4 r = uRects[i];
+        vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
+        float w = 1.0 - smoothstep(3.0, 18.0, length(q));
+        float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.2) : 1.0;
+        k = min(k, mix(1.0, ki, w));
+      }
+      gl_FragColor = vec4(c * k, 1.0);
+    }`,
+  depthTest: false, depthWrite: false
+})
+const compScene = new THREE.Scene()
+const compQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), comp)
+compQuad.frustumCulled = false
+compScene.add(compQuad)
+const compCam = new THREE.OrthographicCamera()
+function draw() {
+  renderer.setRenderTarget(rt); renderer.render(scene, camera)
+  renderer.setRenderTarget(null); renderer.render(compScene, compCam)
+}
+
 // ---- motion
 const INTRO = 4.2
 const ease = (x) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3)
@@ -221,9 +255,10 @@ let t0 = performance.now()
 function frame(now) {
   const t = frozen ?? (now - t0) / 1000
   const e = ease(t / INTRO)
-  // a push-in that settles into a slow drift through the columns
   mat.uniforms.uTime.value = t
-  mat.uniforms.uFlight.value = t * 1.15 + 22 * e
+  // cruise at 7 units/s forever (columns wrap behind the camera back into the far depth);
+  // the intro adds a burst that eases into the cruise, so the speed never steps
+  mat.uniforms.uFlight.value = t * 7.0 + 12 * e
   camera.position.set(Math.sin(t * 0.11) * 1.0, -2 + Math.sin(t * 0.08) * 0.5, 0)
   camera.rotation.order = 'YXZ'
   camera.rotation.set(
@@ -232,12 +267,70 @@ function frame(now) {
     0.05 * (1 - e) + Math.sin(t * 0.05) * 0.012
   )
   const c0 = performance.now()
-  renderer.render(scene, camera)
+  draw()
   cpu.push(performance.now() - c0); if (cpu.length > 240) cpu.shift()
   if (frozen === null || !done) requestAnimationFrame(frame)
   if (frozen !== null) done = true
 }
 let done = false
+
+// ---- the text-safe zones: line boxes of the three lines, and the chrome buttons
+const sRGBtoL = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+const lum = ([r, g, b]) => 0.2126 * sRGBtoL(r) + 0.7152 * sRGBtoL(g) + 0.0722 * sRGBtoL(b)
+const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+const night = [11, 12, 16]
+function zones() {
+  const out = []
+  for (const sel of ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']) {
+    const el = document.querySelector(sel), cs = getComputedStyle(el)
+    const rg = document.createRange(); rg.selectNodeContents(el)
+    for (const b of rg.getClientRects()) out.push({ el, cs, box: [b.left, b.top, b.right, b.bottom] })
+  }
+  for (const sel of ['.wrapped__close', '.wrapped__step', '.wrapped__step:last-child', '.wrapped__count']) {
+    const el = document.querySelector(sel), b = el.getBoundingClientRect()
+    out.push({ el, cs: getComputedStyle(el), box: [b.left, b.top, b.right, b.bottom] })
+  }
+  return out.slice(0, 8)
+}
+// the brightest grey a line can sit on and still reach 4.5:1 (opacity included), less a hair
+function capFor(cs) {
+  const fg = cs.color.match(/[\d.]+/g).slice(0, 3).map(Number), op = parseFloat(cs.opacity)
+  let lo = 0, hi = 255
+  for (let i = 0; i < 20; i++) {
+    const g = (lo + hi) / 2, bg = [g, g, g], tx = fg.map((v) => v * op + g * (1 - op))
+    if (contrast(lum(tx), lum(bg)) >= 4.5) lo = g; else hi = g
+  }
+  return lum([lo, lo, lo]) * 0.8 // the shader's 2.2 power reads dark greys a touch low
+}
+function applyZones() {
+  zones().forEach((z, i) => {
+    comp.uniforms.uRects.value[i].set(...z.box)
+    comp.uniforms.uCaps.value[i] = capFor(z.cs)
+  })
+}
+// the type rises in over ~0.8 s, so the boxes are taken once it has landed
+setTimeout(applyZones, 900)
+applyZones()
+
+// ?measure: read the rendered rain under every line box and report the worst contrast
+if (params.has('measure')) setTimeout(() => { try { measure() } catch (err) { document.title = 'ERR ' + err.message } }, 1500)
+function measure() {
+  applyZones()
+  draw()
+  const gl = renderer.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
+  const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
+  const res = zones().map((z) => {
+    const fg = z.cs.color.match(/[\d.]+/g).slice(0, 3).map(Number), op = parseFloat(z.cs.opacity)
+    let worst = 99
+    const [x0, y0, x1, y1] = z.box.map((v) => Math.round(v * DPR))
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = ((h - 1 - y) * w + x) * 4, bg = [px[i], px[i + 1], px[i + 2]]
+      worst = Math.min(worst, contrast(lum(fg.map((v, k) => v * op + bg[k] * (1 - op))), lum(bg)))
+    }
+    return z.el.className.replace('wrapped__', '') + ' ' + worst.toFixed(2)
+  })
+  document.title = res.join(' | ')
+}
 const cpu = []
 window.__cpu = () => { const s = [...cpu].sort((a, b) => a - b); return { median: s[s.length >> 1], p95: s[Math.floor(s.length * 0.95)] } }
 requestAnimationFrame(frame)

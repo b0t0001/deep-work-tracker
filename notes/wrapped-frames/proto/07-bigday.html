@@ -1,19 +1,19 @@
 <!doctype html>
 <!--
-  Wrapped slide 07 (bigday), motion prototype: a real ink spill on paper.
-  Reference matched: Wikimedia Commons "Ink-stain-texture-1.jpg" and "-9.jpg"
-  (saved in notes/wrapped-frames/refs/). What was taken from them:
-  - the body is a fairly even, mottled blue, lighter than its edge; pooled
-    patches go deeper;
-  - a thin, crisp, near-black rim where pigment collects (coffee-ring effect);
-  - a serrated, lobed edge with necks, tongues and the odd dry island;
-  - fuzzy fibre tufts at a few points of the edge where ink wicked into paper;
-  - round satellite droplets with their own dark rims;
-  - paper grain showing through the ink, and a faint cyan tide beyond the
-    edge where water ran further than the dye.
-  The pool's area is exactly 15/24 of the page (thr is the 0.625 quantile of
-  the level-set field, less the droplets' share). ?t=<s> freezes the clock,
-  ?measure=1 reads the frame back and reports area and text contrast. R replays.
+  Wrapped slide 07 (bigday), motion prototype: black ink spilled across rough paper.
+  References matched (notes/wrapped-frames/refs/):
+  - watercolour-cold-press-edge-flickr-2717133008.jpg ("BB_Grungy_Watercolor_3", Flickr, CC BY):
+    on cold-press the front is torn rather than rounded, white pits where raised tooth stayed
+    dry sit just inside the edge, and thin wash shows the paper's tooth (darker in the valleys).
+  - ink-stain-texture-1.jpg / -9.jpg (Commons): a crisp darker line where pigment collects at
+    the edge, necks and tongues, dry islands, round satellite drops with their own rims.
+  How: a coarse arrival-time field (Dijkstra over a rough, grain-streaked, channelled speed
+  field) sets the large shape; at full device resolution the sheet's tooth, grain and fibres
+  (generated once into textures) push the edge in and out, and ink wicks ahead along fibres
+  as capillary tendrils. Thick ink is near-black and glossy while wet; thin ink shows the tooth.
+  Area: the final stain is measured on the rendered frame at load and a bias solved so it is
+  exactly 15/24 of the page. ?t=<s> freezes the clock, ?measure=1 reports area and contrast,
+  ?perf=1 frame cost. R replays.
 -->
 <html><head><meta charset="utf-8">
 <link rel="stylesheet" href="../../../src/renderer/src/assets/base.css">
@@ -44,55 +44,47 @@ html,body{margin:0;width:1600px;height:900px;overflow:hidden}
 <script>
 const Q = new URLSearchParams(location.search), PERF = Q.has('perf'), perf = []; let buildMs = 0
 const FIXED = Q.has('t') ? parseFloat(Q.get('t')) : null, MEASURE = Q.has('measure')
-const SPREAD = 5.2, W = 1600, H = 900, GW = 800, GH = 450, AREA = 15 / 24
+const SPREAD = 5.2, W = 1600, H = 900, GW = 800, GH = 450, AREA = 15 / 24, CAL_T = 12
 const DPR = Math.min(1.5, devicePixelRatio || 1)
 
-// ---- seeded noise (CPU, used once at load) ----
+// ---- seeded noise (CPU, once at load, for the coarse arrival field) ----
 function hash(ix, iy, s) { let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967295 }
-function vnoise(x, y, s, P = 0) {
+function vnoise(x, y, s) {
   const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy)
-  const m = P ? (a) => ((a % P) + P) % P : (a) => a
-  const a = hash(m(ix), m(iy), s), b = hash(m(ix + 1), m(iy), s), c = hash(m(ix), m(iy + 1), s), d = hash(m(ix + 1), m(iy + 1), s)
+  const a = hash(ix, iy, s), b = hash(ix + 1, iy, s), c = hash(ix, iy + 1, s), d = hash(ix + 1, iy + 1, s)
   return (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * 2 - 1
 }
-function fbm(x, y, s, oct, P = 0) { let t = 0, a = 0.5, n = 0; for (let i = 0; i < oct; i++) { t += a * vnoise(x, y, s + i * 17, P); n += a; x *= 2; y *= 2; P *= 2; a *= 0.5 } return t / n }
+function fbm(x, y, s, oct) { let t = 0, a = 0.5, n = 0; for (let i = 0; i < oct; i++) { t += a * vnoise(x, y, s + i * 17); n += a; x *= 2; y *= 2; a *= 0.5 } return t / n }
 let rnd = (() => { let s = 7; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296 })()
+const sat = (x) => Math.min(1, Math.max(0, x))
+const ease = (u) => 1 - Math.pow(1 - u, 2.4)
 
-// ---- obstacles: the type and the chrome stay on paper ----
+// ---- what stays on paper: the type, the bars, Close and the footer ----
 function rectOf(sel) { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] }
 function glyphRect(s) { const o = [1e9, 1e9, -1e9, -1e9], rg = document.createRange(); rg.selectNodeContents(document.querySelector(s)); for (const r of rg.getClientRects()) { o[0] = Math.min(o[0], r.left); o[1] = Math.min(o[1], r.top); o[2] = Math.max(o[2], r.right); o[3] = Math.max(o[3], r.bottom) } return o }
-function textRect() {
-  const out = [1e9, 1e9, -1e9, -1e9]
-  for (const s of ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']) {
-    const el = document.querySelector(s), rg = document.createRange(); rg.selectNodeContents(el)
-    for (const r of rg.getClientRects()) { out[0] = Math.min(out[0], r.left); out[1] = Math.min(out[1], r.top); out[2] = Math.max(out[2], r.right); out[3] = Math.max(out[3], r.bottom) }
-  }
-  return out
-}
 function sdRect(x, y, r) { const dx = Math.max(r[0] - x, x - r[2]), dy = Math.max(r[1] - y, y - r[3]); return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) }
+let KEEP = [] // [rect, margin]
 
 function build() {
-  const T = textRect()
-  // [rect, margin]: the type, Close, the count, Next, Back
-  const OBS = [
-    [...T, 64], [...rectOf('.wrapped__close'), 40], [...rectOf('.wrapped__count'), 36],
-    [...rectOf('.wrapped__step:last-child'), 40], [...rectOf('.wrapped__step:first-child'), 36]]
-  // speed of the wetting front over the paper: lognormal noise gives lobes and fingers,
-  // rare slow spots leave dry islands, slow bays keep paper inlets at the top and bottom,
-  // and the speed falls to nothing toward the type and chrome along a ragged margin
+  const hl = glyphRect('.wrapped__headline'), cap = glyphRect('.wrapped__caption'), det = glyphRect('.wrapped__detail')
+  KEEP = [[hl, 95], [cap, 60], [det, 50], [rectOf('.wrapped__bars'), 70], [rectOf('.wrapped__close'), 50],
+    [rectOf('.wrapped__count'), 60], [rectOf('.wrapped__step:last-child'), 55], [rectOf('.wrapped__step:first-child'), 40]]
+  // speed of the wetting front across a rough sheet: lognormal roughness, grain-stretched
+  // streaks, ridged capillary channels that run ahead as fingers, dead spots left dry
   const sp = new Float32Array(GW * GH)
+  const tongue = (x, y, pts, w) => { let best = 1e9; for (let k = 0; k + 1 < pts.length; k++) { const [ax, ay] = pts[k], [bx, by] = pts[k + 1], vx = bx - ax, vy = by - ay, h = sat(((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)); best = Math.min(best, Math.hypot(x - ax - vx * h, y - ay - vy * h)) } return Math.exp(-((best / w) ** 2)) }
   for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
     const x = (i + 0.5) * W / GW, y = (j + 0.5) * H / GH
-    let s = Math.exp(1.25 * fbm(x / 240, y / 240, 21, 3) + 0.75 * fbm(x / 60, y / 60, 22, 3) + 0.35 * fbm(x / 18, y / 18, 23, 2))
-    if (vnoise(x / 46, y / 46, 24) > 0.86) s *= 0.03
-    const bay = (cx, cy, rx, ry) => { const q = Math.hypot((x - cx) / rx, (y - cy) / ry) + 0.35 * fbm(x / 90, y / 90, 25, 2); return q < 1 ? 0.06 + 0.94 * q * q : 1 }
-    s *= bay(1060, -40, 170, 210) * bay(1250, 950, 150, 190) * bay(1600, 60, 330, 170) * bay(1600, 900, 340, 220)
-    // tongues that run round above and below the type
-    const tongue = (pts, w) => { let best = 1e9; for (let k = 0; k + 1 < pts.length; k++) { const [ax, ay] = pts[k], [bx, by] = pts[k + 1], vx = bx - ax, vy = by - ay, h = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy))); best = Math.min(best, Math.hypot(x - ax - vx * h, y - ay - vy * h)) } return Math.exp(-((best / w) ** 2)) }
+    let s = Math.exp(1.0 * fbm(x / 240, y / 240, 21, 3) + 0.7 * fbm(x / 150, y / 46, 22, 3) + 0.45 * fbm(x / 40, y / 40, 23, 2))
+    const ridge = 1 - Math.min(1, Math.abs(2.2 * fbm(x / 170, y / 115, 29, 3)))
+    s *= 1 + 4 * ridge ** 8
+    if (vnoise(x / 40, y / 40, 24) > 0.84) s *= 0.03
+    const bay = (cx, cy, rx, ry) => { const q = Math.hypot((x - cx) / rx, (y - cy) / ry) + 0.35 * fbm(x / 90, y / 90, 25, 2); return q < 1 ? 0.004 + 0.996 * q * q * q : 1 }
+    s *= bay(470, -10, 170, 150) * bay(1040, -20, 200, 170) * bay(1360, 0, 120, 120) * bay(1250, 940, 150, 150)
     const wob = 1 + 0.5 * fbm(x / 110, y / 110, 28, 2)
-    s *= 1 + 4 * tongue([[1000, 260], [640, 150], [330, 120], [170, 200]], 95 * wob) + 3.5 * tongue([[980, 680], [620, 770], [330, 740], [200, 660]], 85 * wob) + 2 * tongue([[900, 300], [760, 40]], 70 * wob)
-    for (const o of OBS) {
-      const m = o[4] * (1 + 0.45 * fbm(x / 70, y / 70, 26, 2)), d = sdRect(x, y, o)
+    s *= 1 + 3.5 * tongue(x, y, [[1000, 200], [640, 110], [330, 100], [90, 150]], 70 * wob) + 3.2 * tongue(x, y, [[980, 720], [620, 790], [330, 770], [60, 740]], 80 * wob) + 1.5 * tongue(x, y, [[1150, 120], [880, 70], [690, 80]], 55 * wob)
+    for (const [o, m0] of KEEP) {
+      const m = m0 * (1 + 0.85 * fbm(x / 90, y / 70, 26, 3)), d = sdRect(x, y, o)
       if (d < m) s *= d <= 0 ? 0.001 : Math.max(0.001, (d / m) ** 2.5)
     }
     sp[j * GW + i] = s
@@ -112,185 +104,218 @@ function build() {
       const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= GW || b >= GH) continue
       const u = b * GW + a; if (done[u]) continue
       let inv = 0.5 / s0 + 0.5 / sp[u]
-      if (di * di + dj * dj > 2) inv = (inv + 1 / sp[(j + Math.sign(dj) * (Math.abs(dj) > 1 ? 1 : 0)) * GW + i + Math.sign(di) * (Math.abs(di) > 1 ? 1 : 0)]) / 1.5
+      if (di * di + dj * dj > 2) inv = (inv + 1 / sp[(j + (Math.abs(dj) > 1 ? Math.sign(dj) : 0)) * GW + i + (Math.abs(di) > 1 ? Math.sign(di) : 0)]) / 1.5
       const nf = f + Math.hypot(di, dj) * step * inv
       if (nf < F[u]) { F[u] = nf; push(nf, u) }
     }
   }
   for (let v = 0; v < N; v++) F[v] = Math.min(F[v], 2e5)
-  const s = Float32Array.from(F).sort()
-  // satellite droplets: thrown ahead of the front, never near the type or chrome
-  const thrGuess = s[Math.floor(N * AREA)], drops = []
+  const sorted = Float32Array.from(F).sort()
+  const thrF = sorted[Math.floor(N * AREA)]
   const Fat = (x, y) => F[Math.min(GH - 1, Math.max(0, Math.floor(y * GH / H))) * GW + Math.min(GW - 1, Math.max(0, Math.floor(x * GW / W)))]
+  // drops: [x, y, r, appear t, angle, elongation]
+  const drops = [], clear = (x, y, r) => !KEEP.some(([o, m]) => sdRect(x, y, o) < Math.min(m, 14) + r + 4) && !drops.some(d => Math.hypot(d[0] - x, d[1] - y) < (d[2] + r) * 1.6 + 3)
+  const ang = (x, y) => Math.atan2(y - 450, x - 1700)
   let tries = 0
-  while (drops.length < 11 && tries++ < 40000) {
-    const x = 30 + rnd() * (W - 60), y = 30 + rnd() * (H - 60)
-    const r = 1.6 + Math.pow(rnd(), 3) * 13
-    const f = Fat(x, y)
-    if (f < thrGuess + 30 || f > thrGuess * 1.18) continue
-    if (OBS.some(o => sdRect(x, y, o) < o[4] * 0.7 + r + 8)) continue
-    if (drops.some(d => Math.hypot(d[0] - x, d[1] - y) < d[2] + r + 30)) continue
-    const ang = Math.atan2(y - 450, x - 1650), el = 1 + rnd() * (r > 5 ? 0.7 : 0.2)
-    // thrown off the front as it nears them, late in the spread
-    drops.push([x, y, r, SPREAD * (1 - Math.pow(1 - (0.55 + 0.35 * rnd()), 1 / 2.4)), Math.cos(ang), Math.sin(ang), el])
+  // satellites thrown off the front as it nears them
+  while (drops.length < 14 && tries++ < 40000) {
+    const x = 20 + rnd() * (W - 40), y = 20 + rnd() * (H - 40), r = 1.5 + Math.pow(rnd(), 3) * 11, f = Fat(x, y)
+    if (f < thrF + 30 || f > thrF * 1.2 || !clear(x, y, r)) continue
+    drops.push([x, y, r, SPREAD * (1 - Math.pow(1 - (0.55 + 0.35 * rnd()), 1 / 2.4)), ang(x, y), 1 + rnd() * 0.5])
   }
-  let dropArea = 0; for (const d of drops) dropArea += Math.PI * d[2] * d[2] * d[6] * 1.1
-  const thrF = s[Math.floor(N * (AREA - dropArea / (W * H)))]
-  return { F, thrF, thr0: 0, drops }
+  // splatter from the impact, landing across the left of the page in a few sprays
+  for (const [cx, cy, n, spread] of [[690, 250, 26, 150], [470, 600, 30, 170], [250, 105, 18, 120], [660, 820, 16, 120], [70, 450, 14, 110], [340, 285, 10, 140]]) {
+    for (let k = 0, tr = 0; k < n && tr < 4000; tr++) {
+      const a = rnd() * Math.PI * 2, d = spread * Math.sqrt(rnd()), x = cx + Math.cos(a) * d * 1.3, y = cy + Math.sin(a) * d * 0.8
+      const r = 0.7 + Math.pow(rnd(), 4) * 9
+      if (x < 8 || y < 30 || x > W - 8 || y > H - 8 || !clear(x, y, r) || Fat(x, y) < thrF + 20) continue
+      const fly = 0.12 + Math.hypot(x - 1700, y - 450) / 1600 * 0.5, an = ang(x, y), el = 1 + Math.pow(rnd(), 2) * (r < 3 ? 2.2 : 0.8)
+      drops.push([x, y, r, fly, an, el]); k++
+      // a fast drop leaves a short tail of smaller ones behind it, toward the source
+      if (r > 3.5 && rnd() < 0.5) for (let q = 1; q <= 2; q++) {
+        const tx = x - Math.cos(an) * r * (2.4 * q + 1), ty = y - Math.sin(an) * r * (2.4 * q + 1), tr2 = r * (0.42 - q * 0.12)
+        if (clear(tx, ty, tr2)) drops.push([tx, ty, tr2, fly - 0.01, an, 1.3])
+      }
+    }
+  }
+  return { F, thrF, drops }
 }
 
-// ---- tileable noise texture: R fbm, G paper fibres, B grain, A fbm ----
-function noiseTex() {
-  const N = 512, c = document.createElement('canvas'); c.width = c.height = N
-  const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, N, N); g.lineCap = 'round'
-  for (let i = 0; i < 2600; i++) {
-    const x = rnd() * N, y = rnd() * N, a = rnd() * Math.PI, L = 4 + rnd() * 16
-    g.strokeStyle = `rgba(255,255,255,${0.18 + rnd() * 0.3})`; g.lineWidth = 0.5 + rnd() * 0.9
-    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.quadraticCurveTo(x + ox + Math.cos(a + 0.4) * L * 0.5, y + oy + Math.sin(a + 0.4) * L * 0.5, x + ox + Math.cos(a) * L, y + oy + Math.sin(a) * L); g.stroke() }
+// device-resolution canvas: R = drop falloff (1 at a centre, 0 at its outer radius), G = appear time, B = paper fibres
+function detailCanvas(S) {
+  const cw = Math.round(W * DPR), chh = Math.round(H * DPR), c = document.createElement('canvas'); c.width = cw; c.height = chh
+  const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, cw, chh); g.globalCompositeOperation = 'lighter'; g.scale(DPR, DPR); g.lineCap = 'round'
+  // fibres: long, gently curved, a slight bias along the sheet's grain
+  for (let i = 0; i < 16000; i++) {
+    const x = rnd() * W, y = rnd() * H, a = (rnd() - 0.5) * Math.PI * (rnd() < 0.7 ? 0.8 : 2), L = 6 + Math.pow(rnd(), 1.8) * 30, bend = (rnd() - 0.5) * 0.9
+    g.strokeStyle = `rgba(0,0,255,${0.3 + rnd() * 0.5})`; g.lineWidth = 0.35 + rnd() * 0.4
+    g.beginPath(); g.moveTo(x, y)
+    g.quadraticCurveTo(x + Math.cos(a + bend) * L * 0.5, y + Math.sin(a + bend) * L * 0.5, x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke()
   }
-  const fib = g.getImageData(0, 0, N, N).data, out = new Uint8Array(N * N * 4), wn = new Float32Array(N * N)
-  for (let i = 0; i < N * N; i++) wn[i] = rnd()
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const i = y * N + x
-    let gr = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) gr += wn[((y + dy + N) % N) * N + ((x + dx + N) % N)]
-    out[i * 4] = 128 + 127 * fbm(x / 64, y / 64, 31, 5, 8)
-    out[i * 4 + 1] = fib[i * 4]
-    out[i * 4 + 2] = Math.min(255, Math.max(0, 128 + (gr / 9 - 0.5) * 700))
-    out[i * 4 + 3] = 128 + 127 * fbm(x / 32, y / 32, 57, 5, 16)
+  for (const [x, y, r, t, an, el] of S.drops) {
+    const rr = r / 0.75, T = Math.round(sat(t / 8) * 255)
+    g.save(); g.translate(x, y); g.rotate(an); g.scale(el, 1)
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, rr); gr.addColorStop(0, `rgb(255,${T},0)`); gr.addColorStop(1, `rgb(0,${T},0)`)
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rr, 0, Math.PI * 2); g.fill(); g.restore()
   }
-  return out
+  return c
 }
 
 const VS = `#version 300 es
 in vec2 a; void main(){ gl_Position = vec4(a,0.,1.); }`
+const NOISE = `
+uint hu(uvec2 v){ v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> 16u; return v.x ^ v.y; }
+float hf(vec2 i){ return float(hu(uvec2(ivec2(i) + 40000))) / 4294967295.; }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p), u = f*f*(3.-2.*f); return mix(mix(hf(i), hf(i+vec2(1,0)), u.x), mix(hf(i+vec2(0,1)), hf(i+vec2(1,1)), u.x), u.y); }
+float fb(vec2 p, int o){ float t = 0., a = .5, n = 0.; for (int i = 0; i < 6; i++) { if (i >= o) break; t += a * vn(p); n += a; p = p * 2.03 + 17.1; a *= .5; } return t / n; }
+float wor(vec2 p){ vec2 i = floor(p), f = fract(p); float d = 9.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(x, y), o = vec2(hf(i+g), hf(i+g+91.)); d = min(d, length(g + o - f)); } return d; }`
+// once: the sheet's surface at device resolution. R = height (cold-press tooth), G = grain-stretched roughness, B = fine
+const PAPER = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uDpr; out vec4 o;
+${NOISE}
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y*uDpr - gl_FragCoord.y) / uDpr;
+  float tooth = fb(p / 6.5, 3);
+  float h = .5 * tooth + .3 * fb(p / 40., 4) + .2 * fb(p / 2.6, 2);
+  float m = .7 * fb(p * vec2(1./75., 1./24.), 5) + .3 * fb(p / 28., 3);
+  o = vec4(h, m, fb(p / 5.5, 3), 1.);
+}`
 const FS = `#version 300 es
 precision highp float;
-#define ND 18
-uniform sampler2D uF, uN;
-uniform float uThr, uT, uWet, uRim, uHalo, uCreep, uFlow, uDpr;
-uniform vec2 uRes;
-uniform vec4 uD[ND]; uniform vec4 uE[ND];
+uniform sampler2D uF, uP, uX;
+uniform float uThr, uT, uBias, uWet, uRim, uCreep, uDpr;
+uniform vec2 uRes, uLight;
+uniform vec4 uK[8]; uniform float uKm[8];
 out vec4 o;
 float smin(float a, float b, float k){ float h = clamp(.5 + .5*(b-a)/k, 0., 1.); return mix(b, a, h) - k*h*(1.-h); }
+float sdR(vec2 p, vec4 r){ vec2 d = max(r.xy - p, p - r.zw); return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
 vec3 toS(vec3 c){ return mix(c*12.92, 1.055*pow(c, vec3(1./2.4)) - .055, step(.0031308, c)); }
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y*uDpr - gl_FragCoord.y) / uDpr;
-  vec2 uv = p / uRes, e = 1. / vec2(${GW}., ${GH}.);
+  vec2 uv = p / uRes, e = 1. / vec2(${GW}., ${GH}.), ud = gl_FragCoord.xy / (uRes * uDpr), px = 1. / (uRes * uDpr);
   float F = texture(uF, uv).r, cl = uThr + 250.;
-  // clamped before differencing: the jump into an obstacle is not an edge
   #define TF(o) min(texture(uF, uv + o).r, cl)
-  vec2 g = vec2(TF(vec2(e.x,0)) - TF(-vec2(e.x,0)), TF(vec2(0,e.y)) - TF(-vec2(0,e.y))) / (4. * uRes / vec2(${GW}., ${GH}.) * .5);
+  vec2 g = vec2(TF(vec2(e.x,0)) - TF(-vec2(e.x,0)), TF(vec2(0,e.y)) - TF(-vec2(0,e.y))) / (4. * uRes.x / ${GW}. * .5);
   float sd = (min(F, cl) - uThr) / max(length(g), .3);
-  for (int i = 0; i < ND; i++) {
-    vec4 d = uD[i]; if (d.z <= 0.) continue;
-    vec2 q = p - d.xy; float al = dot(q, uE[i].xy), pe = dot(q, vec2(-uE[i].y, uE[i].x));
-    sd = smin(sd, length(vec2(al / uE[i].z, pe)) - d.z, 4.);
-  }
-  vec4 n1 = texture(uN, p / 512.), n2 = texture(uN, p / 703. + .37), n3 = texture(uN, p / 2600. + vec2(.1,.6));
-  // serrated edge: two scales, irrational ratio so the 512 px tile does not repeat along an edge
-  vec4 n4 = texture(uN, p / 131. + .71);
-  float sdc = sd + (n1.r - .5) * 6. + (n2.a - .5) * 3.5 + (n4.a - .5) * 2.6;
-  float cov = smoothstep(.8, -.8, sdc);
-  float ins = max(-sdc, 0.), out_ = max(sdc, 0.);
-  // body: mottled, deeper where it pooled near the source, drifting outward while wet
-  vec2 away = normalize(p - vec2(1770., 455.));
-  vec4 m = texture(uN, (p - away * uFlow) / 2300. + vec2(.53,.21));
-  vec4 m2 = texture(uN, (p - away * uFlow * .6) / 900. + vec2(.2,.8));
-  float D = .78 + .45 * (m.r - .5) + .35 * smoothstep(.45, .85, m2.a) + .7 * pow(1. - clamp(F / uThr, 0., 1.), 1.6);
-  D *= .9 + .2 * n1.b;
-  // coffee ring: thin dark line right at the edge, a softer band inside it
-  float rim = uRim * (2.1 * exp(-ins / 1.5) + .3 * exp(-ins / 9.));
-  float Dt = cov * (D + rim);
-  // fringe effects only where the front really is, not along an obstacle's jump
-  float near = smoothstep(uThr + 90., uThr + 25., F);
-  // feathering into the fibres: tufts at some points of the edge, faint hairs elsewhere
-  float fib = n1.g;
-  float tuft = smoothstep(.56, .8, n3.r);
-  Dt += near * (1. - cov) * fib * (tuft * 1.1 * exp(-out_ / (3. + 4. * uCreep)) + .5 * exp(-out_ / 1.6));
-  // tide line of dye-less water, cyan, blooming as it dries
-  float halo = near * (1. - cov) * uHalo * smoothstep(3., 5., out_) * smoothstep(9., 6., out_) * smoothstep(.35, .7, n3.a);
-  vec3 P = vec3(.896, .862, .799) * (1. + .035 * (n1.b - .5) + .02 * (fib - .2));
-  vec3 A = vec3(4.18, 2.40, .227), C = vec3(3.49, .435, 0.);
-  vec3 col = P * exp(-(A * Dt + vec3(.12) * Dt + vec3(.9) * max(Dt - 1.25, 0.) + C * halo * .09));
-  // wet glint on the meniscus, from a light up and to the left
-  float sx = dFdx(sd), sy = dFdy(sd); vec2 gs = vec2(sx, sy) * uDpr; float gl = length(gs);
-  vec2 nd = gl > .0 ? gs / gl : vec2(0.);
-  float slope = exp(-ins / 9.) / 9. * cov;
-  vec3 N = normalize(vec3(nd * slope * 6., 1.));
-  vec3 Hh = normalize(normalize(vec3(-.6 + .12 * sin(uT * .12), .7, .9)) + vec3(0,0,1));
-  float spec = pow(max(dot(N, Hh), 0.), 90.) * uWet * step(1.2, ins);
-  col += vec3(1., .99, .97) * spec * .3;
+  // drops, from the detail canvas: continuous falloff, so no seam at their outer radius
+  vec4 X = texture(uX, ud);
+  float rho = 1. - X.r, tA = X.g * 8.;
+  float k = .75 * smoothstep(tA, tA + .1, uT) * (1. + .12 * smoothstep(tA, tA + 4., uT)) * step(.002, X.r);
+  float gr = length(vec2(dFdx(rho), dFdy(rho))) * uDpr;
+  float sdd = gr > 1e-4 ? (rho - k) / gr : 99.;
+  sd = smin(sd, sdd, 2.);
+  // the sheet: raised tooth resists, grain roughness staggers the front, fibres wick ahead of it
+  vec4 P4 = texture(uP, ud);
+  float hx = texture(uP, ud + vec2(px.x, 0)).r - P4.r, hy = texture(uP, ud + vec2(0, px.y)).r - P4.r;
+  float ko = 1e9; for (int i = 0; i < 8; i++) ko = min(ko, sdR(p, uK[i]) - uKm[i]);
+  float near = smoothstep(uThr + 90., uThr + 20., F);
+  float wick = X.b * (8. + 6. * uCreep) * smoothstep(0., 24., ko) * near;
+  float base = sd + 10. * (P4.r - .5) + 30. * (P4.g - .5) + 4. * (P4.b - .5) + uBias;
+  float sdr = base - wick;
+  near += step(.002, X.r);
+  sdr = max(sdr, 8. + 30. * (P4.g - .5) - ko); // never onto the type or the chrome
+  float cov = smoothstep(.6, -.6, sdr);
+  float ins = max(-sdr, 0.), out_ = max(sdr, 0.);
+  float thick = smoothstep(1., 26., ins), pool = clamp(1. - F / uThr, 0., 1.), feather = cov * smoothstep(0., 6., base);
+  // thin ink sits in the valleys of the tooth, so the paper shows through near the edges;
+  // thick ink is near-black; pigment collects in a crisp line at the edge
+  float thin = .8 + .7 * (.5 - P4.r) + .2 * (P4.g - .5);
+  float D = cov * (mix(thin, (1.05 + .9 * pool + .3 * (P4.g - .5)) * (1. + .3 * (.5 - P4.r)), thick) + uRim * 1.1 * exp(-ins / 1.3)) * (1. - .6 * feather);
+  // the tooth's peaks stay dry where the ink is thin, leaving white pits just inside the edge
+  D *= 1. - smoothstep(.6, .62, P4.r + .1 * (P4.b - .5)) * exp(-ins / 12.);
+  vec3 L = normalize(vec3(-.6, .75, .4));
+  float shade = 1. + clamp(3. * dot(vec2(hx, -hy), L.xy), -.03, .03);
+  vec3 Pc = vec3(.896, .862, .799) * shade;
+  vec3 col = Pc * exp(-vec3(4.72, 4.55, 4.23) * min(D, 1.) - vec3(2.4) * max(D - 1., 0.));
+  // water runs ahead of the pigment and darkens the sheet while wet, leaving a faint tide line
+  float nr = clamp(near, 0., 1.) * (1. - cov);
+  col *= 1. - nr * (.11 * uWet * exp(-out_ / 9.) + .07 * (1. - uWet) * smoothstep(4., 6., out_) * smoothstep(10., 7., out_));
+  // wet gloss: thick ink is a flat mirror, thin ink follows the tooth
+  vec2 tilt = vec2(hx, -hy) * 20. * (1. - thick);
+  float sx = dFdx(sdr), sy = dFdy(sdr); vec2 gs = vec2(sx, sy); float gl = length(gs);
+    vec3 N = normalize(vec3(tilt, 1.)), P3 = vec3(p.x, uRes.y - p.y, 0.);
+  vec3 Lp = normalize(vec3(uLight.x, uRes.y - uLight.y, 900.) - P3), V = normalize(vec3(800., 450., 1700.) - P3), Hh = normalize(Lp + V);
+  float nh = max(dot(N, Hh), 0.);
+  col += vec3(.82, .85, .9) * cov * uWet * .3 * pow(nh, 300.) * smoothstep(.4, 1.4, D) * smoothstep(.03, .15, length(tilt));
   o = vec4(toS(clamp(col, 0., 1.)), 1.);
 }`
 
-let S, gl, prog, U = {}, t0 = performance.now()
+let S, gl, prog, U = {}, t0 = performance.now(), bias = 0
+function compile(fs) {
+  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x }
+  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(p, 0, 'a'); gl.linkProgram(p); return p
+}
 function init() {
   const b0 = performance.now(); S = build(); buildMs = performance.now() - b0
-  const cv = document.getElementById('art'); cv.width = W * DPR; cv.height = H * DPR
+  const cv = document.getElementById('art'); cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR)
   gl = cv.getContext('webgl2', { antialias: false, preserveDrawingBuffer: MEASURE })
   gl.getExtension('OES_texture_float_linear')
-  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x }
-  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog)
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-  const tex = (unit, fmt, ifmt, type, w, h, data, wrap) => {
+  const tex = (unit, ifmt, fmt, type, w, h, data, filter) => {
     const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t)
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap)
+    if (w) gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data); else gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, fmt, type, data)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    return t
   }
-  tex(0, gl.RED, gl.R32F, gl.FLOAT, GW, GH, S.F, gl.CLAMP_TO_EDGE)
-  tex(1, gl.RGBA, gl.RGBA8, gl.UNSIGNED_BYTE, 512, 512, noiseTex(), gl.REPEAT)
-  for (const n of ['uF', 'uN', 'uThr', 'uT', 'uWet', 'uRim', 'uHalo', 'uCreep', 'uFlow', 'uDpr', 'uRes', 'uD', 'uE']) U[n] = gl.getUniformLocation(prog, n)
-  gl.uniform1i(U.uF, 0); gl.uniform1i(U.uN, 1); gl.uniform1f(U.uDpr, DPR); gl.uniform2f(U.uRes, W, H)
-  const E = new Float32Array(18 * 4); S.drops.forEach((d, i) => E.set([d[4], d[5], d[6], 0], i * 4)); gl.uniform4fv(U.uE, E)
-  gl.viewport(0, 0, cv.width, cv.height)
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+  tex(0, gl.R32F, gl.RED, gl.FLOAT, GW, GH, S.F, gl.LINEAR)
+  // the sheet, rendered once into a texture the size of the canvas
+  const pt = tex(1, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cv.width, cv.height, null, gl.LINEAR)
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pt, 0)
+  const pp = compile(PAPER); gl.useProgram(pp); gl.uniform2f(gl.getUniformLocation(pp, 'uRes'), W, H); gl.uniform1f(gl.getUniformLocation(pp, 'uDpr'), DPR)
+  gl.viewport(0, 0, cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
+  tex(2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, 0, 0, detailCanvas(S), gl.LINEAR)
+  prog = compile(FS); gl.useProgram(prog)
+  for (const n of ['uF', 'uP', 'uX', 'uThr', 'uT', 'uBias', 'uWet', 'uRim', 'uCreep', 'uDpr', 'uRes', 'uLight', 'uK', 'uKm']) U[n] = gl.getUniformLocation(prog, n)
+  gl.uniform1i(U.uF, 0); gl.uniform1i(U.uP, 1); gl.uniform1i(U.uX, 2); gl.uniform1f(U.uDpr, DPR); gl.uniform2f(U.uRes, W, H)
+  gl.uniform4fv(U.uK, KEEP.flatMap(k => k[0])); gl.uniform1fv(U.uKm, KEEP.map(() => 0))
+  calibrate()
 }
-const sat = (x) => Math.min(1, Math.max(0, x))
-const ease = (u) => 1 - Math.pow(1 - u, 2.4)
-function thrAt(t) {
-  // a gush that slows the way a spreading pool does, then settles exactly on the target
-  return S.thr0 + (S.thrF - S.thr0) * ease(sat(t / SPREAD))
-}
-const D4 = new Float32Array(18 * 4)
-function frame(now) {
-  const now0 = performance.now()
-  const t = FIXED ?? (now - t0) / 1000
-  const thr = thrAt(t)
-  for (let i = 0; i < 18; i++) {
-    const d = S.drops[i]; if (!d) { D4[i * 4 + 2] = 0; continue }
-    // a thrown drop lands at full size within a tenth of a second, then soaks out a little
-    const k = sat((t - d[3]) / 0.09), soak = 1 + 0.18 * ease(sat((t - d[3]) / 4))
-    D4.set([d[0], d[1], k > 0 ? d[2] * (0.55 + 0.45 * k) * soak / 1.1 : 0, 0], i * 4)
-  }
-  gl.uniform4fv(U.uD, D4)
-  gl.uniform1f(U.uThr, thr); gl.uniform1f(U.uT, t)
-  gl.uniform1f(U.uWet, 1 - 0.7 * sat((t - 2) / 12))
-  gl.uniform1f(U.uRim, 0.45 + 0.55 * ease(sat((t - 0.5) / 9)))
-  gl.uniform1f(U.uHalo, ease(sat((t - 3) / 12)))
-  gl.uniform1f(U.uCreep, ease(sat((t - 5) / 25)))
-  gl.uniform1f(U.uFlow, 140 * ease(sat(t / SPREAD)) + 0.8 * t)
-  gl.drawArrays(gl.TRIANGLES, 0, 3)
-  if (MEASURE) return measure()
-  if (PERF) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); const c = performance.now() - now0; perf.push(c); if (perf.length === 240) { perf.sort((a, b) => a - b); document.getElementById('m').textContent = JSON.stringify({ build: +buildMs.toFixed(0), medianMs: +perf[120].toFixed(2), p95: +perf[228].toFixed(2), renderer: gl.getParameter(gl.RENDERER) }); document.title = 'done'; return } }
-  if (FIXED === null) requestAnimationFrame(frame)
-}
-function lum(r, g, b) { const f = (c) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b) }
-function measure() {
+// the rough edge moves the boundary a little from where the coarse field put it, so the
+// final stain is measured on the rendered frame and the bias found that makes it 15/24 exactly
+function inkFraction() {
   const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4)
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
-  const Lp = lum(0xf3, 0xef, 0xe6); let ink = 0
-  for (let i = 0; i < w * h; i++) if (lum(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]) < Lp * 0.6) ink++
-  const out = { t: FIXED, area: +(ink / (w * h)).toFixed(4), target: +AREA.toFixed(4) }
-  const cr = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-  for (const [sel, col] of [['.wrapped__headline', [0x1f, 0x4f, 0xd1]], ['.wrapped__caption', [0x16, 0x18, 0x1c]], ['.wrapped__detail', null], ['.wrapped__close', [0x16, 0x18, 0x1c]], ['.wrapped__count', [0x16, 0x18, 0x1c]], ['.wrapped__step:last-child', null]]) {
-    const r = sel.includes('step') || sel.includes('close') || sel.includes('count') ? rectOf(sel) : glyphRect(sel); let mn = 99
+  let ink = 0; const cut = 0.6 * lum(0xf3, 0xef, 0xe6) // Lum of the paper; sRGB values below this luminance count as ink
+  for (let i = 0; i < w * h * 4; i += 4) if (LUT[px[i]] * 0.2126 + LUT[px[i + 1]] * 0.7152 + LUT[px[i + 2]] * 0.0722 < cut) ink++
+  return ink / (w * h)
+}
+function calibrate() {
+  let lo = -30, hi = 30
+  for (let i = 0; i < 9; i++) { bias = (lo + hi) / 2; draw(CAL_T); if (inkFraction() > AREA) lo = bias; else hi = bias }
+  bias = (lo + hi) / 2
+}
+function draw(t) {
+  gl.uniform1f(U.uThr, S.thrF * ease(sat(t / SPREAD))); gl.uniform1f(U.uT, t); gl.uniform1f(U.uBias, bias)
+  gl.uniform1f(U.uWet, 1 - 0.75 * sat((t - 3) / 10))
+  gl.uniform1f(U.uRim, 0.4 + 0.6 * ease(sat((t - 0.5) / 8)))
+  gl.uniform1f(U.uCreep, ease(sat((t - 4) / 8)))
+  gl.uniform2f(U.uLight, 1350 + 90 * Math.sin(t * 0.07), 180 + 60 * Math.cos(t * 0.05))
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+}
+function frame(now) {
+  const now0 = performance.now(), t = FIXED ?? (now - t0) / 1000
+  draw(t)
+  if (MEASURE) return measure(t)
+  if (PERF) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); perf.push(performance.now() - now0); if (perf.length === 240) { perf.sort((a, b) => a - b); document.getElementById('m').textContent = JSON.stringify({ build: +buildMs.toFixed(0), medianMs: +perf[120].toFixed(2), p95: +perf[228].toFixed(2) }); document.title = 'done'; return } }
+  if (FIXED === null) requestAnimationFrame(frame)
+}
+const LUT = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
+function lum(r, g, b) { return 0.2126 * LUT[r] + 0.7152 * LUT[g] + 0.0722 * LUT[b] }
+function measure(t) {
+  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4)
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px)
+  const out = { t, area: +inkFraction().toFixed(4), target: +AREA.toFixed(4), bias: +bias.toFixed(2), build: Math.round(buildMs) }
+  const cr = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), INK = [0x16, 0x18, 0x1c]
+  for (const [sel, col, op, box] of [['.wrapped__headline', [0x1f, 0x4f, 0xd1], 1, 0], ['.wrapped__caption', INK, 1, 0], ['.wrapped__detail', INK, 0.75, 0], ['.wrapped__bars', INK, 1, 1], ['.wrapped__close', INK, 1, 1], ['.wrapped__count', INK, 1, 1], ['.wrapped__step:last-child', INK, 0.8, 1]]) {
+    const r = box ? rectOf(sel) : glyphRect(sel); let mn = 99
     for (let y = Math.floor(r[1] * DPR); y < r[3] * DPR; y++) for (let x = Math.floor(r[0] * DPR); x < r[2] * DPR; x++) {
-      const i = ((h - 1 - y) * w + x) * 4, bg = lum(px[i], px[i + 1], px[i + 2])
-      // detail and Next draw ink at 0.75 / 0.8 opacity over the background
-      const op = sel === '.wrapped__detail' ? 0.75 : sel.includes('step') ? 0.8 : 1, c = col || [0x16, 0x18, 0x1c]
-      const tl = lum(...c.map((v, k) => v * op + px[i + k] * (1 - op)))
-      mn = Math.min(mn, cr(tl, bg))
+      const i = ((h - 1 - y) * w + x) * 4
+      mn = Math.min(mn, cr(lum(...col.map((v, k) => Math.round(v * op + px[i + k] * (1 - op)))), lum(px[i], px[i + 1], px[i + 2])))
     }
     out[sel.replace('.wrapped__', '')] = +mn.toFixed(2)
   }
