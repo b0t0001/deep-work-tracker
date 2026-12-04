@@ -219,7 +219,12 @@ export default function output(ctx: SceneContext): WrappedScene {
   const aFall = new Float32Array(N * 4)
   const aTint = new Float32Array(N)
   for (let c = 0; c < COLUMNS; c++) {
-    const text = words[Math.floor(rnd() * words.length)] + '  '
+    // a phrase of whole words, as the prototype's task names were: a lone short word plus
+    // its gap is mostly empty cells, which is what thinned the rain
+    let text = ''
+    for (let n = 0; n < 4 && text.length < 14; n++)
+      text += (n > 0 ? ' ' : '') + words[Math.floor(rnd() * words.length)]
+    text += '  '
     const start = Math.floor(rnd() * text.length)
     const z = rnd() * SPAN
     const x = -55 + rnd() * 110
