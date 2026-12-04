@@ -193,10 +193,53 @@ float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, f
  * interrupt it. Everything here stays pale - only the near shore, the pines and
  * the headland are allowed to go dark.
  */
+/*
+ * One cun mark, in a frame aligned to the ridge rather than to the screen.
+ *
+ * The cell gives the marks their spacing; the mark is jittered well inside its
+ * own cell, and varied in length, width and slant, so no lattice shows. sx and
+ * sy set the cell, and the mark is drawn long down the cell's y - which the
+ * caller aims either along the fall line (hemp-fibre, for an earthen slope) or
+ * across the face (axe-cut, for a rock cliff).
+ */
+float cunMark(vec2 ab, float sx, float sy, float sd) {
+  vec2 g = vec2(ab.x / sx, ab.y / sy) + sd;
+  vec2 cl = floor(g);
+  vec2 fr = fract(g) - 0.5 - (vec2(hash(cl + sd), hash(cl + sd + 7.0)) - 0.5) * 0.72;
+  float an = (hash(cl + sd + 3.0) - 0.5) * 0.8;
+  vec2 d = vec2(fr.x * cos(an) - fr.y * sin(an), fr.x * sin(an) + fr.y * cos(an));
+  float L = 0.26 + 0.34 * hash(cl + sd + 13.0);
+  float W = 0.06 + 0.08 * hash(cl + sd + 19.0);
+  float mark = (1.0 - smoothstep(W * 0.45, W, abs(d.x))) * (1.0 - smoothstep(L * 0.55, L, abs(d.y)));
+  return mark * step(0.44, hash(cl + sd + 29.0));
+}
+
+/*
+ * A range: a wandering crest, and under it a face built from cun (皴) strokes.
+ *
+ * The strokes ARE the value. A dark passage is dark because many marks overlap
+ * on it and a pale one has bare paper between few, so the wash underneath is
+ * nearly flat and carries almost nothing. Drawn the other way round - a smooth
+ * ramp with marks scattered over it - the marks decorate the form instead of
+ * building it, and the mass reads as shaded paper. Overlapping layers at two
+ * spacings are what give a passage somewhere to get darker.
+ *
+ * Everything is laid out in (along the ridge, down from it), never in screen x
+ * and y: a noise or a cell grid sampled on the screen's own axes draws fine
+ * vertical lines down the whole face, which reads as rain.
+ *
+ * The outline is firm where the form is nearest and stops existing where the
+ * mass meets mist, with its weight varying along its length. A continuous line
+ * of even weight is exactly what makes a frame of these read as stacked paper
+ * cut-outs, and no edge in the reference is continuous.
+ *
+ * Everything here stays pale - only the near shore, the pines and the headland
+ * are allowed to go dark.
+ */
 void range(float top, float slope, float base, float dark, float fall, float rock, float r, float seed) {
   if (top <= base) return;
   float depth = top - p.y;
-  if (depth < -2.0 * px) return;
+  if (depth < -0.03) return;
   float m = clamp(slope, -6.0, 6.0);
   float sc = sqrt(1.0 + m * m);
   float dn = max(depth, 0.0) / sc;
@@ -206,45 +249,75 @@ void range(float top, float slope, float base, float dark, float fall, float roc
   // so a mass dissolves unevenly rather than ending.
   float mistLine = 0.62 + 0.78 * fbm(vec2(p.x * 7.3 - uT * 0.03, p.y * 9.0 + seed));
   float u = max(depth, 0.0) / (fall * mistLine);
-  float fade = exp(-u * 2.1);
+  float fade = exp(-u * 1.5);
 
-  // Hemp-fibre: long sinuous broken strokes down the fall line.
-  float wav = 0.0075 * (fbm(vec2(p.x * 17.0, p.y * 5.0 + seed)) - 0.5);
-  float q = ((p.x + m * p.y) / sc + wav) / 0.0062;
-  float sid = floor(q);
-  float jit = hash(vec2(sid, seed));
-  float hemp = 1.0 - smoothstep(0.14 + 0.19 * jit, 0.3 + 0.42 * jit, abs(fract(q) - 0.5) * 2.0);
-  hemp *= smoothstep(0.3, 0.66, noise(vec2(sid * 4.1 + seed, dn * 46.0)));
-  hemp *= smoothstep(0.34, 0.62, noise(vec2(sid * 1.7 + seed * 2.0, dn * 11.0)));
+  /*
+    * The frame the strokes are laid in: x across the face, y down it, turned by
+    * a slow wander so a face has passages running different ways and nothing
+    * sits on the screen's own axes.
+    *
+    * It is deliberately NOT built from the slope. Near a cragged crest the
+    * finite difference is the crag rather than the mass - it reaches the clamp
+    * almost everywhere - so a frame taken from it points nearly straight up
+    * across the whole picture, and every mark, across-the-face ones included,
+    * came out vertical. That is what read as rain.
+    */
+  // Gently, and over a short distance. A strong slow-turning field makes the
+  // marks line up into swirls, which reads as wood grain rather than rock.
+  float turn = (fbm(vec2(p.x * 3.6, p.y * 3.2 + seed)) - 0.5) * 0.5;
+  vec2 ab = vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
 
-  // Axe-cut: a short blunt slanted mark, one to a cell, in about two cells of three.
-  vec2 g = vec2(p.x / 0.0145, p.y / 0.0082) + seed;
-  vec2 cl = floor(g);
-  // Jittered well inside its cell and varied in size and slant, or the lattice
-  // itself shows and the rock reads as a halftone screen.
-  vec2 fr = fract(g) - 0.5 - (vec2(hash(cl + 5.0), hash(cl + 7.0)) - 0.5) * 0.62;
-  float ang = -1.0 + 1.0 * hash(cl + 3.0);
-  float len = 0.26 + 0.3 * hash(cl + 13.0);
-  vec2 dd = vec2(fr.x * cos(ang) - fr.y * sin(ang), fr.x * sin(ang) + fr.y * cos(ang));
-  float axe = (1.0 - smoothstep(0.07, 0.22, abs(dd.y))) * (1.0 - smoothstep(len * 0.55, len, abs(dd.x)));
-  axe *= step(0.52, hash(cl + 11.0));
+  // Where the marks crowd. Patchy, so the face has passages rather than an
+  // even tone, and gone by the mist line.
+  float dens = fade * (0.5 + 0.95 * fbm(vec2(ab.x * 8.0, ab.y * 10.0) + seed * 3.0));
+  float lay1 = smoothstep(0.1, 0.5, dens);
+  float lay2 = smoothstep(0.3, 0.78, dens);
 
-  // Cun comes in patches with bare paper between them. Even coverage over a
-  // whole form is what turns texture strokes into engraver's hatching.
-  float cover = smoothstep(0.38, 0.68, fbm(vec2(p.x * 12.0, p.y * 15.0) + seed * 3.0));
-  float cun = mix(hemp, axe, rock) * cover;
-  // The wash the strokes sit on: pale, blotchy, and it dies with them.
-  float wash = (0.35 * fade + 0.45 * exp(-u * 0.55)) * (0.4 + 0.5 * fbm(vec2(p.x * 11.0, p.y * 16.0) + seed));
-  // The outline: the form is drawn before it is filled, so the crest keeps its line.
-  float ridgeLine = exp(-dn / (1.7 * px)) * (0.6 + 0.4 * noise(vec2(p.x * 190.0, seed)));
-  // Pigment pools where the brush slowed: under the crest, and at the saddles.
-  float pool = exp(-dn / (fall * 0.22)) * (0.3 + 0.7 * smoothstep(2.2, 0.25, abs(m)));
+  // Hemp-fibre down the fall line, axe-cut across the face. Two spacings, so
+  // where both land the passage goes darker.
+  float hemp = cunMark(ab, 0.021, 0.027, seed) * lay1 + cunMark(ab, 0.028, 0.021, seed + 31.0) * lay2;
+  float axe = cunMark(ab.yx, 0.021, 0.014, seed + 53.0) * lay1 + cunMark(ab.yx, 0.015, 0.0095, seed + 71.0) * lay2;
+  /*
+    * A fall-line stroke laid at the crest stands straight up, and a band of
+    * those hanging off every skyline is what read as rain. The slope cannot be
+    * used to find them: near a cragged crest the finite difference is the crag
+    * rather than the mass, so it calls a flat top a cliff. Depth can - the
+    * crest takes the marks that lie across it, and the fall line opens up
+    * below, which is also the order a brush lays them.
+    */
+  float downslope = smoothstep(0.04, 0.42, u);
+  float strokes = mix(hemp * downslope, axe, clamp(rock, 0.0, 1.0));
+
+  // Nearly flat, and only there to keep the paper from showing through white.
+  float wash = fade * 0.62 * (0.85 + 0.3 * fbm(vec2(ab.x * 6.0, ab.y * 7.0) + seed));
+
+  // The edge: broken in two or three places along each ridge, and uneven in
+  // weight. Sampled along the ridge, so it cannot land on the screen's axes.
+
+  // Sampled on both axes, or an edge that runs down the frame never breaks:
+  // along a near-vertical silhouette x barely changes, so a mask taken from x
+  // alone holds one value the whole way down and the form stays a cut-out.
+  float broken = smoothstep(0.24, 0.7, fbm(ab * 6.5 + seed));
+  float ridgeLine = exp(-dn / (1.9 * px)) * broken * (0.35 + 1.0 * noise(vec2(ab.x * 21.0, seed * 5.0)));
 
   // Painted in: the brush works down from the crest.
   float laid = smoothstep(u * 0.6 - 0.05, u * 0.6 + 0.05, r * 1.35 - 0.1);
-  float edge = smoothstep(-2.0 * px, 0.0, depth);
+  /*
+    * The silhouette itself has to break, not only the line drawn on it. Ink
+    * that stops dead at the same distance the whole way along an edge is what
+    * makes a mass read as cut paper, however much the crest wanders: it is the
+    * fill's boundary the eye follows, not the stroke. So the boundary wanders
+    * a little, and where the edge is not firm it dissolves over ten times the
+    * distance instead of cutting.
+    */
+  float wob = (fbm(ab * 8.0 + seed * 1.7) - 0.5) * fall * 0.4;
+  // Inward from the boundary, never past it: a soft stretch spread either side
+  // blooms into the paper and reads as a halo. An edge that is not firm simply
+  // is not there, and the wash behind it ends in mist.
+  float soft = px * (1.6 + 13.0 * (1.0 - broken));
+  float edge = smoothstep(-px, soft, depth + wob);
   float D = dark * foot * laid * edge;
-  lay(uInk, D * (0.5 * wash + 1.25 * cun * fade + 0.62 * ridgeLine + 0.4 * pool * fade));
+  lay(uInk, D * (0.95 * wash + 1.25 * strokes + 0.8 * ridgeLine));
 }
 
 void main() {
@@ -369,23 +442,6 @@ void main() {
     dry *= 1.0 - 0.75 * smoothstep(0.74, 0.82, noise(vec2(css.x / 160.0, css.y / 1.1)));
     float tipOut = 1.0 - smoothstep(0.55, 0.64, p.x);
     lay(uInk, inBank * sweep * (0.98 * dry + 0.15) * mix(1.0, 0.0, 1.0 - tipOut));
-  }
-
-  // ---- the seal, pressed last ----
-  {
-    // Clear of Next however short the window: at least 104 CSS px up.
-    vec2 q = (p - vec2(aspect - 0.1, max(0.122, 104.0 / W.y))) / 0.022;
-    float inSeal = step(abs(q.x), 1.0) * step(abs(q.y), 1.0);
-    float frame = step(abs(max(abs(q.x), abs(q.y)) - 0.75), 0.06);
-    float cross = step(abs(q.x), 0.055) * step(abs(q.y), 0.5) + step(abs(q.y), 0.055) * step(abs(q.x), 0.5);
-    float worn = step(0.84, noise(css / 2.2)) * 0.5 + 0.12 * noise(css / 0.9);
-    float press = smoothstep(6.6, 6.85, uP);
-    float D = inSeal * (1.0 - clamp(frame + cross, 0.0, 1.0)) * (1.0 - worn) * press;
-    // The seal is the one mark the guard must not erase, and it sits clear of the chrome.
-    float keepS = guard;
-    guard = 0.0;
-    lay(uPink, D * 1.05);
-    guard = keepS;
   }
 
   gl_FragColor = vec4(toS(clamp(col, 0.0, 1.0)), 1.0);
@@ -748,13 +804,13 @@ const course: SceneFactory = (ctx) => {
   ]
   // dark, fall (how far down before the mist takes it), rock (hemp to axe-cut), paint-in start
   const RB = [
-    [0.085, 0.049, 0.1, 0.0],
-    [0.2, 0.079, 0.55, 0.55],
-    [0.15, 0.063, 0.45, 0.55],
-    [0.17, 0.049, 0.3, 1.2],
-    [0.22, 0.056, 0.5, 1.2],
+    [0.085, 0.049, 0.82, 0.0],
+    [0.2, 0.079, 0.74, 0.55],
+    [0.15, 0.063, 0.78, 0.55],
+    [0.17, 0.049, 0.68, 1.2],
+    [0.22, 0.056, 0.7, 1.2],
     [0.26, 0.085, 0.7, 1.9],
-    [0.9, 0.086, 0.8, 2.6]
+    [0.46, 0.1, 0.72, 2.6]
   ]
   // paint-in end, then the band of the frame the range can reach: bottom, top,
   // and an x edge (positive a right edge, negative an offset from the frame's).
