@@ -332,3 +332,35 @@ light — the dots rule governs light, and this is a lit solid. It must not read
 as a second `course`: that slide is already ink on paper, and two paper
 landscapes in one story is the clash to avoid. Ground and headline colour are
 the builder's call within palette C, stated as theirs.
+
+### 7a. `years` — abstract, not a photograph of a stump
+
+The first build followed section 7 and researched real end grain, and the
+result looked like a photograph of a stump. The user, 12/04: *"the tree ring
+looks too much like an actual tree. it should be more abstract. remember, you
+are not very good at creating realistic looking things."*
+
+This is a general rule, not a note about one slide, and it is now in
+`CLAUDE.md`: **research the reference for structure and behaviour, then render
+it in the story's own graphic language.** The research instruction on its own
+produces photorealism, which lands in the uncanny zone and reads as cheap CGI.
+Every other slide in the story is strands, dots or lines on a flat ground -
+the stump was the one photographic object in it, so it was out of step with
+its neighbours as well as with what we are good at.
+
+**The treatment, chosen by the user from three:** ring boundaries as fine
+drawn lines, the wood implied by dense **radial strands** rather than by
+texture, flat palette-C colour on night. It reads as a drawing of a
+cross-section, and it speaks the same language as `first`'s firework strands
+and `week`'s waveforms.
+
+Everything in section 7 that is about **data** stands unchanged: one ring per
+tracked year, width proportional to that year's hours, outer/inner = 4.4,
+2026 drawn narrower than 2025, nothing propped to a minimum, and the picture
+and the detail line fed from one source (`yearlyHours`, `ringWidths`).
+
+**One thing the change fixes for free.** In the photoreal build the outermost
+ring's outer edge was the *bark line*, which measured ~6% under its uniform
+and, at two angles where a bark fissure sat, inverted the down year. An
+explicit drawn boundary has no such ambiguity, so the picture becomes exactly
+as measurable as the number beside it.
