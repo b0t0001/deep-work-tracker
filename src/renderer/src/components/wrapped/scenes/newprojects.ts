@@ -61,6 +61,14 @@ const LABEL_LINE = 21
 /** When the labels begin to fade in, in s: after every transition has finished. */
 const LABEL_AT = 2
 const SELECTORS = TEXT_LINES
+/*
+ * How the budget under a line of text is split between the three things that
+ * write there. The night itself is one of them: #0b0c10 is 0.19 of the grey
+ * the orange headline can sit on, and it is under every lantern edge and
+ * every mote, so it gets its share before the art does.
+ */
+const LANTERN_SHARE = '0.66'
+const DUST_SHARE = '0.15'
 /** Back, the count and Next sit over the warmest, densest haze, so they are capped too. */
 const FOOT = '.wrapped__foot > *'
 const CAPPED = SELECTORS.length + 3
@@ -76,6 +84,16 @@ const COMMON = /* glsl */ `
 `
 const CAP = /* glsl */ `
   uniform vec4 uRects[${SELECTORS.length + 3}]; uniform float uCaps[${SELECTORS.length + 3}];
+  /*
+   * This pass's share is its slice of the budget **in output space**, where the
+   * passes actually add up - not a fraction of the cap's luminance. The two
+   * are not the same thing and the difference was the failure: the lanterns
+   * held a luminance of cap and the haze half of it, which sums to 0.37 of
+   * full white and reads as 0.107 luminance, three times the cap, because
+   * luminance is a 2.2 power of what the passes sum. A pass held to cap times
+   * share to the 2.2 writes that share of the cap's own grey, so the shares
+   * add to one and the sum lands on the cap.
+   */
   vec3 capText(vec3 c, float share){
     float L = dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
     float k = 1.0;
@@ -83,7 +101,7 @@ const CAP = /* glsl */ `
       vec4 r = uRects[i];
       vec2 q = max(max(r.xy - gl_FragCoord.xy, gl_FragCoord.xy - r.zw), 0.0);
       float w = 1.0 - smoothstep(3.0 * uPR, 18.0 * uPR, length(q));
-      float cap = uCaps[i] * share;
+      float cap = uCaps[i] * pow(share, 2.2);
       float ki = L > cap ? pow(cap / L, 1.0 / 2.2) : 1.0;
       k = min(k, mix(1.0, ki, w));
     }
@@ -203,7 +221,7 @@ const LANTERN_FRAG = /* glsl */ `
     halo *= (1.0 - smoothstep(0.55, 1.0, abs(vQuad.x))) * (1.0 - smoothstep(0.55, 1.0, abs(vQuad.y)));
     float fade = mix(1.0, 0.42, vDepth) * vAlpha;
     vec3 rgb = (col * cov + halo * vFlick * (1.0 - cov)) * fade;
-    gl_FragColor = vec4(capText(rgb, 1.0), cov * vAlpha * 0.96);
+    gl_FragColor = vec4(capText(rgb, ${LANTERN_SHARE}), cov * vAlpha * 0.96);
   }
 `
 
@@ -269,7 +287,7 @@ const DUST_FRAG = /* glsl */ `
   void main(){
     float a = 1.0 - smoothstep(0.25, 1.0, length(gl_PointCoord * 2.0 - 1.0));
     if (a < 0.003) discard;
-    gl_FragColor = vec4(capText(vCol * a, 0.5), 1.0);
+    gl_FragColor = vec4(capText(vCol * a, ${DUST_SHARE}), 1.0);
   }
 `
 

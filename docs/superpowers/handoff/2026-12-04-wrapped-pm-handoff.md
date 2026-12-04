@@ -197,7 +197,12 @@ All of these are in CLAUDE.md too:
 - **Nothing darkens the text.** No plate, scrim or shadow.
 - **The hours galaxy:** realistic, with fewer colours and more arms, all made
   of dots.
-- **The tesseract (bigday)** has no contrast rule.
+- **The tesseract** has no contrast rule. That is `equivalent`, the slide the
+  user said *"i don't even care about visibility of the text"* of - not
+  `bigday`, which this line used to name. `bigday` is an ink wash on paper and
+  has been since the rebuild, so there is nothing for an exemption to rest on:
+  it is held to 4.5:1 like every other slide, by keeping the stain off the
+  measured lines of type.
 - **Galaxy and motion:** *"trying too hard"* was the complaint that led to the
   galaxy being rebuilt in dots. Too-wild camera lunges were rejected in
   favour of smooth motion that explores one direction longer.

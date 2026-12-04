@@ -40,7 +40,8 @@ import {
   Vector4,
   WebGLRenderTarget
 } from 'three'
-import type { SceneFactory } from '../scene'
+import { textLines } from '@shared/wrappedScenes/week'
+import type { SceneContext, SceneFactory } from '../scene'
 
 const DW = 1600
 const DH = 900
@@ -109,13 +110,22 @@ interface Field {
   drops: Drop[]
 }
 
-/** What stays dry, as [rect, margin] in design pixels. Type is placed from the host's text box. */
-function keepRegions(box: {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}): [Rect, number][] {
+/**
+ * What stays dry, as [rect, margin] in design pixels.
+ *
+ * The three type rects were fractions of the host's text box, read off the
+ * prototype's layout. They were close and they were not the words: at
+ * 1900x1000 the headline's rect ended eight CSS px above the bottom of
+ * `15.0 h`, so the stain's hard guard - which keeps it about eight design px
+ * off a rect - ran onto the descenders and the right-hand glyphs, and cobalt
+ * on wet ink reads 1.00:1 over a tenth of the headline. The lines are
+ * measured now (`textLines`, main.css's own sizes), **unioned** with the old
+ * fractions rather than replacing them: a measure taken before Archivo has
+ * loaded errs narrow, and the union can only ever keep more paper dry than
+ * the shape that was approved.
+ */
+function keepRegions(ctx: SceneContext): [Rect, number][] {
+  const box = ctx.textBox
   const bx = box.left * DW
   const by = box.top * DH
   const bw = (box.right - box.left) * DW
@@ -127,10 +137,43 @@ function keepRegions(box: {
     bx + x1 * bw,
     by + y1 * bh
   ]
+  const type: Rect[] = [
+    line(0.036, 0.58, 0.157, 0.447),
+    line(0.028, 0.4, 0.505, 0.586),
+    line(0.028, 0.37, 0.637, 0.681)
+  ]
+  const probe = document.createElement('canvas').getContext('2d')
+  const measured =
+    probe === null
+      ? null
+      : textLines(ctx.slide, ctx.width, ctx.height, (text, font) => {
+          probe.font = font
+          return probe.measureText(text).width
+        })
+  // CSS px onto the 1600x900 design space the field and the drops live in.
+  const sx = DW / Math.max(1, ctx.width)
+  const sy = DH / Math.max(1, ctx.height)
+  // One measured rect per line of text, or the fractions stand: a wrapped
+  // headline returns more rects than there are lines and the two lists stop
+  // describing the same thing.
+  const spoken = [ctx.slide.headline, ctx.slide.caption, ctx.slide.detail].filter(
+    (t) => t !== undefined && t !== ''
+  ).length
+  if (measured?.length === spoken)
+    measured.forEach((m, i) => {
+      const t = type[i]
+      if (t === undefined) return
+      type[i] = [
+        Math.min(t[0], m.l * sx),
+        Math.min(t[1], m.t * sy),
+        Math.max(t[2], m.r * sx),
+        Math.max(t[3], m.b * sy)
+      ]
+    })
   return [
-    [line(0.036, 0.58, 0.157, 0.447), 95],
-    [line(0.028, 0.4, 0.505, 0.586), 60],
-    [line(0.028, 0.37, 0.637, 0.681), 50],
+    [type[0], 95],
+    [type[1], 60],
+    [type[2], 50],
     [[18, 8, 1582, 22], 70],
     [[1521, 26, 1582, 54], 50],
     [[783, 846, 820, 863], 60],
@@ -545,7 +588,7 @@ const createScene: SceneFactory = (ctx) => {
   const ink = linear(ctx.palette.hues.ink)
   const gloss = linear(ctx.palette.hues.light).map((c) => c * GLOSS)
   const inkCut = 0.6 * luma(paper)
-  const keep = keepRegions(ctx.textBox)
+  const keep = keepRegions(ctx)
   const cacheKey = JSON.stringify(keep)
   let field = fieldCache.get(cacheKey)
   if (field === undefined) {

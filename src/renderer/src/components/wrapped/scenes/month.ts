@@ -101,8 +101,10 @@ void main() {
   vec3 col = uPaper;
 
   // ---- the sun: a yellow dot screen at 15 degrees. It may run behind the type:
-  // cobalt on yellow is 4.7:1 and ink on yellow 12:1, so only the columns and
-  // rules, which are dark, keep out of the text's margin.
+  // cobalt on yellow is 4.70:1 and ink on yellow 12:1, so only the columns and
+  // rules, which are dark, keep out of the text's margin. The 4.70 is the
+  // whole margin there is, which is why the paper tooth below stops at the
+  // same margin rather than printing over it.
   const float C = 0.96593;
   const float S = 0.25882;
   vec2 q = mat2(C, S, -S, C) * p / uPitch;
@@ -162,8 +164,14 @@ void main() {
     col = mix(col, uInk, la);
   }
 
-  // Paper tooth: a fixed speckle per device pixel, so the sheet reads printed, not flat.
-  col *= 1.0 - 0.03 * hash(floor(gl_FragCoord.xy));
+  // Paper tooth: a fixed speckle per device pixel, so the sheet reads printed,
+  // not flat - everywhere but under the type, where it is the whole of the
+  // contrast failure. Cobalt on the sun's yellow is 4.70:1 with nothing to
+  // spare, and a 3% speckle over the yellow takes it to 4.41:1, which the
+  // story check reads as 1.3% of the headline's glyphs below the floor. It is
+  // suppressed through the same keep margin the columns use, so the only
+  // thing that changes under the words is a speckle of three percent.
+  col *= 1.0 - 0.03 * hash(floor(gl_FragCoord.xy)) * keep;
   gl_FragColor = vec4(col, 1.0);
 }
 `
