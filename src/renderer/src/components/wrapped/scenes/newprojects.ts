@@ -48,7 +48,14 @@ const STILL_MS = 9000
 const SKIP_S = 0.35
 const FAR = 260
 const MID = 22
-const HAZE = 16000
+/**
+ * The haze: fewer, bigger, more deliberate motes rather than a fog of small
+ * ones. It was 16,000 at 1.4-3.2 px and read as too many dots; a quarter of
+ * them, a little wider, keeps the glitter and loses the fog. Wider still (to
+ * 5.4 px) turned the warm band along the bottom into confetti, which reads as
+ * more of them rather than fewer.
+ */
+const HAZE = 4000
 const LABEL_PX = 15
 const LABEL_LINE = 21
 /** When the labels begin to fade in, in s: after every transition has finished. */
@@ -404,7 +411,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const hazeGeo = dust(HAZE + perHero, (i) =>
     i < HAZE
       ? [
-          [rand(), rand(), 1.4 + rand() * 1.8, -1],
+          [rand(), rand(), 1.8 + rand() * 2.0, -1],
           [rand(), 3 + rand() * 9, rand(), rand()]
         ]
       : [
@@ -487,8 +494,32 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
     })
     .catch(() => {})
 
+  /*
+   * The night sky, painted rather than left to the stage's clear.
+   *
+   * Nothing else in this scene writes the background: the lanterns' alpha is
+   * only their own coverage and the dust is additive, so empty sky was whatever
+   * the renderer cleared the target to - and `setClearColor(new Color(hex))`
+   * puts the *linear* components in the target, where the finish pass copies
+   * them straight out. Night came out as RGB (1,1,1) instead of (11,12,16).
+   * Every other slide happens to paint its own ground through `display()`,
+   * which is the conversion a target needs; this one now does the same.
+   */
+  const skyGeo = new BufferGeometry()
+  quadGeometry(skyGeo)
+  const skyMat = new ShaderMaterial({
+    uniforms: { uSky: { value: display(palette.background) } },
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform vec3 uSky; void main(){ gl_FragColor = vec4(uSky, 1.0); }',
+    depthTest: false,
+    depthWrite: false
+  })
+  const sky = new Mesh(skyGeo, skyMat)
+  sky.frustumCulled = false
+  sky.renderOrder = -1
+
   const scene = new Scene()
-  scene.add(haze, lMesh)
+  scene.add(sky, haze, lMesh)
   const camera = new OrthographicCamera(0, width, height, 0, -1, 1)
 
   // ---- the text's own extent, so only the light right under the words is capped
@@ -573,6 +604,8 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
       lMat.dispose()
       hazeGeo.dispose()
       dMat.dispose()
+      skyGeo.dispose()
+      skyMat.dispose()
       for (const tag of tags) tag.el.remove()
     }
   }
