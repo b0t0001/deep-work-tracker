@@ -5,9 +5,10 @@
  * curve, so a week whose work sat on two days is a different shape from one
  * spread evenly and a dead week is a flat line.
  *
- * The stack marches up and to the right as the year runs, so a thin dotted
- * month axis along the bottom still says where in the year you are looking.
- * Heights are each day's hours against the year's biggest day raised to
+ * The stack marches up and to the right as the year runs, and the month names
+ * ride the stack itself, each beside the ridge of its first week - a row along
+ * the bottom would claim a reading the picture cannot support (see
+ * `paintLabels`). Heights are each day's hours against the year's biggest day raised to
  * `GAMMA`, which exaggerates: the user asked for the differences amplified,
  * and the biggest week has to tower rather than merely lead.
  *
@@ -22,7 +23,7 @@
  * runs behind the words rather than dodging them. `ctx.textBox` is the
  * fallback when measuring fails.
  *
- * Two draw calls carry the picture (ridges, axis dots) plus the two label
+ * One instanced draw call carries the whole picture, plus the two label
  * quads, and every position is computed in the vertex shader, so a frame costs
  * a handful of uniform writes.
  */
@@ -35,11 +36,9 @@ import {
   Mesh,
   NearestFilter,
   OrthographicCamera,
-  Points,
   Scene,
   ShaderMaterial,
   Vector4,
-  AdditiveBlending,
   NormalBlending,
   DoubleSide,
   CustomBlending,
@@ -211,29 +210,6 @@ void main() {
 }
 `
 
-const DOT_VERT = /* glsl */ `
-${COMMON}
-uniform vec3 uAxis;
-attribute vec4 aP;      // x, y (CSS px), size (device px), alpha
-varying vec3 vCol;
-void main() {
-  vCol = uAxis * aP.w * smoothstep(0.0, 700.0, uSweep);
-  gl_PointSize = aP.z;
-  gl_Position = toClip(floor(vec2(aP.x, aP.y) * uPr) + 0.5);
-}
-`
-
-const DOT_FRAG = /* glsl */ `
-${COMMON}
-${MASK}
-varying vec3 vCol;
-void main() {
-  float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = exp(-d * d * 3.0) * (1.0 - smoothstep(0.85, 1.0, d));
-  gl_FragColor = vec4(vCol * a * textMask(${MARGIN.toFixed(1)}), 1.0);
-}
-`
-
 const LABEL_VERT = /* glsl */ `
 uniform vec2 uDev;
 uniform vec4 uRect;     // device px: x, y, w, h
@@ -319,15 +295,6 @@ const week: SceneFactory = (ctx) => {
     depthWrite: false,
     transparent: true
   })
-  const dotMat = new ShaderMaterial({
-    uniforms: { ...common, uAxis: { value: shaderColor(palette.text) } },
-    vertexShader: DOT_VERT,
-    fragmentShader: DOT_FRAG,
-    blending: AdditiveBlending,
-    depthTest: false,
-    depthWrite: false,
-    transparent: true
-  })
   const labelMat = (): ShaderMaterial =>
     new ShaderMaterial({
       uniforms: {
@@ -355,14 +322,12 @@ const week: SceneFactory = (ctx) => {
   quad.setIndex([0, 1, 2, 0, 2, 3])
 
   const ridges = new Mesh(new InstancedBufferGeometry(), ridgeMat)
-  const dots = new Points(new BufferGeometry(), dotMat)
   const monthsQuad = new Mesh(quad, monthsMat)
   const peakQuad = new Mesh(quad, peakMat)
-  for (const m of [ridges, dots, monthsQuad, peakQuad]) {
+  for (const m of [ridges, monthsQuad, peakQuad]) {
     m.frustumCulled = false
     scene.add(m)
   }
-  dots.renderOrder = 1
   monthsQuad.renderOrder = 2
   peakQuad.renderOrder = 2
 
@@ -375,7 +340,7 @@ const week: SceneFactory = (ctx) => {
   let keeps: TextRect[] = []
 
   /* Layout in CSS px, recomputed on every resize (cheap arithmetic). */
-  const lay = { x0: 0, dx: 1, base: 0, dy: 1, ridgeW: 1, lift: 1, axisY: 0, monthY: 0 }
+  const lay = { x0: 0, dx: 1, base: 0, dy: 1, ridgeW: 1, lift: 1 }
   const layout = (): void => {
     const pr = renderer.getPixelRatio()
     const devW = Math.round(width * pr)
@@ -394,9 +359,7 @@ const week: SceneFactory = (ctx) => {
     keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
     common.uKeepN.value = keeps.length
 
-    lay.monthY = height - 64 - 16
-    lay.axisY = lay.monthY - 20
-    lay.base = lay.axisY - 10
+    lay.base = height - 64 - 22
     lay.x0 = width * X0
     lay.dx = (width * ORIGIN_SPAN) / Math.max(1, n - 1)
     lay.dy = (height * RISE) / Math.max(1, n - 1)
@@ -413,9 +376,8 @@ const week: SceneFactory = (ctx) => {
     common.uRidge.value = [lay.ridgeW, lay.lift, Math.max(1, n), data.peak]
   }
 
-  /* The dotted month axis, and the labels. Rebuilt when the size settles. */
+  /* The ridge geometry and the labels. Rebuilt when the size settles. */
   const build = (): void => {
-    const pr = common.uPr.value
     const random = rng(1201)
     const a: number[] = []
     const b: number[] = []
@@ -443,21 +405,6 @@ const week: SceneFactory = (ctx) => {
     geo.instanceCount = a.length / 4
     ridges.geometry.dispose()
     ridges.geometry = geo
-
-    const p: number[] = []
-    if (n > 1) {
-      const right = lay.x0 + (n - 1) * lay.dx
-      const every = Math.max(3, 5 / pr)
-      for (let x = lay.x0; x <= right; x += every) p.push(x, lay.axisY, 1.6, 0.3)
-      for (const m of data.months)
-        for (let k = 1; k <= 3; k++) p.push(lay.x0 + m.from * lay.dx, lay.axisY - k * 4, 1.4, 0.22)
-    }
-    const dotGeo = new BufferGeometry()
-    dotGeo.setAttribute('aP', new BufferAttribute(new Float32Array(p), 4))
-    // Positions come from aP; three still wants a 'position' to count vertices.
-    dotGeo.setAttribute('position', new BufferAttribute(new Float32Array((p.length / 4) * 3), 3))
-    dots.geometry.dispose()
-    dots.geometry = dotGeo
 
     paintLabels()
   }
@@ -493,29 +440,63 @@ const week: SceneFactory = (ctx) => {
     monthsTex = null
     peakTex = null
 
-    const bandH = Math.ceil(22 * pr)
-    const monthsCanvas = document.createElement('canvas')
-    monthsCanvas.width = Math.max(1, devW)
-    monthsCanvas.height = bandH
-    const mc = monthsCanvas.getContext('2d')
-    if (mc !== null && n > 1) {
-      mc.font = `600 ${Math.round(12 * pr)}px Archivo, sans-serif`
-      mc.textAlign = 'center'
-      mc.textBaseline = 'middle'
-      mc.fillStyle = palette.text
-      mc.globalAlpha = 0.6
-      let right = -Infinity
+    /* The months ride the stack itself, each beside the ridge of its first
+       week. A row along the bottom cannot say this: a ridge spans a third of
+       the frame (its own seven days) while the weeks step right by a
+       seventeenth of that, so the same x means a day locally and a month
+       globally, and the two disagree. The crest of the 01/12 week sat above
+       a `Jul` tick. */
+    const font = `600 ${Math.round(13 * pr)}px Archivo, sans-serif`
+    const probe = document.createElement('canvas').getContext('2d')
+    const rowH = 20
+    const marks: { name: string; x: number; y: number; w: number }[] = []
+    if (probe !== null && n > 1) {
+      probe.font = font
+      let lastY = Infinity
       for (const m of data.months) {
-        const x = (lay.x0 + m.from * lay.dx) * pr
-        const w = mc.measureText(m.name).width
-        if (x - w / 2 < right + 6 * pr) continue
-        mc.fillText(m.name, Math.round(x), Math.round(bandH / 2))
-        right = x + w / 2
+        const y = lay.base - m.from * lay.dy
+        if (lastY - y < rowH) continue
+        const w = probe.measureText(m.name).width / pr
+        /* Just past the end of that week's ridge, in the open ground under
+           the stack's trailing edge - the origin side runs straight through
+           the headline. Nudged clear of any text line it still lands on. */
+        let x = lay.x0 + m.from * lay.dx + lay.ridgeW + 10
+        for (const k of keeps)
+          if (x < k.r + 8 && x + w > k.l - 8 && y + rowH / 2 > k.t - 4 && y - rowH / 2 < k.b + 4)
+            x = k.r + 12
+        if (x + w > width - 6) continue
+        marks.push({ name: m.name, x, y, w })
+        lastY = y
       }
-      monthsTex = texture(monthsCanvas)
+    }
+    if (marks.length > 0) {
+      const box = {
+        l: Math.min(...marks.map((m) => m.x)),
+        t: Math.min(...marks.map((m) => m.y)) - rowH / 2,
+        r: Math.max(...marks.map((m) => m.x + m.w)) + 2,
+        b: Math.max(...marks.map((m) => m.y)) + rowH / 2
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.ceil((box.r - box.l) * pr))
+      canvas.height = Math.max(1, Math.ceil((box.b - box.t) * pr))
+      const mc = canvas.getContext('2d')
+      if (mc !== null) {
+        mc.font = font
+        mc.textBaseline = 'middle'
+        mc.fillStyle = palette.text
+        mc.globalAlpha = 0.65
+        for (const m of marks)
+          mc.fillText(m.name, Math.round((m.x - box.l) * pr), Math.round((m.y - box.t) * pr))
+        monthsTex = texture(canvas)
+      }
+      monthsMat.uniforms.uRect.value = [
+        Math.round(box.l * pr),
+        Math.round(box.t * pr),
+        canvas.width,
+        canvas.height
+      ]
     }
     monthsMat.uniforms.uTex.value = monthsTex
-    monthsMat.uniforms.uRect.value = [0, Math.round((lay.monthY - 11) * pr), devW, bandH]
 
     if (data.peak >= 0) {
       const peakCanvas = document.createElement('canvas')
@@ -622,10 +603,8 @@ const week: SceneFactory = (ctx) => {
       alive = false
       if (timer !== null) clearTimeout(timer)
       ridges.geometry.dispose()
-      dots.geometry.dispose()
       quad.dispose()
       ridgeMat.dispose()
-      dotMat.dispose()
       monthsMat.dispose()
       peakMat.dispose()
       monthsTex?.dispose()
