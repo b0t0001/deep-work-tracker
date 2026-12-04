@@ -239,8 +239,9 @@ function selfCheck(): void {
   ok('empty', deltas([], 0), [])
   ok('no labels', deltas([[1], [2]], 0), [])
   ok('one frame', deltas([f(0, 0, 0)], 1).map((r) => r.frames) as unknown, [0])
-  // A box that keeps pace with its head: no excess.
-  const paced = deltas([f(0, 0, 10), f(3, 4, 15), f(6, 8, 20)], 1)
+  // A box that keeps pace with its head - `f` puts its top on `hy`, so its
+  // left has to move with `hx` too - and so has no excess over it.
+  const paced = deltas([f(0, 0, 10), f(3, 4, 13), f(6, 8, 16)], 1)
   ok('paced frames', paced[0].frames, 2)
   ok('paced excess', Math.round(paced[0].worstExcess), 0)
   // A still head and a box that teleports: all of it is excess, and the anchor
