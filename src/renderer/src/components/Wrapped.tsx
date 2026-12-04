@@ -53,13 +53,14 @@ const Stage = lazy(() => import('./wrapped/Stage'))
  * Where the slide's text sits, as fractions of the window, so a scene can keep
  * its busiest part out from under it. Measured off the CSS: the type block is
  * left-aligned inside the advance button's padding and vertically centred, and
- * the widest headline runs to a little past half the width.
+ * the widest headline runs to a little past half the width. Fractions of the
+ * whole window, since the stage now runs under the bars and the footer.
  *
  * It is a constant rather than a measurement of the live elements: a scene asks
  * for it once, at build time, and a box that moved as the headline's length
  * changed would have scenes rearranging between slides.
  */
-const TEXT_BOX = { left: 0.04, top: 0.28, right: 0.66, bottom: 0.76 } as const
+const TEXT_BOX = { left: 0.04, top: 0.27, right: 0.66, bottom: 0.71 } as const
 
 /** The banner at the top of Analytics. December only - see `wrappedYear`. */
 export function WrappedCard({
