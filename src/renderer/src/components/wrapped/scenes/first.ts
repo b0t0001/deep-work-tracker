@@ -10,12 +10,18 @@
  * break leaves a cloud of lit smoke made of faint dots that lingers and
  * drifts, and the whole sky is broken up in the lake below as rippling dashes.
  *
- * Everything is placed by the vertex shader from the time alone, so a frame
- * costs the CPU a few uniforms. Stars burn long and shells come
- * 0.85 s apart, so four or more breaks
- * overlap and fill the right 60% from the shore to the top edge; the lake
- * runs the full width. Over the text box and the buttons the scene caps its own light,
- * nothing is drawn dark behind the words.
+ * The slide opens the way a drone flying through the display sees it: tight on
+ * one shell as it breaks, inside the expanding sphere of embers for a beat,
+ * then one continuous pull back and up until the whole show and the lake are
+ * in frame. That is a 2D camera (`uCam`: a centre in wide-shot pixels and a
+ * zoom) applied by `view()` to everything, so the whole scene moves together.
+ *
+ * Everything else is placed by the vertex shader from the time alone, so a
+ * frame costs the CPU a few uniforms. Stars burn long and shells come 0.85 s
+ * apart, so four or more breaks overlap and the show fills the frame edge to
+ * edge, the lake under all of it. Over the text the scene holds its own light
+ * down to where the headline still reads, with a wide soft falloff and only
+ * once the text is on screen; nothing is drawn dark behind the words.
  */
 import {
   AdditiveBlending,
@@ -36,8 +42,16 @@ import {
 } from 'three'
 import type { SceneContext, WrappedScene } from '../scene'
 
-/** Seconds: the first shell's rise and break, which the text waits for. */
-const INTRO = 1.7
+/** Seconds: the drone shot and the pull-back, which the text waits for. */
+const INTRO = 3.0
+/**
+ * Seconds held inside the opening shell before the pull-back starts. The warp
+ * that brings you to the slide runs for its first 1.1 s, so a shorter hold
+ * than this spends the whole drone shot under the transition's smear.
+ */
+const HOLD = 1.25
+/** How far in the drone shot is: the shell fills the frame at this zoom. */
+const ZOOM = 4.2
 /** Seconds between shells. */
 const GAP = 0.85
 /** Strand segments per star. */
@@ -69,29 +83,35 @@ interface Plan {
   pistil?: number
 }
 /**
- * The show, in launch order. Successive shells are spread across the sky so
- * each break lands on its own ground, and no two neighbours share a hue. Every
- * break, radius included, stays outside the text box: right of it, or above
- * it where the type leaves the top band free.
+ * The show, in launch order, across the whole sky: no part of the frame is
+ * left for the words. Successive shells are spread so each break lands on its
+ * own ground and no two neighbours share a hue. Break centres keep out of the
+ * band the headline sits in on the left - a core there would be the one thing
+ * the light cap could not hold down quietly - but the embers cross it freely.
+ *
+ * The last entry is the one the drone opens on (see HERO): low and right of
+ * the type, so the pull-back is a move up and out over the lake.
  */
 const SHOW: Plan[] = [
-  { x: 0.83, y: 0.36, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
-  { x: 0.55, y: 0.14, r: 0.12, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
-  { x: 0.9, y: 0.17, r: 0.15, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
-  { x: 0.8, y: 0.6, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
-  { x: 0.7, y: 0.13, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
-  { x: 0.9, y: 0.45, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
-  { x: 0.86, y: 0.22, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
-  { x: 0.46, y: 0.13, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
-  { x: 0.91, y: 0.65, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
-  { x: 0.77, y: 0.4, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
-  { x: 0.62, y: 0.12, r: 0.11, kind: CHRYS, hue: 'yellow', tip: 'pink' },
-  { x: 0.88, y: 0.5, r: 0.2, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
-  { x: 0.77, y: 0.19, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
-  { x: 0.93, y: 0.3, r: 0.13, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
-  { x: 0.58, y: 0.15, r: 0.12, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
-  { x: 0.84, y: 0.69, r: 0.08, kind: CHRYS, hue: 'yellow', tip: 'orange' }
+  { x: 0.55, y: 0.13, r: 0.12, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
+  { x: 0.22, y: 0.26, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.88, y: 0.21, r: 0.15, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
+  { x: 0.34, y: 0.66, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
+  { x: 0.7, y: 0.12, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
+  { x: 0.1, y: 0.63, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
+  { x: 0.63, y: 0.3, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
+  { x: 0.46, y: 0.12, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
+  { x: 0.93, y: 0.6, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
+  { x: 0.17, y: 0.14, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.8, y: 0.37, r: 0.15, kind: CHRYS, hue: 'yellow', tip: 'pink' },
+  { x: 0.5, y: 0.68, r: 0.14, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
+  { x: 0.97, y: 0.33, r: 0.14, kind: PEONY, hue: 'orange', tip: 'pink', pistil: 0.3 },
+  { x: 0.07, y: 0.28, r: 0.13, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
+  { x: 0.64, y: 0.66, r: 0.11, kind: WILLOW, hue: 'yellow', tip: 'orange' },
+  { x: 0.72, y: 0.56, r: 0.2, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 }
 ]
+/** The shell the drone shot opens on: the last launched, so it breaks at t=0. */
+const HERO = SHOW.length - 1
 const CYCLE = SHOW.length * GAP
 /** Drag, gravity (frame heights per s squared), strand length (s), life (s). */
 const PHYS: Record<number, [number, number, number, number]> = {
@@ -100,9 +120,16 @@ const PHYS: Record<number, [number, number, number, number]> = {
   [WILLOW]: [1.2, 0.07, 9, 7.0]
 }
 const RISE = 1.15
+const launchAt = (i: number): number => 0.1 + i * GAP
+/**
+ * The clock is one cycle ahead when the slide opens, so earlier shells are
+ * already burning behind the one the drone is inside, and the wide shot the
+ * pull-back arrives at is a full sky rather than three lonely breaks. The
+ * extra 0.33 s puts HERO's break 70 ms after the slide appears.
+ */
+const PRE = CYCLE + 0.33
 /** The still under reduced motion: a moment with several breaks hanging at once. */
 const STILL_AT = 15.5
-const launchAt = (i: number): number => 0.1 + i * GAP
 
 let seed = 20260102
 const rnd = (): number => {
@@ -124,14 +151,28 @@ const rgb = (hex: string): Rgb =>
 
 /** Shared GLSL: the clock, the frame and the light cap over the type. */
 const COMMON = /* glsl */ `
-  uniform float uTime, uPR, uMirror;
+  uniform float uTime, uPR, uMirror, uCapK;
   uniform vec2 uRes;
   uniform vec4 uBox;
+  uniform vec3 uCam;      // what sits at the centre of the screen, in wide-shot pixels, and the zoom
   float hash(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
   float hash2(vec2 p) { return hash(p.x * 17.0 + p.y * 289.0); }
   float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+  }
+  /*
+   * Flying in magnifies everything, and additive light that grows with the
+   * square of the zoom saturates the whole frame to white. A star keeps its
+   * total light instead: a little bigger, correspondingly dimmer, so the
+   * close-up reads as separate embers rather than a flare.
+   */
+  float zoomSize() { return pow(uCam.z, 0.4); }
+  float zoomDim() { return 1.0 / sqrt(uCam.z); }
+  // The drone camera. Everything that reaches the screen goes through this.
+  vec4 view(vec2 px) {
+    vec2 q = (px - uCam.xy) * uCam.z + 0.5 * uRes;
+    return vec4(q.x / uRes.x * 2.0 - 1.0, 1.0 - q.y / uRes.y * 2.0, 0.0, 1.0);
   }
   // World: x in frame heights from the left, y in frame heights above the shore.
   vec4 clip(vec2 w) {
@@ -143,28 +184,28 @@ const COMMON = /* glsl */ `
       px.y = hz + below;
       px.x += sin(below * mix(0.6, 0.18, deep) + uTime * 1.9 + w.x * 9.0) * (2.0 + 12.0 * deep);
     }
-    return vec4(px.x / uRes.x * 2.0 - 1.0, 1.0 - px.y / uRes.y * 2.0, 0.0, 1.0);
+    return view(px);
   }`
 const CAP = /* glsl */ `
-  // Over the type the scene's own light is capped low; over the buttons, moderately.
+  // Over the words the scene's own light is held down - a ceiling, not a
+  // multiply, so the night itself is untouched and only what crosses the type
+  // is dimmed - and the falloff is wide, because a short one reads as a box.
   float boxIn(vec2 p, vec4 b, float soft) {
     vec2 d = max(b.xy - p, p - b.zw);
     return 1.0 - smoothstep(-2.0, soft, max(d.x, d.y));
   }
-  float textIn() {
-    vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
-    return boxIn(p, uBox, 26.0);
-  }
   vec3 cap(vec3 c) {
     vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
     vec2 r = uRes;
-    float text = boxIn(p, uBox, 26.0);
-    float btn = max(max(boxIn(p, vec4(0.015, 0.915, 0.095, 0.985) * r.xyxy, 10.0),
-                        boxIn(p, vec4(0.9, 0.915, 0.985, 0.985) * r.xyxy, 10.0)),
-                    max(boxIn(p, vec4(0.46, 0.925, 0.54, 0.975) * r.xyxy, 10.0),
-                        boxIn(p, vec4(0.935, 0.02, 0.995, 0.075) * r.xyxy, 10.0)));
-    c = mix(c, min(c * 0.12, vec3(0.03)), text);
-    return mix(c, min(c, vec3(0.12)), btn);
+    // uCapK: nothing is held down while the drone shot is running, since there
+    // are no words on screen yet to protect.
+    float text = boxIn(p, uBox, 0.075 * uRes.y) * uCapK;
+    float btn = max(max(boxIn(p, vec4(0.015, 0.915, 0.095, 0.985) * r.xyxy, 18.0),
+                        boxIn(p, vec4(0.9, 0.915, 0.985, 0.985) * r.xyxy, 18.0)),
+                    max(boxIn(p, vec4(0.46, 0.925, 0.54, 0.975) * r.xyxy, 18.0),
+                        boxIn(p, vec4(0.935, 0.02, 0.995, 0.075) * r.xyxy, 18.0)));
+    c = mix(c, min(c, vec3(0.1)), text);
+    return mix(c, min(c, vec3(0.25)), btn);
   }
   // The lake breaks every reflection into rippling dashes.
   float water(float strength) {
@@ -211,10 +252,9 @@ const STRAND_VERT = /* glsl */ `
   ${COMMON}
   ${STAR}
   attribute vec2 aStrip;  // segment index 0..TRAIL, side -1/1
-  varying vec3 vC; varying float vSide; varying float vRocket;
+  varying vec3 vC; varying float vSide;
   void main() {
     clock();
-    vRocket = aShell.y > 2.5 ? 1.0 : 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vC = vec3(0.0); vSide = aStrip.y;
     bool rocket = aShell.y > 2.5;
@@ -235,7 +275,7 @@ const STRAND_VERT = /* glsl */ `
     vec2 d = (pa - pb) * uRes.y; float len = length(d);
     d = len > 1e-4 ? d / len : vec2(0.0, 1.0);
     float age = head / life;
-    float wide = (uRes.y / 900.0) * (rocket ? 0.7 : mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
+    float wide = (uRes.y / 900.0) * zoomDim() * (rocket ? 0.7 : mix(1.05, 0.5, u) * (aShell.y > 1.5 ? 0.85 : 1.0));
     vec2 n = vec2(-d.y, d.x) * aStrip.y * wide / uRes.y;
     if (uMirror > 0.5) n *= 1.7;
     gl_Position = clip(pa + n);
@@ -259,16 +299,14 @@ const STRAND_VERT = /* glsl */ `
       b = pow(1.0 - u, 2.0) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
     }
     if (rocket && s0 <= 0.0 && aStrip.x > 0.5) b = 0.0;
-    vC = c * b * 1.9;
+    vC = c * b * 1.9 * zoomDim();
   }`
 const STRAND_FRAG = /* glsl */ `
   ${COMMON}
   ${CAP}
-  varying vec3 vC; varying float vSide; varying float vRocket;
+  varying vec3 vC; varying float vSide;
   void main() {
     float a = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
-    // a rocket climbing behind the type is not drawn there at all
-    a *= 1.0 - vRocket * textIn();
     gl_FragColor = vec4(cap(vC * a * water(0.5)), 1.0);
   }`
 
@@ -286,8 +324,9 @@ const HEAD_VERT = /* glsl */ `
     gl_Position = clip(at(head));
     float flick = aShell.y > 1.5 ? 0.5 + hash(aDir.x * 71.0 + floor(uTime * 18.0)) : 1.0;
     vC = mix(mix(aHue, vec3(1.0), 0.75), aTip, 0.5 * age) * (1.0 - smoothstep(0.5, 1.0, age)) * flick;
-    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0);
+    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
     if (uMirror > 0.5) vC = mix(vC, aHue * min(0.8, max(vC.r, max(vC.g, vC.b))), 0.75);
+    vC *= zoomDim();
   }`
 const HEAD_FRAG = /* glsl */ `
   ${COMMON}
@@ -322,8 +361,8 @@ const SMOKE_VERT = /* glsl */ `
     vec2 p = apex + aOff.xy * aShell.y * (0.35 + 0.75 * grow + 0.04 * tau) + vec2(0.012, 0.004) * tau;
     gl_Position = clip(p);
     float lit = 0.9 * exp(-tau * 1.4) + 0.16 * (1.0 - smoothstep(2.0, 9.0, tau));
-    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau);
-    gl_PointSize = aOff.z * uPR * uRes.y / 900.0;
+    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau) * zoomDim() / uCam.z;
+    gl_PointSize = aOff.z * uPR * uRes.y / 900.0 * zoomSize();
   }`
 const SMOKE_FRAG = /* glsl */ `
   ${COMMON}
@@ -363,7 +402,7 @@ const LAKE_VERT = /* glsl */ `
       if (aLake.z > 1.5) { c *= 0.4 * (1.0 - aLake.y * 12.0) * step(0.4, vnoise(vec2(aLake.w * 50.0, y * 0.6 - uTime * 2.0))); px.x += sin(y * 0.5 + uTime * 2.0) * 1.5; }
       vDash = aLake.z > 1.5 ? 4.5 : 3.0;
     }
-    gl_Position = vec4(px.x / uRes.x * 2.0 - 1.0, 1.0 - px.y / uRes.y * 2.0, 0.0, 1.0);
+    gl_Position = view(px);
     vC = c;
     gl_PointSize = vDash * uPR;
   }`
@@ -398,6 +437,8 @@ export default function first(ctx: SceneContext): WrappedScene {
     uRes: { value: new Vector2(width, height) },
     uBox: { value: new Vector4() },
     uMirror: { value: 0 },
+    uCapK: { value: 0 },
+    uCam: { value: new Vector3(0, 0, 1) },
     uB: { value: [0, 1, 2, 3].map(() => new Vector4()) },
     uBC: { value: [0, 1, 2, 3].map(() => new Vector3()) }
   }
@@ -438,7 +479,9 @@ export default function first(ctx: SceneContext): WrappedScene {
       st.aTip.push(...tip)
     }
     add(ROCKET, [0, 0, 0], 1)
-    const n = Math.round(150 + 1100 * s.r)
+    // The shell the drone is inside is seen from a few metres: it needs the
+    // stars to still read as separate embers when it fills the frame.
+    const n = Math.round(150 + 1100 * s.r) * (i === HERO ? 3 : 1)
     const turn = rnd() * 6.28
     for (let k = 0; k < n; k++) {
       // a Fibonacci sphere, seen from the side: even stars, denser at the rim
@@ -587,12 +630,29 @@ export default function first(ctx: SceneContext): WrappedScene {
     }
   }
 
-  function draw(t: number): void {
+  /**
+   * The drone camera at intro progress `e` (0 inside the shell, 1 wide).
+   * The zoom runs down geometrically, which is what reads as the camera moving
+   * back at a steady speed rather than slowing to a crawl.
+   */
+  function aim(e: number): void {
+    const hero = SHOW[HERO]
+    const z = Math.pow(ZOOM, 1 - e)
+    U.uCam.value.set(
+      (hero.x + (0.5 - hero.x) * e) * width,
+      (hero.y + (0.5 - hero.y) * e) * height,
+      z
+    )
+    U.uCapK.value = e
+  }
+
+  function draw(t: number, e: number): void {
     // the show is already under way when the slide opens: earlier shells are
-    // still burning while the first one climbs
-    U.uTime.value = t + CYCLE
+    // still burning around the one the drone is inside
+    U.uTime.value = t + PRE
     U.uPR.value = renderer.getPixelRatio()
-    lightLake(t + CYCLE)
+    aim(e)
+    lightLake(t + PRE)
     // The host has already cleared to the night ground in display values; a
     // clear of our own would use the linear clear colour and paint near-black.
     renderer.autoClear = false
@@ -600,19 +660,31 @@ export default function first(ctx: SceneContext): WrappedScene {
     renderer.autoClear = true
   }
 
-  let offset = 0 // ms added after skipIntro, so the clock jumps once
+  const smooth = (k: number): number => k * k * (3 - 2 * k)
+  /** Where the pull-back had got to when the click came, and when that was. */
+  let skipFrom: number | null = null
+  let skipAt = 0
   let last = 0
+  /** Intro progress at `t` ms: the planned move, or the rest of it in 350 ms. */
+  const progress = (t: number): number => {
+    if (skipFrom !== null) {
+      return skipFrom + (1 - skipFrom) * smooth(Math.min(1, Math.max(0, (t - skipAt) / 350)))
+    }
+    return smooth(Math.min(1, Math.max(0, (t / 1000 - HOLD) / (INTRO - HOLD))))
+  }
   return {
     introMs: INTRO * 1000,
     frame(t: number): void {
       last = t
-      draw((t + offset) / 1000)
+      draw(t / 1000, progress(t))
     },
     still(): void {
-      draw(STILL_AT)
+      draw(STILL_AT, 1)
     },
     skipIntro(): void {
-      offset = Math.max(offset, INTRO * 1000 - last)
+      if (skipFrom !== null) return
+      skipFrom = progress(last)
+      skipAt = last
     },
     resize(w: number, h: number): void {
       width = w
