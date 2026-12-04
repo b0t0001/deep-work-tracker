@@ -30,10 +30,10 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector3,
   Vector4,
   WebGLRenderTarget
 } from 'three'
+import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import type { SceneFactory } from '../scene'
 
 /** The text waits this long for the moon to clear the water. */
@@ -43,32 +43,6 @@ const SETTLED_MS = 3200
 /** A skip eases to SETTLED over this long rather than cutting. */
 const SKIP_EASE_MS = 450
 const FLECKS = 9000
-/** The slide's text lines, measured each frame so the cap hugs the words. */
-const SELECTORS = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
-
-/** A hex as the display value a target must hold to show it (the finish copies unencoded). */
-const display = (hex: string): Vector3 => {
-  const n = parseInt(hex.slice(1), 16)
-  return new Vector3(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255)
-}
-const lin = (v: number): number => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4))
-const lum = (c: Vector3): number => 0.2126 * lin(c.x) + 0.7152 * lin(c.y) + 0.0722 * lin(c.z)
-/** The brightest grey a line of this colour (at this opacity) can sit on and keep 4.5:1. */
-function capFor(hex: string, opacity: number): number {
-  const fg = display(hex)
-  let lo = 0
-  let hi = 1
-  for (let i = 0; i < 24; i++) {
-    const g = (lo + hi) / 2
-    const t = new Vector3(g, g, g).lerp(fg, opacity)
-    const a = lum(t)
-    const b = lum(new Vector3(g, g, g))
-    if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5) lo = g
-    else hi = g
-  }
-  return lin(lo) * 0.85
-}
-
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
 const easeOut = (x: number): number => 1 - Math.pow(1 - clamp01(x), 3)
 
@@ -331,7 +305,7 @@ const peak: SceneFactory = (ctx) => {
 
   // ---- composite: the art, capped right under each text line
   const rt = new WebGLRenderTarget(1, 1, { depthBuffer: false })
-  const rects = SELECTORS.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
+  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
   const caps = [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
   const compGeo = fullScreen()
   const compMat = new ShaderMaterial({
@@ -365,28 +339,8 @@ const peak: SceneFactory = (ctx) => {
   }
   layout()
 
-  // The text's own extent in device pixels (y up), so only the light right under the words is capped.
-  const range = document.createRange()
-  const measure = (): void => {
-    const c = renderer.domElement.getBoundingClientRect()
-    const sx = c.width > 0 ? (width / c.width) * pr() : 0
-    const sy = c.height > 0 ? (height / c.height) * pr() : 0
-    SELECTORS.forEach((sel, i) => {
-      const el = document.querySelector(sel)
-      if (el === null || sx === 0) {
-        rects[i].set(-1e4, -1e4, -1e4, -1e4)
-        return
-      }
-      range.selectNodeContents(el)
-      const r = range.getBoundingClientRect()
-      rects[i].set(
-        (r.left - c.left) * sx,
-        (c.bottom - r.bottom) * sy,
-        (r.right - c.left) * sx,
-        (c.bottom - r.top) * sy
-      )
-    })
-  }
+  // The text's own extent, so only the light right under the words is capped.
+  const measure = (): void => placeRects(renderer, width, height, lineRects(), rects)
 
   /** How far risen, 0 (only the crown above the water) to 1 (the hold), from the scene clock. */
   const riseAt = (ms: number): number => {
