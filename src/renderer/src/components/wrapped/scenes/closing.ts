@@ -342,8 +342,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
     })
     .catch(() => {})
 
-  const draw = (t: number): void => {
-    const u = Math.min(1, Math.max(0, t / INTRO_MS))
+  const SKIP_MS = 350
+  const draw = (t: number, grow = t): void => {
+    const u = Math.min(1, Math.max(0, grow / INTRO_MS))
     uniforms.uGrow.value = 0.05 + 0.95 * u * u * (3 - 2 * u)
     uniforms.uT.value = t / 1000
     renderer.render(scene, camera)
@@ -351,15 +352,20 @@ export default function closing(ctx: SceneContext): WrappedScene {
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let skip = false
-  let offset = 0
+  /** When a skip was asked (ms) and how far the rise had to go; -1 = no skip. */
+  let skipAt = -1
+  let skipGap = 0
   return {
     introMs: INTRO_MS,
     frame(t: number): void {
       if (skip) {
         skip = false
-        offset = Math.max(0, INTRO_MS - t)
+        skipAt = t
+        skipGap = Math.max(0, INTRO_MS - t)
       }
-      draw(t + offset)
+      // A skip eases the rest of the rise in over SKIP_MS rather than cutting to it.
+      const k = skipAt < 0 ? 0 : Math.min(1, (t - skipAt) / SKIP_MS)
+      draw(t, t + skipGap * k * k * (3 - 2 * k))
     },
     still(): void {
       draw(STILL_AT)
