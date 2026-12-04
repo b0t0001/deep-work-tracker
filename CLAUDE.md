@@ -1175,10 +1175,8 @@ it cannot disagree with the rest of the tab.
 - **A slide the year cannot support is left out**, and the insight rules
   apply: there is no this-year-against-last slide in 2026, because -5.8% is
   under `moved()`'s 20%. `scripts/wrapped-check.ts` (34).
-- **Colour is three fills from the accent, each with `onAccent` text**; on the
-  dark fill only the giant figure takes the accent, because the accent at
-  caption size fails 4.5:1 on Ruby while at display size it clears 3:1 on
-  every accent.
+- **Colour is palette C**, fixed and not the app accent - see "The 3D stage
+  and palette C" below. (It was three fills from the accent until 12/03.)
 - **Advancing past the last slide closes from a `useCallback`, not from inside
   a state updater** - the same fault as the panel drop that committed the
   wrong order, and evidently an easy one to rewrite.
@@ -1186,8 +1184,9 @@ it cannot disagree with the rest of the tab.
   arrow keys; the first slide is a floor and the last says Finish. A slide
   arrives from the side it was stepped to, so going back does not read as
   forward.
-- **Motion is transform and opacity only**: three drifting soft shapes, row
-  bars that grow in, and a headline that counts up to its figure over 850 ms.
+- **The DOM's motion is transform and opacity only**: the headline counts up
+  to its figure over 850 ms (the drifting shapes and row bars are gone; the
+  scenes carry the motion now).
   Only a headline that starts with a number and has no slash counts - a
   percentage or a date counting up reads as one still being computed - and
   the last frame is the builder's own string. `prefers-reduced-motion` turns
@@ -1206,6 +1205,80 @@ it cannot disagree with the rest of the tab.
   dropped when it prints the same figure as the biggest day** (01/17 was one
   15.0 h session). The output rows' bars are hours, never quantities across
   units. `scripts/wrapped-check.ts` (61).
+
+**The 3D stage and palette C (rebuilt 12/03-12/04/2026).** Every slide now has
+a WebGL scene behind its text. The design is
+`docs/superpowers/specs/2026-12-03-wrapped-style-frames-design.md`, the build
+plan is `docs/superpowers/plans/2026-12-03-wrapped-restart-build.md`, and each
+slide was built to a still frame in `notes/wrapped-frames/NN-<id>.png` (six
+of them to running prototypes in `notes/wrapped-frames/proto/`).
+
+- **Architecture.** `components/wrapped/Stage.tsx` owns one `WebGLRenderer`
+  for the whole story. Each slide's scene is `wrapped/scenes/<id>.ts`, a
+  factory loaded lazily by file name, given a `SceneContext`: the renderer,
+  size, slide, the year's rows and all rows, the year, `palette` and
+  `textBox`. A scene returns `frame(t)`, `still()`, `introMs`, `skipIntro()`,
+  `resize()` and `dispose()`, and must free everything it made. The host
+  renders the scene into a target, then a finish pass copies it to the screen.
+  **Never create a second WebGL context.**
+- **Palette C replaces the accent here.** Wrapped no longer follows the app
+  accent: `shared/wrappedPalette.ts` holds night `#0b0c10`, paper `#f3efe6`,
+  ink `#16181c`, light `#f2f4f7`, pink `#ff3d8b`, orange `#ff8a1f`, yellow
+  `#ffd23f`, cyan `#2ec5ff`, cobalt `#1f4fd1`, and `SLIDE_LOOK` gives every
+  slide its ground and headline colour. `wrapped-palette-check` (48).
+- **Nothing darkens the text.** No plate, scrim, vignette or text-shadow; the
+  finish pass's grain, vignette and glow are zeroed. Art keeps off the words
+  by composition, and a scene may dim only its *own* light right under a
+  measured text line to hold 4.5:1.
+- **Keep clear of the actual text lines, not the whole `TEXT_BOX`.** The
+  user's rule is that *visuals take most of the screen*. `TEXT_BOX` in
+  `Wrapped.tsx` is sized for the widest headline any slide can have, so
+  holding art right of it left half the window empty. Scenes measure each
+  line (headline, caption, detail) with `measureText` at main.css's sizes and
+  stay clear of that line plus 2.5% W; `components/wrapped/contrast.ts` holds
+  the shared `display`, `lineRects`, `placeRects` and `capFor`. Two scenes
+  still find lines by the `.wrapped__*` class names - renaming those classes
+  silently turns their dimming off.
+- **The dots rule, and what it does not cover.** *Light is dots or strands,
+  never flat patches* - a glow, halo, haze or bloom is drawn as particles or
+  rays. It applies to **light only**: a sky, water or paper ground is a smooth
+  shade, and ink on paper is pigment with brush grain, not speckle. Both were
+  over-applied once (a moonrise whose whole sky read as TV static, ink
+  mountains hollowed by white speckle) and corrected.
+- **No smoke blooms, no flat glow patches**, even where a frame shows one.
+- **`introMs` is at most about 3 s**, and the text waits for it. **A skipped
+  intro eases the remainder in over ~350 ms**; snapping is a visible pop and
+  was a review finding on four scenes.
+- **Colours are cleared as given: `setClearColor(new Color(hex))`.** On 12/04
+  a "fix" converted the clear through `convertLinearToSRGB`, and every night
+  slide turned a flat grey (58,59,68 instead of 11,12,16) - the user caught
+  it in the preview. Three already writes the clear so the finish pass shows
+  the hex. **No check measured the ground**, which is why it shipped;
+  `wrapped-story-check` now asserts a night corner pixel. Inside a scene,
+  uniform colours that a shader outputs directly do need `display()`.
+- **Rebuilding under a running preview breaks it**: lazy chunks are renamed
+  and the open window's imports 404. Close the preview, build, reopen.
+- **The stage runs under the bars and the footer.** `.wrapped__advance` is
+  `position: static` so the stage's containing block is the whole window;
+  it was once clipped above the footer.
+- **Back does not reverse a transition** - a slide arrives from the side it
+  was stepped to, but the scene transition itself always plays forward.
+- **Back and Next hand focus back to the stage** after a click, or the next
+  arrow key lights the button's focus ring.
+- **`npm run lint` ignores `notes/**` and `.superpowers/**`.** The notes carry
+  three.js's own sources, which crashed eslint with `Invalid string length`.
+
+**Verifying a scene without the preview: the shoot harness.**
+`npx electron-vite build`, then
+`npx esbuild scripts/shoot.ts --bundle --platform=node --format=cjs --external:electron --outfile=out/shoot/index.js`
+(the build empties `out/`, so re-bundle after every build), then
+`npx electron out/shoot/index.js --live --console --csv "<backup csv>" --out <dir> --wrapped-at <N> --times 800,3000,10000 --size 1600x900`.
+It runs in a throwaway profile and presses Next until the count reaches
+slide N. The real 11-30 backup has 13 slides and no `peak`;
+`scripts/wrapped-peak-fixture.ts` generates a CSV that has one. Times below
+~1.5 s land inside the slide transition. Captures are pixels: read a
+background value with `System.Drawing` in PowerShell (no PIL here).
+`scripts/wrapped-story-check.ts` drives the whole story.
 
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
