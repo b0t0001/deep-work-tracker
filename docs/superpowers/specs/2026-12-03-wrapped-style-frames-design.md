@@ -176,6 +176,24 @@ host first, so every scene inherits them.
   simulation. Never lower the resolution to fit.
 - **The white flash on a paper slide fades into the paper**, which is near-white already.
 
+## Revisions after the first sheet (12/03/2026)
+
+The first sheet (`notes/wrapped-frames/sheet.png`, a028c65) passed on cohesion: *"not bad for the
+cohesion"*. Six slides change. These are motion pieces, so each is built first as a throwaway
+prototype and shown to the user running, not as a still.
+
+| # | Slide | Was | Now |
+| --- | --- | --- | --- |
+| 01 | hours | star trails | **A spiral galaxy whose stars pop in.** It is tilted toward the viewer on the night ground. Every 2026 session is one star, popping in in date order with a small flash, so the galaxy fills in the way the year did. Each arm is one of the biggest projects, in a palette hue; smaller projects are white, and the core is warm. It turns slowly after the intro, bright and in full colour. *"i also still want the star popping up effect on the 1st slide... a spiraling galaxy"*. |
+| 07 | bigday | Rothko field | **A real ink spill on the paper ground**, organic and fluid, with no rulers or strips. The stain's area is 15/24 of the page. *"the ink spill should look like an actual ink spill, but the area is 15/24 hours"*. |
+| 08 | streak | seal stamps | **Steel-wool photography** after `notes/wrapped-frames/steelwool-reference.webp`. A spinning burn draws one loop per streak day, 34 in all, and the long exposure keeps every loop, so they build into a glowing orb. Each loop's brightness and spark shower follow that day's hours. Sparks arc, fall, bounce and skitter along dark rock lit only by them. It ends with a final burst, then the orb holds with embers dropping. Palette orange and yellow, burning white-hot. *"THAT looks fucking awesome... electrifying"*. |
+| 10 | output | flat digital rain | **The Matrix words in 3D again**: columns of real task words falling at many depths, with perspective and depth fade, and the camera drifting through them. Cyan, cobalt and pink, with white heads. *"i want the 3D-ness of the matrix text back"*. |
+| 12 | timer | sand bottle | **The granular LiDAR hourglass** from the deleted `longest` scene (in git history), brought back and recoloured to the palette. *"i liked the granular lidar thing of the hourglass that we had"*. |
+| 13 | equivalent | 正 neon tally | **An Interstellar-style tesseract.** It is a lattice receding into darkness in every direction, and each cell is one 8-hour workday: 127 lit, the 0.1 just kindling, the rest dark. Each cell holds the timer distilled to its essence: a thin ring of light caught at a different point of its countdown, with no window chrome. Each ring's arc is stretched along the time axis into fibres of light, so the corridors are made of countdowns, the way the film stretches the bookshelf's moments. The camera drifts down a corridor, then pulls back to show the lit block in the void. Amber and gold (palette orange and yellow) on night, with fog for depth. Before building, pull frames from the film's tesseract scene. *"make it look awesome and cohesive and not just a literal copy and paste of the timer window"*. |
+
+The other eight frames (first, projects, newprojects, month, week, peak, course and closing) stand
+as drawn.
+
 ## Left to the builder
 
 - which ground each slide uses;
