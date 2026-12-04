@@ -194,6 +194,28 @@ prototype and shown to the user running, not as a still.
 The other eight frames (first, projects, newprojects, month, week, peak, course and closing) stand
 as drawn.
 
+## Settled in the motion prototypes (12/03/2026)
+
+The six revisions were built as throwaway pages in `notes/wrapped-frames/proto/` and iterated
+with the user until approved (*"build them"*). **Each prototype page is the reference for its
+scene**: build to it, not to the table above, where they disagree.
+
+| # | Slide | What the user settled |
+| --- | --- | --- |
+| 01 | hours | **Dots only, in 3D, many arms.** A point-cloud spiral of sharp dots (about 4-6 arms with spurs) with a thick bulge and real depth, turning slowly. Warm core, cool white-cyan arms, a few pink dots. No glow fields, washes or painted dust (*"use dots instead for everything, not just flat patches of gray. that's not allowed"*). Projects do not colour the arms. Sessions pop in as small flares. Background stars drift only slightly. |
+| 07 | bigday | **Black ink on rough paper.** Ink `#16181c` on paper, wicking through a rough fibrous surface: torn jagged front, feathering, dry pits and islands, splatter reaching toward the text. Area exactly 15/24. Cobalt headline. |
+| 08 | streak | **As first built**, on night (*"geniunely looks electrifying"*). |
+| 10 | output | **Endless fast flight** through 3D word rain filling the whole frame; the rain is dimmed only in a tight margin around each text line, just enough for 4.5:1. |
+| 12 | timer | **All 60 minutes drain, then the glass flips and runs again, forever.** Sand always conforms to the glass. Twice the LiDAR dots. Larger, on night. |
+| 13 | equivalent | **An endless smooth flight through the tesseract**: long straight runs, rare gentle turns, a little faster than first built. Rings of light stacked along the beams with uneven, clustered density (busy corridors, bare stretches). No count is encoded; 127.1 is the fun figure in the text. **The text-contrast rule is lifted for this slide by the user** (*"i don't even care about visibility of the text"*). |
+
+Rules learned across the set:
+- **Visuals take most of the screen.** No wide empty or faded band beside the text (*"less dark
+  fade for the text. the visuals should take up a bigger chunk of the screen"*). Where contrast
+  needs it, art is dimmed or capped only in a tight margin around the text, never by a plate.
+- **Light is made of dots or strands, never flat patches.**
+- **Nothing that needs explaining**: the hourglass's part-drained 54.4 min was cut for this.
+
 ## Left to the builder
 
 - which ground each slide uses;
