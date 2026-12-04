@@ -36,6 +36,8 @@ import {
 import type { SceneFactory } from '../scene'
 
 const MAX_PILLS = 5
+/** The most of the window's width one label may take from the bars' scale. */
+const LABEL_CLAIM = 0.12
 // The warp in lasts 1.1 s; the print starts as it clears, so the stamps are seen.
 const SUN_AT = 900
 const FIRST_PASS_AT = 1150
@@ -199,6 +201,8 @@ interface Pill {
   h: number
   label: string
   value: string
+  /** The label's type size against the usual, when a long name had to shrink. */
+  scale: number
 }
 
 /** How far a stamp has landed `u` ms after it began, and its wobble. */
@@ -221,38 +225,71 @@ const scene: SceneFactory = (ctx) => {
   })
   const jitter = Array.from({ length: MAX_PILLS }, () => new Vector2(rand() - 0.5, rand() - 0.5))
 
-  let W = ctx.width
-  let H = ctx.height
+  let W = Math.max(1, ctx.width)
+  let H = Math.max(1, ctx.height)
   let pills: Pill[] = []
   const sun = new Vector4()
   let bh = 1
+
+  // The label canvas, also used to measure the labels before the layout.
+  const canvas = document.createElement('canvas')
+  const measure = canvas.getContext('2d')
+  const LABEL_FONT = (px: number): string => `600 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
+  const VALUE_FONT = (px: number): string => `800 ${px.toFixed(1)}px Archivo, system-ui, sans-serif`
+  const widthOf = (text: string, font: string): number => {
+    if (measure === null) return text.length * 0.6 * parseFloat(font.split(' ')[1])
+    measure.font = font
+    return measure.measureText(text).width
+  }
 
   const layout = (): void => {
     const right = 0.965 * W
     bh = Math.min(0.115 * H, (0.15 * W) / 1.6)
     const gap = 0.3 * bh
+    const labelGap = 0.22 * bh
+    const minLen = 1.7 * bh
     // Anchored at the top, so the first (longest) pill clears the text.
     const top0 = 0.1375 * H
     const box = ctx.textBox
     const keepRight = box.right * W + 0.012 * W
-    // One scale for every pill, as long as it can be while no pill beside the
-    // text reaches into it: the bars stay proportional and the art spreads.
-    let maxL = 0.52 * W
-    rows.forEach((r, i) => {
+    const margin = 0.04 * W
+    const shares = rows.map((r) =>
+      Number.isFinite(r.share) ? Math.min(1, Math.max(0, r.share)) : 0
+    )
+    // A row whose band overlaps the text box keeps its label right of the box;
+    // a row clear of it only keeps off the window edge.
+    const bounds = rows.map((_, i) => {
       const y = top0 + i * (bh + gap)
-      if (y + bh > box.top * H && y < box.bottom * H && r.share > 0)
-        maxL = Math.min(maxL, Math.max(0.2 * W, (right - keepRight) / r.share))
+      const beside = y + bh > box.top * H && y < box.bottom * H
+      return beside ? keepRight : margin
     })
+    const widest = (label: string, value: string, q: number): number =>
+      Math.max(widthOf(label, LABEL_FONT(0.21 * bh * q)), widthOf(value, VALUE_FONT(0.25 * bh * q)))
+    // One scale for every pill, as long as it can be while every label still
+    // fits inside its bound: the bars stay proportional and the art spreads.
+    // A label claims at most LABEL_CLAIM of the width here, so one long name
+    // shrinks its own type rather than every bar on the slide.
+    let maxL = 0.52 * W
+    shares.forEach((sh, i) => {
+      const claim = Math.min(widest(rows[i].label, rows[i].value, 1), LABEL_CLAIM * W)
+      if (sh > 0) maxL = Math.min(maxL, (right - bounds[i] - labelGap - claim) / sh)
+    })
+    maxL = Math.max(minLen, maxL)
     pills = rows.map((r, i) => {
-      const len = Math.max(1.7 * bh, Math.min(1, Math.max(0, r.share)) * maxL)
-      return {
-        x0: right - len,
-        top: top0 + i * (bh + gap),
-        len,
-        h: bh,
-        label: r.label,
-        value: r.value
+      const len = Math.max(minLen, shares[i] * maxL)
+      const x0 = right - len
+      // Measured against the room left of its pill: set smaller down to a
+      // floor, then cut short.
+      const room = Math.max(0, x0 - labelGap - bounds[i])
+      let k = 1
+      while (k > 0.62 && widest(r.label, r.value, k) > room) k -= 0.04
+      let label = r.label
+      if (widest(label, r.value, k) > room) {
+        const font = LABEL_FONT(0.21 * bh * k)
+        while (label.length > 1 && widthOf(label + '…', font) > room) label = label.slice(0, -1)
+        label = label.trimEnd() + '…'
       }
+      return { x0, top: top0 + i * (bh + gap), len, h: bh, label, value: r.value, scale: k }
     })
     const first = pills[0] ?? { x0: right - maxL, top: top0, len: maxL, h: bh }
     const cy = first.top + first.h * 0.5
@@ -266,7 +303,6 @@ const scene: SceneFactory = (ctx) => {
   layout()
 
   // ---- labels, printed in ink, at the drawing buffer's own resolution
-  const canvas = document.createElement('canvas')
   const labels = new CanvasTexture(canvas)
   labels.colorSpace = NoColorSpace
   labels.generateMipmaps = false
@@ -274,14 +310,14 @@ const scene: SceneFactory = (ctx) => {
   labels.magFilter = LinearFilter
   const paintLabels = (): void => {
     const pr = renderer.getPixelRatio()
-    const cw = Math.round(W * pr)
-    const ch = Math.round(H * pr)
+    const cw = Math.max(1, Math.round(W * pr))
+    const ch = Math.max(1, Math.round(H * pr))
     if (canvas.width !== cw || canvas.height !== ch) {
       labels.dispose()
       canvas.width = cw
       canvas.height = ch
     }
-    const c = canvas.getContext('2d')
+    const c = measure
     if (c === null) return
     c.setTransform(pr, 0, 0, pr, 0, 0)
     c.clearRect(0, 0, W, H)
@@ -291,21 +327,15 @@ const scene: SceneFactory = (ctx) => {
     for (const p of pills) {
       const x = p.x0 - 0.22 * bh
       const y = p.top + p.h / 2
-      c.font = `600 ${(0.21 * bh).toFixed(1)}px Archivo, system-ui, sans-serif`
-      c.fillText(p.label, x, y - 0.146 * bh)
-      c.font = `800 ${(0.25 * bh).toFixed(1)}px Archivo, system-ui, sans-serif`
-      c.fillText(p.value, x, y + 0.146 * bh)
+      c.font = LABEL_FONT(0.21 * bh * p.scale)
+      c.fillText(p.label, x, y - 0.146 * bh * p.scale)
+      c.font = VALUE_FONT(0.25 * bh * p.scale)
+      c.fillText(p.value, x, y + 0.146 * bh * p.scale)
     }
     labels.needsUpdate = true
   }
   paintLabels()
   let alive = true
-  document.fonts
-    ?.load('800 24px Archivo')
-    .then(() => {
-      if (alive) paintLabels()
-    })
-    .catch(() => {})
 
   const pillU = Array.from({ length: MAX_PILLS }, () => new Vector4())
   const pinkS = Array.from({ length: MAX_PILLS }, () => new Vector4())
@@ -356,6 +386,16 @@ const scene: SceneFactory = (ctx) => {
     pills.forEach((p, i) => pillU[i].set(p.x0, p.top, p.len, p.h))
   }
   sizeUniforms()
+  // Archivo may arrive after the first measure: lay out and print again with it.
+  document.fonts
+    ?.load('800 24px Archivo')
+    .then(() => {
+      if (!alive) return
+      layout()
+      sizeUniforms()
+      paintLabels()
+    })
+    .catch(() => {})
 
   const pose = (t: number): void => {
     // Registration: cobalt rests down and right of pink, as the frame prints it.
@@ -398,8 +438,8 @@ const scene: SceneFactory = (ctx) => {
       offset = Math.max(offset, INTRO_MS - last)
     },
     resize(width, height) {
-      W = width
-      H = height
+      W = Math.max(1, width)
+      H = Math.max(1, height)
       layout()
       sizeUniforms()
       paintLabels()
