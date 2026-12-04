@@ -38,9 +38,37 @@ const LOOPS_MAX_S = 6
 const G = 950
 const DRAG = 0.95
 const DT = 1 / 60
+/**
+ * The exposure is drawn at most one device pixel per layout unit, however
+ * large the window - the scale a 1150x700 window already draws at.
+ *
+ * This is the one thing that keeps the slide inside its frame budget, and it
+ * is a cap on *pixels* rather than on any one pass, because every pass here is
+ * proportional to them. Measured on the whole story at 2560x1440, where the
+ * canvases were 3200x1800: a GPU-synced frame cost 1,040 ms against 6 ms at
+ * 1150x700, and a per-phase probe found no single culprit - the simulation's
+ * strokes, the ground's multiply, the four full-screen composites and the
+ * canvas-to-texture upload each scaled with the pixel count, and the
+ * undrained cost was 13x the drained one, which is the 2D canvases thrashing
+ * once the scene holds ~68 MB of them. Even with every 2D pass made free, the
+ * upload alone is 4.5 ms a megapixel: 24 ms at 3200x1800. A long exposure
+ * cannot be accumulated on a canvas that size and moved to the GPU 60 times a
+ * second, so the answer is a smaller canvas, not a cheaper pass.
+ *
+ * Nothing in the composition is resolution-dependent - it is laid out in a
+ * 900-unit space and made of soft light - so the quad's linear magnification
+ * costs sharpness and nothing else. Raising this is the knob to turn if a
+ * future machine can afford it; lowering it below 1 would soften the spark
+ * cores, which are a layout unit across.
+ */
+const MAX_PX_PER_UNIT = 1
 const CAP = 9000
 const NA = 5
 const MAX_STEPS = 24
+
+/** A linear luminance as the sRGB value that carries it. */
+const encodeSrgb = (x: number): number =>
+  x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v)
@@ -79,12 +107,25 @@ void main() {
   vec2 px = gl_FragCoord.xy;
   vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
   float L = dot(l, vec3(0.2126, 0.7152, 0.0722));
+  /*
+   * The pixel's luminance back in sRGB, which is the space the scaling has to
+   * happen in: scaling c by uCaps[i] / eL lands a grey pixel on exactly the
+   * capped luminance, because that is the value whose encoding is uCaps[i].
+   *
+   * It was pow(cap / L, 1.0 / 2.4), which drops sRGB's 0.055 offset and left
+   * a fully capped pixel 40% brighter than the cap - measured: a white-hot
+   * spark behind the orange headline capped to 0.0547 instead of 0.0392 and
+   * read 4.26:1, which is what the story check reported. Exactly: 4.99:1.
+   * It is also cheaper, one pow a fragment rather than one per line.
+   */
+  float eL = L <= 0.0031308 ? 12.92 * L : 1.055 * pow(L, 1.0 / 2.4) - 0.055;
+  eL = max(eL, 1e-4);
   float k = 1.0;
   for (int i = 0; i < 3; i++) {
     vec4 r = uRects[i];
     vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
     float w = 1.0 - smoothstep(4.0 * uPR, 20.0 * uPR, length(q));
-    float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.4) : 1.0;
+    float ki = min(1.0, uCaps[i] / eL);
     k = min(k, mix(1.0, ki, w));
   }
   gl_FragColor = vec4(c * k, 1.0);
@@ -216,7 +257,12 @@ export default function streakScene(context: SceneContext): WrappedScene {
       uTex: { value: null },
       uRects: { value: rects },
       uCaps: {
-        value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
+        // Encoded, because the shader divides encoded values: see eL there.
+        value: [
+          capFor(palette.headline, 1),
+          capFor(palette.text, 1),
+          capFor(palette.text, 0.75)
+        ].map(encodeSrgb)
       },
       uPR: { value: 1 }
     },
@@ -358,7 +404,8 @@ export default function streakScene(context: SceneContext): WrappedScene {
     }
     W = Math.max(2, width)
     H = Math.max(2, height)
-    DPR = renderer.getPixelRatio()
+    // One device pixel per layout unit at most: see MAX_PX_PER_UNIT.
+    DPR = Math.min(renderer.getPixelRatio(), (MAX_PX_PER_UNIT * LH) / H)
     S = H / LH
     LW = W / S
     CX = 0.678 * LW
@@ -807,9 +854,22 @@ export default function streakScene(context: SceneContext): WrappedScene {
     }
     c.globalAlpha = 1
     c.globalCompositeOperation = 'source-over'
-    // the text's own extent, so only the light right under the words is capped
+    present()
+  }
+
+  /**
+   * The exposure to the screen, with the caps placed against the words as they
+   * stand now. Every path that shows a frame goes through here, including the
+   * one that blits a cached still: that one used to render the quad on its own
+   * and so showed whatever rects the last live frame had left in the uniform -
+   * on a first reduced-motion visit, none at all, which is the whole of the
+   * capping switched off on exactly the frame nobody can look away from.
+   */
+  function present(): void {
     placeRects(renderer, W, H, lineRects(), rects)
-    material.uniforms.uPR.value = DPR
+    // The renderer's own ratio, not the canvas's: the rects and gl_FragCoord
+    // are both in the render target's pixels, which MAX_PX_PER_UNIT does not touch.
+    material.uniforms.uPR.value = renderer.getPixelRatio()
     texture.needsUpdate = true
     renderer.render(quad, camera)
   }
@@ -875,8 +935,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
         vx2.setTransform(1, 0, 0, 1, 0, 0)
         vx2.globalCompositeOperation = 'source-over'
         vx2.drawImage(cached, 0, 0)
-        texture.needsUpdate = true
-        renderer.render(quad, camera)
+        present()
         return
       }
       // the finished state: the orb held, embers dropping

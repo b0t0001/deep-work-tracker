@@ -1,0 +1,45 @@
+streak, baseline (story check, run 1, probe absent)
+  1150x700   canvas 1439x875  (1.26 Mpx)  cpu 0.6/1.1    synced 6.2/7.7
+  1900x1000  canvas 2375x1250 (2.97 Mpx)  cpu 0.7/2.0    synced 15.7/55.5
+  2560x1440  canvas 3200x1800 (5.76 Mpx)  cpu 6.9/10.7   synced 1039.5/1359.8
+
+phase probe (1px readPixels/getImageData drain after each phase; the drains
+themselves cost, so absolute totals are inflated at small sizes and DEflated
+at the big one - serializing keeps the working set small)
+  1439x875   sim 1.1/1.7  ground 5.5/6.2  bloom 0.7/0.8  composite 6.5/7.1   gl 6.2/6.7   TOTAL 20.2
+  2375x1250  sim 0.4/12.3 ground 8.8/10.9 bloom 1.4/1.7  composite 17.8/20.4 gl 13.3/14.3 TOTAL 42.7
+  3200x1800  sim 11.9/31.5 ground 12.4/15.9 bloom 3/3.7  composite 29.6/53   gl 24/25.9   TOTAL 77.6
+
+reading
+  - every phase is proportional to device pixels; gl (canvas->texture upload
+    + one quad) is 4.2-4.9 ms per megapixel at all three sizes, linear.
+  - opaque canvases (alpha:false on view/acc/bloom/gcomp) moved the upload
+    25.2 -> 24.0: the un-premultiply theory is wrong, the upload is just a
+    per-pixel transfer.
+  - the drained total at 3200x1800 is 77.6 ms against 1039 ms undrained: the
+    explosion is the 2D canvases falling off their resource budget once the
+    scene holds ~68 MB of them (view 23 + acc 23 + gcomp 6.4 + rock 6.4 +
+    bloom 1.4 + glight 1.5), not any one pass. 1900x1000 at ~33 MB is on the
+    edge - 55 ms here, 531 ms in the brief's run.
+  - so no phase can be shaved into budget: even with every 2D pass free the
+    acc/view upload alone is 24 ms at 5.76 Mpx. The canvas has to be smaller.
+
+the fix
+  MAX_PX_PER_UNIT = 1: the exposure is drawn at most one device pixel per
+  layout unit (the composition is 900 units tall), and the fullscreen quad
+  magnifies. 1150x700 is already below the cap, so it is untouched; 1900x1000
+  draws 1710x900 instead of 2375x1250; 2560x1440 draws 1600x900 instead of
+  3200x1800.
+
+  Two things that are NOT the fix and were tried and dropped:
+  - opaque canvases (alpha:false on view/acc/bloom/gcomp): upload 25.2 -> 24.0
+    ms at 3200x1800, inside the noise. Reverted.
+  - shaving any one phase: the upload floor alone is 24 ms at 5.76 Mpx.
+
+contrast
+  The cap also carried most of the headline's contrast miss, because a
+  magnified spark is a dimmer spark: 4.26 -> 4.66 at 2560x1440, 4.26 -> 4.47
+  at 1900x1000. The remainder was the capping margin being a fixed 4 device
+  px while the headline's line-height is 0.88, so its digits stand proud of
+  the line box by an amount that grows with the type. The margin is now a
+  fraction of the line's own height.
