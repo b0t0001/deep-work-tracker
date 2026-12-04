@@ -120,22 +120,48 @@ float jInt(float u){
  * Cap a strand's own light behind type: the slide's measured text lines, and
  * the scene's own project labels. Nothing is darkened and nothing is drawn
  * behind the words - the light is only held down, in a soft margin that hugs
- * them. The labels need it because a trail curls back in front of its own
+ * them.
+ *
+ * The distance is measured from the sprite's *edge*, not its centre, which is
+ * the only reason it works at all: this runs per vertex, and a point sprite is
+ * drawn around its vertex. A head whose centre sits twenty pixels clear of the
+ * caption is barely capped, and then paints fifteen pixels of its glow inside
+ * it - which is exactly the white smudge that sat on the word "anything" and
+ * read 1.23:1 against a caption that is otherwise white on black. Capping by
+ * the centre asks the wrong question of a sprite that has width. The labels need it because a trail curls back in front of its own
  * head often enough, and the leader's label is the one that matters most.
  */
+/**
+ * How many capped strands may pile up on one pixel before the cap is a lie.
+ *
+ * `keepOffText` runs per vertex and the strands blend additively, so capping
+ * each one bounds a strand and not a *bunch* of them: five strands each sitting
+ * exactly on the cap paint five times the cap. Measured on the held frame,
+ * where a bunch crosses the caption: the background under a glyph read 0.80
+ * linear against the 0.183 that 4.5:1 allows, 4.4x over, and the caption
+ * measured 1.23:1 against white. Lowering the per-strand cap by this much is
+ * what a per-vertex pass can do about a sum; bounding the sum itself would mean
+ * rendering the scene to its own target and capping the composite, which is a
+ * full-screen pass for one caption.
+ *
+ * It only dims light that is already directly under the words, which is where
+ * the scene wants it dim anyway.
+ */
+const CAP_PILE = 5
+
 const KEEP_GLSL = /* glsl */ `
 uniform vec2 uRes; uniform vec4 uLine[3]; uniform vec4 uTag[${MAX_TRAILS}];
 uniform float uCap; uniform float uMargin; uniform float uTagMargin;
-vec3 keepOffText(vec3 c, vec4 clip){
+vec3 keepOffText(vec3 c, vec4 clip, float radius){
   vec2 sp = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
   float over = 0.0;
   for (int i = 0; i < 3; i++) {
     vec2 d = max(uLine[i].xy - sp, sp - uLine[i].zw);
-    over = max(over, 1.0 - smoothstep(0.0, uMargin, max(d.x, d.y)));
+    over = max(over, 1.0 - smoothstep(0.0, uMargin, max(d.x, d.y) - radius));
   }
   for (int i = 0; i < ${MAX_TRAILS}; i++) {
     vec2 d = max(uTag[i].xy - sp, sp - uTag[i].zw);
-    over = max(over, 1.0 - smoothstep(0.0, uTagMargin, max(d.x, d.y)));
+    over = max(over, 1.0 - smoothstep(0.0, uTagMargin, max(d.x, d.y) - radius));
   }
   return mix(c, min(c, vec3(uCap)), over);
 }
@@ -171,8 +197,8 @@ void main(){
   gl_Position = projectionMatrix * mv;
   float hot = clamp(aHot * exp(-age * 5.5) + uBoost * exp(-age * 9.0), 0.0, 1.0);
   float fade = exp(-age / ${TAU.toFixed(3)}) * aBright * clamp(7.0 / depth, 0.45, 1.5);
-  vC = keepOffText(mix(aHue, vec3(1.0), hot) * fade, gl_Position);
   gl_PointSize = max(1.0, aSize * uPr * clamp(6.5 / depth, 0.7, 1.6));
+  vC = keepOffText(mix(aHue, vec3(1.0), hot) * fade, gl_Position, gl_PointSize * 0.5);
 }
 `.replace('TWIST_K', TWIST.toFixed(3))
 
@@ -222,8 +248,8 @@ void main(){
   vec4 mv = modelViewMatrix * vec4(w, 1.0);
   float depth = max(-mv.z, 0.4);
   gl_Position = projectionMatrix * mv;
-  vC = keepOffText(aHue * clamp(9.0 / depth, 0.2, 1.0), gl_Position);
   gl_PointSize = max(1.0, aSize * uPr);
+  vC = keepOffText(aHue * clamp(9.0 / depth, 0.2, 1.0), gl_Position, gl_PointSize * 0.5);
 }
 `
 const DUST_FRAG = /* glsl */ `
@@ -376,7 +402,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
     uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
     uTag: { value: Array.from({ length: MAX_TRAILS }, () => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
     uTagMargin: { value: 12 },
-    uCap: { value: Math.min(capFor(palette.text, 1), capFor(palette.headline, 1)) },
+    uCap: { value: Math.min(capFor(palette.text, 1), capFor(palette.headline, 1)) / CAP_PILE },
     uMargin: { value: 26 },
     uCamX: { value: 0 },
     uSpan: { value: 44 }

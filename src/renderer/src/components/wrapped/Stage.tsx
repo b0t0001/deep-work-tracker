@@ -304,8 +304,8 @@ export default function Stage({
      * headline 1.19, against 4.5 required. The animated path never showed it
      * because its next frame is 16 ms later and re-measures.
      *
-     * A frame is enough of a wait: React flushes the state update in a
-     * microtask, which is before any animation frame runs.
+     * It waits two animation frames; one is not enough, for the reason given
+     * at the scheduling itself.
      */
     stillSoon: (() => void) | null
     stillFrame: number
@@ -703,11 +703,24 @@ export default function Stage({
       const state = gl.current
       if (state === null) return
       if (state.stillFrame >= 0) cancelAnimationFrame(state.stillFrame)
+      /*
+       * Two frames, not one. React commits `showText` through its scheduler,
+       * which posts a MessageChannel message - a macrotask that can land after
+       * an animation frame, not before it. Measured: with a single frame the
+       * reduced-motion figures did not move at all (projects' caption 1.23,
+       * newprojects' headline 1.19, streak's 1.24, the same to two decimals as
+       * with no wait), because the still still beat the commit. The gap between
+       * two frames is where that macrotask runs.
+       */
       state.stillFrame = requestAnimationFrame(() => {
         const live = gl.current
         if (live === null) return
-        live.stillFrame = -1
-        still()
+        live.stillFrame = requestAnimationFrame(() => {
+          const now = gl.current
+          if (now === null) return
+          now.stillFrame = -1
+          still()
+        })
       })
     }
 
