@@ -42,7 +42,8 @@ import {
   Vector3,
   Vector4
 } from 'three'
-import { capFor, lineRects, placeRects } from '../contrast'
+import { textLines } from '@shared/wrappedScenes/week'
+import { capFor } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
 
 /**
@@ -675,10 +676,63 @@ export default function first(ctx: SceneContext): WrappedScene {
     uB: { value: [0, 1, 2, 3].map(() => new Vector4()) },
     uBC: { value: [0, 1, 2, 3].map(() => new Vector3()) }
   }
+  /*
+   * Where the words are, in gl_FragCoord's own frame.
+   *
+   * Measured from the slide's text at main.css's sizes, not from the elements:
+   * under prefers-reduced-motion the host draws **one** still frame, and it
+   * draws it before the text has mounted, so a scene that reads the DOM is
+   * capping nothing on the only frame anybody sees. That is what this was,
+   * and the headline measured 1.00:1 over a sixth of its glyphs there while
+   * the live story passed.
+   *
+   * textLines pads each line by 2.5% of the width to its right and 1.2% of
+   * the height above and below; that padding is given back here, so the
+   * holding is at the line itself and the clearance becomes the first part of
+   * the falloff.
+   */
+  const measureCanvas = document.createElement('canvas').getContext('2d')
   const sizeUniforms = (): void => {
     U.uRes.value.set(width, height)
+    const pr = renderer.getPixelRatio()
+    const lines =
+      measureCanvas === null
+        ? null
+        : textLines(ctx.slide, width, height, (text, font) => {
+            measureCanvas.font = font
+            return measureCanvas.measureText(text).width
+          })
+    const box = ctx.textBox
+    const rects = (lines ?? []).map((k) => ({
+      l: k.l,
+      t: Math.min(k.t + 0.012 * height, (k.t + k.b) / 2),
+      r: Math.max(k.r - 0.025 * width, k.l + 1),
+      b: Math.max(k.b - 0.012 * height, (k.t + k.b) / 2)
+    }))
+    // Nothing measurable - the box, as it was before the lines were measured.
+    if (rects.length === 0 || rects.length > 3) {
+      rects.length = 0
+      rects.push({
+        l: box.left * width,
+        t: box.top * height,
+        r: box.right * width,
+        b: box.bottom * height
+      })
+    }
+    U.uLine.value.forEach((v, i) => {
+      const k = rects[i]
+      if (k === undefined) v.set(-1e4, -1e4, -1e4, -1e4)
+      else v.set(k.l * pr, (height - k.b) * pr, k.r * pr, (height - k.t) * pr)
+    })
   }
   sizeUniforms()
+  // Archivo may arrive after the first measure: lay the lines out again with it.
+  let alive = true
+  Promise.all([500, 600, 700, 900].map((w) => document.fonts?.load(`${w} 24px Archivo`)))
+    .then(() => {
+      if (alive) sizeUniforms()
+    })
+    .catch(() => {})
 
   // --- the stars of every shell, and each shell's rocket ---
   seed = 20260102
@@ -871,9 +925,6 @@ export default function first(ctx: SceneContext): WrappedScene {
     U.uCam.value.set(...droneCam(t, e, width, height))
     // Nothing is held down while the drone shot runs: no words are on screen.
     U.uCapK.value = e
-    // Where the words are this frame. Absent - the whole intro - they park off
-    // screen and nothing is held down at all.
-    placeRects(renderer, width, height, lineRects(), U.uLine.value)
     lightLake(t + PRE)
     // The host has already cleared to the night ground in display values; a
     // clear of our own would use the linear clear colour and paint near-black.
@@ -916,6 +967,7 @@ export default function first(ctx: SceneContext): WrappedScene {
       sizeUniforms()
     },
     dispose(): void {
+      alive = false
       for (const d of disposables) d.dispose()
     }
   }
