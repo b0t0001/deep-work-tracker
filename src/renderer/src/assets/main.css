@@ -3540,6 +3540,8 @@ select:focus-visible {
 }
 
 .wrapped__bars {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 0 0 auto;
   gap: 4px;
@@ -3561,7 +3563,9 @@ select:focus-visible {
 /* The whole stage is the Next button, so a click anywhere advances. The close
    control is declared after it and so stays clickable. */
 .wrapped__advance {
-  position: relative;
+  /* Static, so the stage inside it is placed against the whole window and the
+     art runs under the progress bars and the footer, as the prototypes do. */
+  position: static;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -3733,6 +3737,8 @@ select:focus-visible {
  * stage covers the window and a sibling before it would be under it.
  */
 .wrapped__foot {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
