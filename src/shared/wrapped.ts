@@ -62,6 +62,41 @@ export function rowsOfYear(rows: readonly SessionRow[], year: number): SessionRo
   return rows.filter((r) => r.date.startsWith(prefix))
 }
 
+/**
+ * Hours in every tracked year, from the first year with work up to `year`.
+ *
+ * A year in the middle with nothing in it is still a year, so it keeps its
+ * place with a zero - a tree that put on no measurable wood still has that
+ * season between the rings either side of it, and dropping it would make the
+ * ring count disagree with the span of the history.
+ */
+export function yearlyHours(all: readonly SessionRow[], year: number): Array<[number, number]> {
+  const by = sumBy(all, (r) => r.date.slice(0, 4))
+  const years = [...by.keys()].map(Number).filter((y) => y <= year && Number.isFinite(y))
+  if (years.length === 0) return []
+  const out: Array<[number, number]> = []
+  for (let y = Math.min(...years); y <= year; y++) out.push([y, by.get(String(y)) ?? 0])
+  return out
+}
+
+/**
+ * Each year's share of the stem's radius: one growth ring per year, its
+ * **width** proportional to that year's hours.
+ *
+ * Width, not area. The outer rings enclose far more wood simply because the
+ * circumference is larger, and that is how a real stem works - so the ratio
+ * the slide's headline states is the ratio of two widths, read straight off
+ * the picture. Nothing is given a minimum: a lean year really does lay down a
+ * narrow ring, and propping it up would be the picture lying about the number
+ * printed beside it.
+ */
+export function ringWidths(hours: readonly number[]): number[] {
+  let total = 0
+  for (const x of hours) total += Math.max(0, x)
+  if (total <= 0) return hours.map(() => (hours.length === 0 ? 0 : 1 / hours.length))
+  return hours.map((x) => Math.max(0, x) / total)
+}
+
 export interface SlideRow {
   label: string
   value: string
@@ -348,6 +383,33 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
         })
       }
     })
+  }
+
+  /*
+   * Every tracked year, as a trunk in cross-section with one growth ring each.
+   *
+   * It reads `all`, not `rows`: the claim is about the whole history, which is
+   * what makes it a different statement from `vslast` (this year against last)
+   * rather than a second reading of the same one.
+   */
+  const yearly = yearlyHours(all, year)
+  if (yearly.length > 1) {
+    const firstYear = yearly[0][1]
+    const thisYear = yearly[yearly.length - 1][1]
+    if (moved(thisYear, firstYear)) {
+      slides.push({
+        id: 'years',
+        headline: `${num1(thisYear / firstYear)}x`,
+        caption: 'the work you did in your first year',
+        // The unit is said once: "229 h in 2023, 546 in 2024, 1,070 this year".
+        detail: yearly
+          .map(
+            ([y, hrs], i) =>
+              `${h(hrs)}${i === 0 ? ' h' : ''} ${y === year ? 'this year' : `in ${y}`}`
+          )
+          .join(', ')
+      })
+    }
   }
 
   // Biggest month and biggest day are totals, not claims about *when* you
