@@ -13,6 +13,7 @@
  *   node out/checks/match.mjs
  */
 import {
+  ALLOW,
   GRID,
   NEAR,
   moveAt,
@@ -240,7 +241,7 @@ for (const [name, pixels, accent] of cases) {
     `  ${name.padEnd(36)} ${ceiling.toFixed(4)}  ${peak.toFixed(4)}  ${at.toFixed(2)}` +
       `   z ${found.zFrom.toFixed(2)}/${found.zTo.toFixed(2)}`
   )
-  ok(peak <= ceiling + 1e-9, `${name}: the mean never passes max(meanFrom, meanTo)`)
+  ok(peak <= ceiling + ALLOW, `${name}: the mean never passes max(meanFrom, meanTo)`)
   ok(moveAt(0, found).flat === 0, `${name}: the move starts on the outgoing frame alone`)
   ok(moveAt(1, found).flat === 0, `${name}: the move ends on the incoming frame alone`)
   close(moveAt(0, found).zoom, 1, 1e-9, `${name}: starts at rest`)

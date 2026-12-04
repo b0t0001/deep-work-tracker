@@ -260,6 +260,23 @@ export function windowMean(map: ArrayLike<number>, centre: [number, number], z: 
  * one of the two the ceiling is taken from, so inflating that would fail the
  * test before the move had started and pin every night pair at no push at all.
  */
+/**
+ * How far over `ceiling` the frame's mean may go, on the 0-1 luminance scale.
+ *
+ * The ceiling exists to stop a *spike* - the user cut the old warp's burnout
+ * because *"it's too like flashy"*. It was enforced to a float-order epsilon,
+ * which is a different and much stricter thing: `newprojects` and `timer`
+ * exceeded it by 0.002 and so lost their outgoing push entirely, making two of
+ * the thirteen pairs cut where the other eleven move. 0.002 is a fifth of one
+ * percent of the scale, well under what a large field reads as a change at
+ * all, so the stricter reading was trading a visible inconsistency for an
+ * invisible one. 0.01 is still an order of magnitude below a flash.
+ *
+ * It also still does the epsilon's original job: at `z = 1` and `p = 0` the
+ * composite equals one of the two means the ceiling came from, summed in a
+ * different order, and without an allowance the walk breaks on its first step.
+ */
+export const ALLOW = 0.01
 const Z_STEP = 0.02
 const SLACK = 1.2
 
@@ -317,11 +334,7 @@ function safeZoom(
       const p = from ? s * HANDOVER : HANDOVER + s * (1 - HANDOVER)
       const move = moveAt(p, { zFrom: z, zTo: z })
       const window = prof[0] + (at(prof, move.zoom) - prof[0]) * SLACK
-      // The epsilon matters: at z = 1 and p = 0 the frame *is* the outgoing
-      // scene, so the composite equals one of the two means the ceiling was
-      // taken from, and the two are summed in different orders. Without it the
-      // walk broke on its first step and no pair got any push at all.
-      over = window * (1 - move.flat) + flatLuma * move.flat > ceiling + 1e-9
+      over = window * (1 - move.flat) + flatLuma * move.flat > ceiling + ALLOW
     }
     if (over) break
     best = z
