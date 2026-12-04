@@ -570,8 +570,23 @@ export default function Stage({
        */
       if (state.current === null && state.transition === null) {
         if (!state.blank) {
-          state.renderer.setRenderTarget(null)
-          state.renderer.clear()
+          /*
+           * Through the target and the finish, never straight to the screen.
+           * A clear written to the default framebuffer skips the output
+           * conversion - three.js converts a clear colour into the working
+           * space and the sRGB encode happens in a material - so night went
+           * down as its own linear value, (1,1,1) instead of (11,12,16).
+           * Barely visible, and it was read as a fault of whichever slide was
+           * being photographed rather than of the one path that bypasses the
+           * pipeline this file's header promises.
+           */
+          const { renderer, finish } = state
+          renderer.setRenderTarget(state.targetMain)
+          renderer.clear()
+          finish.material.uniforms.uTex.value = state.targetMain.texture
+          finish.material.uniforms.uGrainT.value = 0
+          renderer.setRenderTarget(null)
+          renderer.render(finish.scene, finish.camera)
           state.blank = true
         }
         return

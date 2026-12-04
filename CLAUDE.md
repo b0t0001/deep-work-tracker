@@ -1268,7 +1268,9 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   slide turned a flat grey (58,59,68 instead of 11,12,16) - the user caught
   it in the preview. Three already writes the clear so the finish pass shows
   the hex. **No check measured the ground**, which is why it shipped;
-  `wrapped-story-check` now asserts a night corner pixel. Inside a scene,
+  the night corner pixel is still unasserted, because
+  `scripts/wrapped-story-check.ts` has not landed - see the gaps below.
+  Inside a scene,
   uniform colours that a shader outputs directly do need `display()`.
 - **Rebuilding under a running preview breaks it**: lazy chunks are renamed
   and the open window's imports 404. Close the preview, build, reopen.
@@ -1292,7 +1294,8 @@ slide N. The real 11-30 backup has 13 slides and no `peak`;
 `scripts/wrapped-peak-fixture.ts` generates a CSV that has one. Times below
 ~1.5 s land inside the slide transition. Captures are pixels: read a
 background value with `System.Drawing` in PowerShell (no PIL here).
-`scripts/wrapped-story-check.ts` drives the whole story.
+`scripts/wrapped-story-check.ts` is to drive the whole story; it is written
+but not merged - see the gaps below.
 
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
@@ -2908,6 +2911,16 @@ than no spec.
   `setBackupDirectory` and its `app_settings` key work; no picker calls them.
   The automatic default is what matters and it is correct, so this is a
   convenience, not a hole.
+- **`scripts/wrapped-story-check.ts` does not exist on the branch.** It is
+  Task 17 of the Wrapped rebuild, left uncommitted in its worktree when that
+  run died, so the whole-story pass - every slide at two widths and under
+  reduced motion, contrast, 20 Back/Next trips, CPU per slide, the first-visit
+  shader hitch and the contact sheet - has never run. **The night corner
+  pixel is part of it**, and its absence is why a clear that skipped the sRGB
+  conversion sat unnoticed: Stage's blank path wrote night's linear value,
+  (1,1,1) rather than (11,12,16), on any capture taken before a scene's lazy
+  chunk arrived. The clear is fixed; the assertion that would have caught it
+  is still owed.
 - **`presets` is still an unused table.** Named in the schema for the settings
   toggle that would bring preset durations back. Nothing writes it.
 
