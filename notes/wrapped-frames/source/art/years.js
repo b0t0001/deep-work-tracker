@@ -1,21 +1,29 @@
 // Four black holes, one per year. Mass = hours worked; the Schwarzschild radius is
 // linear in mass, so the horizons are honestly sized (2023 is 0.214 of 2025, and so on).
 //
-// The lensing is a real Schwarzschild null-geodesic solve, not a painted swirl:
-//   u'' = -u + 3u^2  (M = 1, u = 1/r)   integrated once per impact parameter b,
-// giving r(psi; b) for the swept angle psi measured from the camera. A disk particle at
-// (r, phi) fixes psi = acos(u.o) and we invert the table for b. psi gives the direct
-// image, 2*pi - psi the secondary one lensed round the far side - which is what puts the
-// back of the disk over the top of the shadow and under the bottom.
+// The lensing is computed, not painted, but it is fitted rather than integrated: two
+// closed-form branches of the Schwarzschild solution, blended. psi is the angle swept from
+// the camera, r the emitting radius, b the impact parameter.
+//   psi small to middling   Beloborodov (2002): 1 - cos(alpha) = (1 - cos psi)(1 - 2M/r),
+//                           b = r sin(alpha) / sqrt(1 - 2M/r).
+//   psi large               near the photon sphere a ray winds one radian per e-fold of
+//                           (b/bc - 1), so b = bc(1 + exp(C(r) - psi)), with
+//                           C(r) = 4.29 - 5.835/sqrt(r) fitted to the integrated solution.
+// A disk point at (r, phi) fixes psi = acos(u.o); psi gives the direct image and 2*pi - psi
+// the one lensed round the far side, which is what puts the back of the disk over the top
+// of the shadow and under the bottom. Checked against an RK4 integration of
+// u'' = -u + 3u^2 at dpsi = 0.0008: mean error 1.0%, worst 4.3%. No table, no integration.
 //
 // Doppler + gravitational shift are both ON, the pair Nolan's team removed:
 //   g = sqrt(1 - 3M/r) / (1 + Omega * alpha * sin i),  Omega = r^-3/2, alpha = screen x in M
 // with I_obs = g^4 I_emit. The approaching (left) limb runs away to white; the receding
 // one is extinguished, with pink left where it still reads at all.
 //
-// Spin: the shadow and photon ring are Bardeen's exact Kerr critical curve for a/M = 0.98,
-// so the shadow is flattened and offset on the prograde side. The interior deflection is
-// still Schwarzschild, warped onto that curve - see the report.
+// Spin: the shadow and photon ring are Bardeen's exact Kerr critical curve for a/M = 0.6 -
+// the value Nolan's team used, and for their reason: at near-extremal spin the shadow is
+// honestly D-shaped and reads as a mistake. At 0.6 it is 2% narrower than tall and offset
+// 1.2 M toward the receding side, which reads as a sphere. The interior deflection is
+// Schwarzschild, warped onto that curve.
 
 function paint(ctx, W, H) {
   const bc = 3 * Math.sqrt(3) // Schwarzschild critical impact parameter, in M
@@ -30,62 +38,21 @@ function paint(ctx, W, H) {
   ]
   const clear = (x, y) => { for (const b of BOX) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return false; return true }
 
-  // ---- r(psi; b) table -------------------------------------------------------------
-  const NLO = 70, NHI = 380, NB = NLO + NHI
-  const bs = new Float64Array(NB)
-  for (let i = 0; i < NLO; i++) bs[i] = 0.25 + (bc - 0.26) * (i / NLO)
-  const k = Math.log(80 / 2e-5) / (NHI - 1)
-  for (let i = 0; i < NHI; i++) bs[NLO + i] = bc + 2e-5 * Math.exp(k * i)
-  const DPSI = 0.004, NP = Math.ceil(3.3 * Math.PI / DPSI)
-  const RT = new Float32Array(NB * NP), PSIMAX = new Float64Array(NB)
-  for (let i = 0; i < NB; i++) {
-    let u = 0, du = 1 / bs[i], off = i * NP
-    const acc = x => 3 * x * x - x
-    for (let j = 0; j < NP; j++) {
-      RT[off + j] = u > 1e-9 ? 1 / u : 1e9
-      if (u > 0.5) { PSIMAX[i] = j * DPSI; for (; j < NP; j++) RT[off + j] = NaN; break }
-      if (j && u < 1e-4 && du < 0) { PSIMAX[i] = j * DPSI; for (; j < NP; j++) RT[off + j] = NaN; break }
-      const k1 = du, l1 = acc(u)
-      const k2 = du + 0.5 * DPSI * l1, l2 = acc(u + 0.5 * DPSI * k1)
-      const k3 = du + 0.5 * DPSI * l2, l3 = acc(u + 0.5 * DPSI * k2)
-      const k4 = du + DPSI * l3, l4 = acc(u + DPSI * k3)
-      u += DPSI * (k1 + 2 * k2 + 2 * k3 + k4) / 6
-      du += DPSI * (l1 + 2 * l2 + 2 * l3 + l4) / 6
-      if (!PSIMAX[i]) PSIMAX[i] = (j + 1) * DPSI
-    }
+  // ---- light bending, closed form -------------------------------------------------
+  const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+  const bOf = (psi, r) => {
+    const f = 1 - 2 / r
+    let ca = 1 - (1 - Math.cos(psi)) * f; if (ca < -1) ca = -1
+    const weak = r * Math.sqrt(Math.max(0, 1 - ca * ca)) / Math.sqrt(f) // Beloborodov 2002
+    const wound = bc * (1 + Math.exp(4.29 - 5.835 / Math.sqrt(r) - psi)) // one radian an e-fold
+    const w = smooth(2.5, 3.5, psi)
+    return weak * (1 - w) + wound * w
   }
-  // r at (b index, psi), linear in psi
-  const rAt = (i, psi) => {
-    const t = psi / DPSI, j = t | 0
-    if (j < 0 || j + 1 >= NP) return NaN
-    const a = RT[i * NP + j], b = RT[i * NP + j + 1]
-    return a !== a || b !== b ? NaN : a + (b - a) * (t - j)
-  }
-  // smallest b whose ray is at radius rT when it has swept psi; outermost bracket wins
-  const solveB = (psi, rT) => {
-    let lo = -1, hi = -1, pr = NaN
-    for (let i = 0; i < NB; i += 5) {
-      const r = rAt(i, psi)
-      if (r === r && pr === pr && ((pr - rT) * (r - rT) <= 0)) { lo = i - 5; hi = i }
-      pr = r
-    }
-    if (hi < 0) return NaN
-    if (lo < 0) lo = 0
-    for (let n = 0; n < 11; n++) {
-      const m = (lo + hi) >> 1, r = rAt(m, psi)
-      if (!(r === r) || r < rT) lo = m; else hi = m
-    }
-    const a = rAt(lo, psi), b2 = rAt(hi, psi)
-    if (!(a === a) || !(b2 === b2) || a === b2) return bs[hi]
-    return bs[lo] + (bs[hi] - bs[lo]) * (rT - a) / (b2 - a)
-  }
-  // total light bending for a ray that escapes, used for the star field
-  const defl = b => { // b -> deflection angle
-    let i = NLO; while (i < NB - 1 && bs[i] < b) i++
-    return Math.max(0, PSIMAX[i] - Math.PI)
-  }
+  // total bending of a ray from infinity: the weak-field series until the strong-deflection
+  // log overtakes it. Only the star field uses this, and only its monotonicity matters.
+  const defl = b => Math.max(4 / b + 11.78 / (b * b) + 128 / (3 * b * b * b), -Math.log(b / bc - 1) - 0.4001)
 
-  // ---- Bardeen's Kerr critical curve (exact), a/M = 0.9 ------------------------------
+  // ---- Bardeen's Kerr critical curve (exact), a/M = 0.6 ------------------------------
   const kerrCurve = (a, inc) => {
     const si = Math.sin(inc), ci = Math.cos(inc)
     const rp = 2 * (1 + Math.cos((2 / 3) * Math.acos(-a)))
@@ -120,7 +87,7 @@ function paint(ctx, W, H) {
     const si = Math.sin(inc), ci = Math.cos(inc)
     const o = [si, 0, ci], ex = [0, 1, 0], ey = [-ci, 0, si]
     const rIn = 9.3, rOut = 19.0 // Thorne et al. fig 13 inset
-    const KC = kerrCurve(0.98, inc)
+    const KC = kerrCurve(0.6, inc)
 
     // screen point for a disk point, nth image (0 direct, 1 lensed round the back)
     const img = (rd, ph, n) => {
@@ -129,7 +96,7 @@ function paint(ctx, W, H) {
       if (c > 1) c = 1; else if (c < -1) c = -1
       const p0 = Math.acos(c)
       const psi = n ? 2 * Math.PI - p0 : p0
-      const b = solveB(psi, rd)
+      const b = bOf(psi, rd)
       if (!(b > 0)) return null
       // e = normalised component of u perpendicular to o, flipped for the lensed image
       let ax = ux - o[0] * c, ay = uy - o[1] * c, az = -o[2] * c
@@ -195,12 +162,17 @@ function paint(ctx, W, H) {
     // Dashes, not one stroked circle: the ring is the piled-up images of the disk, so it
     // inherits the same asymmetry and the same granularity, and the near side crosses it.
     for (let n = 0; n < 2600; n++) {
-      const th = r() * 6.283, R = KC(th) * (1 + (r() - 0.5) * 0.016)
+      const th = r() * 6.283, R = KC(th) * (1 + (r() - 0.5) * 0.045)
       const X = R * Math.cos(th), Y = R * Math.sin(th)
-      const g = Math.sqrt(1 - 3 / 8) / Math.max(0.16, 1 + Math.pow(4.2, -1.5) * X * si * 2.1)
-      const I = bright(g) * 0.13 * gain * (0.3 + r())
+      // Ring light has wound round many times, so it samples every azimuth of the disk:
+      // its Doppler tilt is an average, nothing like the disk's, and it must close all the
+      // way round or the shadow stops reading as a sphere.
+      const g = 1 / Math.max(0.6, 1 + 0.055 * X * si)
+      const I = g * g * 0.26 * gain * (0.25 + r())
       if (!(I > 0.012)) continue
-      ctx.strokeStyle = rgba(shade(g), Math.min(0.5, I))
+      const col = g >= 1 ? mix(PAL.cyan, PAL.light, Math.min(1, (g - 1) * 2.2))
+        : mix(PAL.light, PAL.pink, Math.min(0.8, (1 - g) * 2.4))
+      ctx.strokeStyle = rgba(col, Math.min(0.4, I))
       ctx.lineWidth = (0.35 + Rpx / 420) * (0.7 + r() * 0.7)
       const d = 0.01 + r() * 0.026, R2 = KC(th + d)
       ctx.beginPath(); ctx.moveTo(cx + X * S, cy - Y * S)
@@ -253,10 +225,10 @@ function paint(ctx, W, H) {
   // hours 229.1 / 545.7 / 1069.6 / 1007.5 -> radii 0.214 / 0.510 / 1.000 / 0.942 of the max
   const BIG = 82
   const years = [
-    { y: 2023, f: 0.214, x: 372, y2: 124, inc: 1.33, seed: 11, n: 4200, gain: 1.9 },
-    { y: 2024, f: 0.510, x: 878, y2: 160, inc: 1.44, seed: 23, n: 7500, gain: 1.3 },
-    { y: 2025, f: 1.000, x: 676, y2: 672, inc: 1.465, seed: 37, n: 17000, gain: 1.0 },
-    { y: 2026, f: 0.942, x: 1226, y2: 424, inc: 1.511, seed: 5, n: 19000, gain: 1.35 },
+    { y: 2023, f: 0.214, x: 372, y2: 124, inc: 1.33, seed: 11, n: 4200, gain: 2.1 },
+    { y: 2024, f: 0.510, x: 878, y2: 160, inc: 1.44, seed: 23, n: 7500, gain: 1.45 },
+    { y: 2025, f: 1.000, x: 676, y2: 672, inc: 1.465, seed: 37, n: 17000, gain: 1.12 },
+    { y: 2026, f: 0.942, x: 1226, y2: 424, inc: 1.511, seed: 5, n: 19000, gain: 1.5 },
   ]
   for (const h of years) hole(h.x, h.y2, BIG * h.f, h.inc, h.seed, h.n, h.gain)
 

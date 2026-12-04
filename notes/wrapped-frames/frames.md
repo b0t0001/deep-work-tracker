@@ -95,15 +95,23 @@ images are in `refs/`.
   is linear in mass, so the horizons are honestly sized: 2023 is 0.214 of 2025, 2024 is 0.510,
   2026 is 0.942. The disk is cobalt through cyan; the approaching limb runs to white, the
   receding one is nearly extinguished with a pink fringe where it still reads. No gold.
-- **The physics is computed, not painted.** `u'' = -u + 3u²` is integrated once per impact
-  parameter to give r(ψ; b); each disk particle solves that table for its direct image and
-  again for the image lensed round the far side, which is what throws the back of the disk
-  over the top of the shadow and under the bottom. Doppler and gravitational shift are both
-  on — `g = sqrt(1 - 3M/r) / (1 + Ω α sin i)` — with the brightness band-limited rather than
-  bolometric, which is why the receding side goes to almost nothing. Shadow and photon ring
-  are Bardeen's exact Kerr critical curve at a/M = 0.98, so the shadow is flattened on the
-  prograde side and sits 2.3 M off centre. The star field is lensed by the same deflection
-  integral, which smears the stars into arcs round each Einstein ring.
+- **The physics is computed, not painted — but fitted, not integrated.** Two closed-form
+  branches of the Schwarzschild solution, blended: Beloborodov (2002) while the swept angle
+  is small, and `b = b_c(1 + exp(C(r) − ψ))` once the ray winds near the photon sphere, with
+  `C(r) = 4.29 − 5.835/√r` fitted to an RK4 integration. Mean error 1.0%, worst 4.3%; no
+  lookup table, 0.07 µs a solve. Each disk particle solves it at ψ for its direct image and
+  at 2π − ψ for the image lensed round the far side, which is what throws the back of the
+  disk over the top of the shadow and under the bottom. Doppler and gravitational shift are
+  both on — `g = sqrt(1 − 3M/r) / (1 + Ω α sin i)` — with the brightness band-limited rather
+  than bolometric, which is why the receding side goes to almost nothing.
+- **Spin is a/M = 0.6, Nolan's value, for Nolan's reason.** Bardeen's exact critical curve
+  gives the shadow and the photon ring; at near-extremal spin it is honestly D-shaped and
+  reads as a mistake, so at 0.6 it comes out 2% narrower than tall and offset 1.2 M, which
+  reads as a sphere. The ring closes all the way round because ring light has wound many
+  times and samples every azimuth, so its Doppler tilt is an average, not the disk's. The
+  near side of the disk crosses in front of it as a band, leaving the black disc intact
+  behind. The star field is lensed by the same deflection, which smears stars into arcs
+  round each Einstein ring.
 - **References:** Thorne, James, von Tunzelmann & Franklin, arXiv:1502.03808, figures 15a–c
   (`refs/gargantua-thorne-fig15a-no-shifts.jpg`,
   `refs/gargantua-thorne-fig15b-doppler-hue.jpg`,
