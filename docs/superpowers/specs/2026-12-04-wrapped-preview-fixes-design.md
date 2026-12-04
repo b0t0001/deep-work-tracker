@@ -284,3 +284,51 @@ The rebuild's report must state the measured first-render time.
 - `npm run typecheck`, `npm run lint`, `npm run build` and
   `scripts/wrapped-story-check.ts` all pass.
 - A night slide's corner pixel still reads (11,12,16) within 3.
+
+### 7. `years` — tree rings, not four black holes
+
+The user, 12/04: *"it's very unrealistic to have four black holes next to each
+other. That makes no fucking sense."* They are right, and the objection is to
+the object, not the layout: four bodies of different size, labelled and
+readable at once, is what makes the slide work. Asked whether to swap the
+object or leave space altogether, they chose to leave space — the story
+already carries a galaxy (`hours`) and the Analytics tab a constellation, so
+a third cosmic frame reads as a default rather than a choice.
+
+The slide is a **trunk in cross-section**, and each year is one growth ring
+whose **width** is that year's hours.
+
+**Why this and not the alternatives.** A core sample and a stack of notebooks
+were the other two offered. Rings win because the physical fact and the datum
+are the same fact: a tree really does lay down a wide ring in a good year and
+a narrow one in a lean year, so nothing is being illustrated by analogy. It is
+also the only one of the three that absorbs the awkward number — see below.
+
+**It handles the down year honestly.** 2026 is 1,007 h against 2025's 1,070,
+so every "it grew every year" visual has to either shrink at the end or lie.
+On a trunk a narrower ring after a broad one is not an error, it is the thing
+rings are read for. Draw it as it is.
+
+**Four rings is correct, not a simplification.** The history starts in 2023,
+so the stem is four years old, and four rings around a pith is what a real
+four-year-old stem looks like.
+
+**The anatomy, researched rather than guessed** (Arizona LTRR):
+
+- A ring is pale **earlywood** closed by a sharp dark **latewood** line. The
+  boundary is that contrast — the last dark cells of one season against the
+  first pale cells of the next — and on a true ring it is sharp the whole way
+  round. Gradual or interrupted boundaries are what a *false* ring looks like,
+  so do not soften them.
+- **Rays** run radially outward across the rings as fine lines. They are a
+  real and prominent feature and the picture looks wrong without them.
+- Ring width is the datum; it is **width, not area**. The outer rings enclose
+  more area simply because the circumference is larger, and that is fine.
+
+**Constraints.** `4.4x` and its detail line are unchanged: the ratio of the
+outermost ring's width to the innermost's *is* 4.4, so the picture states the
+headline directly. Wood is pigment and grain, not speckle, and not dots of
+light — the dots rule governs light, and this is a lit solid. It must not read
+as a second `course`: that slide is already ink on paper, and two paper
+landscapes in one story is the clash to avoid. Ground and headline colour are
+the builder's call within palette C, stated as theirs.
