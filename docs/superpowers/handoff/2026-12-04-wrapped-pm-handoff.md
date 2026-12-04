@@ -33,20 +33,18 @@ in flight and how the work was being run.
 These two agents belonged to the old session, so their completion notices go
 there, not to you. Check their results on disk.
 
-1. **Lantern slide (`newprojects`) user feedback.** Worktree
-   `C:\Users\jamwa\Documents\dwt-wt\newprojects`, branch `wr-newprojects`. The
-   user said *"reduce the density of dots here. there's way too many"* and
-   *"the words are out of focus. fix this."*
-   - **Dots:** cut the haze (`HAZE` 64000 plus the per-lantern clouds) to about
-     a quarter, keeping the horizon warm with fewer, larger dots.
-   - **Labels:** find the real cause of the blurry lantern labels, which may be
-     the stage's pixel-ratio cap against the device's. If needed, draw the
-     labels as a DOM overlay in Archivo 600.
-   - **To pick up:** `git log wr-newprojects`, read the "fix round" section at
-     the end of `task-10-report.md`, and look at
-     `notes/wrapped-frames/build/04-newprojects-t3.png` in that worktree at
-     1:1. If it is good, merge into `followups`, typecheck, push. If no new
-     commit exists, the work did not finish: redo it.
+1. **Lantern slide (`newprojects`): merged** into `followups` (ad3eb50) after
+   this note was first written. There are a quarter of the dots, and the labels
+   are now DOM text, which fixed the blur. **One open bug:** on this slide alone,
+   empty sky captures as (1,1,1) instead of night (11,12,16). The stage is not
+   the cause. With the same build, the fireworks slide reads (11,12,16), and
+   changing the stage's clear made every other slide grey (tried and reverted).
+   The value is exactly night's *linear* value written out unconverted, so
+   something on this slide reaches the screen without the finish pass's
+   conversion. Nothing obvious in `scenes/newprojects.ts` paints the sky: the
+   lanterns' alpha is only their coverage, and the haze is additive. Find it
+   with the shoot harness (`--wrapped-at 3` is this slide; the index is
+   0-based). It is barely visible, so it can wait behind Task 17.
 2. **Task 17, the whole-story check.** Worktree
    `C:\Users\jamwa\Documents\dwt-wt\story`, branch `wr-story`, brief
    `task-17-brief.md`, report `task-17-report.md`.
@@ -63,9 +61,14 @@ there, not to you. Check their results on disk.
        all had the grey-ground bug;
      - add an assertion that a night slide's corner pixel reads (11,12,16)
        within 3.
-   - **To pick up:** check that its captures post-date 756a884. Then read the
-     report, merge `wr-story`, and act on anything it flagged. It was told to
-     report problems, not fix them.
+   - **It did not finish.** It died at 12/04 on an API connection error,
+     mid-way through its 1900 pass. In its worktree, `scripts/wrapped-story-check.ts`
+     and the changes to `scripts/shoot.ts` are **uncommitted**, and
+     `notes/wrapped-frames/build/story/` holds partial captures. Read
+     `task-17-report.md` if it exists, then either resume from those files with
+     a fresh builder (same brief, plus "the previous attempt left these
+     uncommitted files; continue from them") or start over. Merge `followups`
+     first: it now has the lantern fix too.
 
 ## What is left after those
 
