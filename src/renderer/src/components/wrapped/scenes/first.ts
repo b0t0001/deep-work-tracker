@@ -11,9 +11,9 @@
  * drifts, and the whole sky is broken up in the lake below as rippling dashes.
  *
  * Everything is placed by the vertex shader from the time alone, so a frame
- * costs the CPU a few uniforms. The art fills the right of the frame, the band
- * above the type and a row of far shells along the horizon; the lake runs the
- * full width. Over the text box and the buttons the scene caps its own light,
+ * costs the CPU a few uniforms. Stars burn long, so four to six breaks
+ * overlap and fill the right 60% from the shore to the top edge; the lake
+ * runs the full width. Over the text box and the buttons the scene caps its own light,
  * nothing is drawn dark behind the words.
  */
 import {
@@ -69,29 +69,30 @@ interface Plan {
 }
 /**
  * The show, in launch order. Successive shells are spread across the sky so
- * each break lands on its own ground. The right is near and large; the band
- * above the type and the row along the horizon are smaller and further off.
+ * each break lands on its own ground, and no two neighbours share a hue. Every
+ * break, radius included, stays outside the text box: right of it, or above
+ * it where the type leaves the top band free.
  */
 const SHOW: Plan[] = [
-  { x: 0.81, y: 0.34, r: 0.21, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
-  { x: 0.34, y: 0.13, r: 0.115, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
-  { x: 0.9, y: 0.58, r: 0.15, kind: CHRYS, hue: 'cyan', tip: 'cobalt' },
-  { x: 0.7, y: 0.15, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
-  { x: 0.2, y: 0.735, r: 0.04, kind: PEONY, hue: 'orange', tip: 'yellow' },
-  { x: 0.94, y: 0.15, r: 0.12, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
-  { x: 0.13, y: 0.14, r: 0.11, kind: PEONY, hue: 'pink', tip: 'cyan', pistil: 0.3 },
-  { x: 0.74, y: 0.6, r: 0.1, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
-  { x: 0.52, y: 0.12, r: 0.115, kind: WILLOW, hue: 'orange', tip: 'yellow' },
-  { x: 0.86, y: 0.36, r: 0.19, kind: CHRYS, hue: 'yellow', tip: 'pink' },
-  { x: 0.46, y: 0.74, r: 0.035, kind: PEONY, hue: 'pink', tip: 'cyan' },
-  { x: 0.95, y: 0.55, r: 0.13, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 }
+  { x: 0.83, y: 0.36, r: 0.22, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.55, y: 0.14, r: 0.12, kind: CHRYS, hue: 'cyan', tip: 'cyan' },
+  { x: 0.9, y: 0.17, r: 0.15, kind: PEONY, hue: 'orange', tip: 'yellow', pistil: 0.35 },
+  { x: 0.8, y: 0.6, r: 0.16, kind: CHRYS, hue: 'cobalt', tip: 'cyan' },
+  { x: 0.7, y: 0.13, r: 0.13, kind: WILLOW, hue: 'yellow', tip: 'orange' },
+  { x: 0.9, y: 0.45, r: 0.16, kind: CHRYS, hue: 'pink', tip: 'cyan' },
+  { x: 0.86, y: 0.22, r: 0.17, kind: PEONY, hue: 'cyan', tip: 'pink', pistil: 0.3 },
+  { x: 0.46, y: 0.13, r: 0.11, kind: CHRYS, hue: 'orange', tip: 'yellow' },
+  { x: 0.91, y: 0.65, r: 0.12, kind: PEONY, hue: 'cobalt', tip: 'cyan', pistil: 0.3 },
+  { x: 0.77, y: 0.4, r: 0.15, kind: PEONY, hue: 'pink', tip: 'yellow', pistil: 0.3 },
+  { x: 0.62, y: 0.12, r: 0.11, kind: CHRYS, hue: 'yellow', tip: 'pink' },
+  { x: 0.88, y: 0.5, r: 0.2, kind: CHRYS, hue: 'cyan', tip: 'cobalt' }
 ]
 const CYCLE = SHOW.length * GAP
 /** Drag, gravity (frame heights per s squared), strand length (s), life (s). */
 const PHYS: Record<number, [number, number, number, number]> = {
-  [PEONY]: [2.6, 0.07, 9, 5.5],
-  [CHRYS]: [2.2, 0.06, 9, 6.0],
-  [WILLOW]: [1.2, 0.075, 9, 6.5]
+  [PEONY]: [2.6, 0.03, 9, 8.0],
+  [CHRYS]: [2.2, 0.028, 9, 8.5],
+  [WILLOW]: [1.2, 0.07, 9, 7.0]
 }
 const RISE = 1.15
 /** The still under reduced motion: a moment with several breaks hanging at once. */
@@ -162,7 +163,7 @@ const CAP = /* glsl */ `
     vec2 p = gl_FragCoord.xy / uPR;
     float deep = clamp((p.y < 0.0 ? 0.0 : (uRes.y * (1.0 - ${HORIZON.toFixed(3)}) - p.y)) / (uRes.y * (1.0 - ${HORIZON.toFixed(3)})), 0.0, 1.0);
     float n = vnoise(vec2(p.x / (14.0 + 40.0 * deep) + uTime * 0.15, p.y / (1.0 + 2.4 * deep) - uTime * 1.3));
-    return smoothstep(0.5, 0.6, n) * strength * (1.0 - 0.45 * deep);
+    return smoothstep(0.36, 0.5, n) * strength * (1.0 - 0.6 * deep);
   }`
 
 /** A star's position: drag and gravity, integrated, so the strand droops. */
@@ -233,8 +234,8 @@ const STRAND_VERT = /* glsl */ `
     vec3 body = mix(aHue, aTip, smoothstep(0.45, 0.95, age) * 0.8 + aDir.z * 0.9);
     vec3 c = mix(hot, body, smoothstep(0.0, 0.22 + 0.4 * age, u));
     // the exposure forgets: older stretches of a strand fade, so a late strand is its recent droop
-    float fade = aShell.y < 0.5 ? 0.55 : aShell.y < 1.5 ? 0.8 : 0.95;
-    float b = exp(-(head - s0) / fade) * (1.0 - 0.5 * u) * (1.0 - smoothstep(0.5, 0.92, age));
+    float fade = aShell.y < 0.5 ? 2.2 : aShell.y < 1.5 ? 3.0 : 0.95;
+    float b = exp(-(head - s0) / fade) * (1.0 - 0.5 * u) * (1.0 - smoothstep(0.6, 0.95, age));
     b *= 1.0 + 2.5 * exp(-head * 14.0);
     if (aShell.y > 1.5 && aShell.y < 2.5) {
       // willow: gold strands that glitter as they hang
@@ -253,7 +254,7 @@ const STRAND_FRAG = /* glsl */ `
   varying vec3 vC; varying float vSide;
   void main() {
     float a = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
-    gl_FragColor = vec4(cap(vC * a * water(0.34)), 1.0);
+    gl_FragColor = vec4(cap(vC * a * water(0.5)), 1.0);
   }`
 
 const HEAD_VERT = /* glsl */ `
@@ -270,7 +271,8 @@ const HEAD_VERT = /* glsl */ `
     gl_Position = clip(at(head));
     float flick = aShell.y > 1.5 ? 0.5 + hash(aDir.x * 71.0 + floor(uTime * 18.0)) : 1.0;
     vC = mix(mix(aHue, vec3(1.0), 0.75), aTip, 0.5 * age) * (1.0 - smoothstep(0.5, 1.0, age)) * flick;
-    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * (uMirror > 0.5 ? 0.8 : 1.0);
+    gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * (uMirror > 0.5 ? 1.9 : 1.0);
+    if (uMirror > 0.5) vC = mix(vC, aHue * min(0.8, max(vC.r, max(vC.g, vC.b))), 0.75);
   }`
 const HEAD_FRAG = /* glsl */ `
   ${COMMON}
@@ -278,8 +280,10 @@ const HEAD_FRAG = /* glsl */ `
   varying vec3 vC;
   void main() {
     vec2 p = gl_PointCoord * 2.0 - 1.0; float d = dot(p, p); if (d > 1.0) discard;
+    // in the lake a head is a vertical shimmer of its own colour
+    if (uMirror > 0.5) d = p.x * p.x * 0.9 + p.y * p.y * 0.08;
     float core = exp(-d * 14.0) * 1.2 + exp(-d * 3.5) * 0.25;
-    gl_FragColor = vec4(cap(vC * core * water(0.4)), 1.0);
+    gl_FragColor = vec4(cap(vC * core * water(0.42)), 1.0);
   }`
 
 /** Lit smoke: faint dots round each break, flaring with it and lingering. */
@@ -335,7 +339,7 @@ const LAKE_VERT = /* glsl */ `
         c += uBC[i] * uB[i].y * exp(-dx * dx);
       }
       float tw = step(0.62, vnoise(vec2(aLake.x * 90.0 + uTime * 0.6, aLake.y * 60.0 - uTime * 2.2)));
-      c *= tw * (0.9 - 0.5 * aLake.y) * aHue;
+      c *= tw * (1.6 - 0.8 * aLake.y) * aHue;
       px.x += sin(aLake.y * 40.0 + uTime * 1.7) * 3.0;
       vDash = 5.0 + 12.0 * aLake.y;
     } else {
@@ -511,7 +515,7 @@ export default function first(ctx: SceneContext): WrappedScene {
   // the lake: glints across it, the far shore's lights and their broken columns
   const lake: number[] = []
   const lakeHue: number[] = []
-  for (let k = 0; k < 4000; k++) {
+  for (let k = 0; k < 7000; k++) {
     lake.push(rnd(), Math.pow(rnd(), 1.3), 0, rnd())
     lakeHue.push(1, 1, 1)
   }
