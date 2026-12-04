@@ -22,9 +22,11 @@ import {
   OrthographicCamera,
   PlaneGeometry,
   Scene,
-  ShaderMaterial
+  ShaderMaterial,
+  Vector4
 } from 'three'
 import { streakDays } from '@shared/wrappedScenes/streak'
+import { TEXT_LINES, capFor, lineRects, placeRects } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const LH = 900
@@ -56,11 +58,37 @@ const mix = (a: Rgb, b: Rgb, k: number): Rgb => [
 const css = (c: Rgb): string => `rgb(${c[0]},${c[1]},${c[2]})`
 const rgba = (c: Rgb, a: number): string => `rgba(${c[0]},${c[1]},${c[2]},${a})`
 
+/*
+ * The exposure, with the light right under each line of text capped at what 4.5:1 allows.
+ *
+ * A cap, not a mask: a pixel already below the cap is left exactly as it was, so the dark
+ * between the strands is untouched and there is no region with an edge. Only a strand bright
+ * enough to swallow the type is pulled down, and it carries on through the words rather than
+ * ending at them. Dimming the sparks themselves instead drew a black rectangle, which is what
+ * the user could see.
+ */
 const FRAG = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
-void main() { gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0); }
+uniform vec4 uRects[3];
+uniform float uCaps[3];
+uniform float uPR;
+void main() {
+  vec3 c = texture2D(uTex, vUv).rgb;
+  vec2 px = gl_FragCoord.xy;
+  vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+  float L = dot(l, vec3(0.2126, 0.7152, 0.0722));
+  float k = 1.0;
+  for (int i = 0; i < 3; i++) {
+    vec4 r = uRects[i];
+    vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
+    float w = 1.0 - smoothstep(4.0 * uPR, 20.0 * uPR, length(q));
+    float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.4) : 1.0;
+    k = min(k, mix(1.0, ki, w));
+  }
+  gl_FragColor = vec4(c * k, 1.0);
+}
 `
 const VERT = `
 varying vec2 vUv;
@@ -145,9 +173,6 @@ export default function streakScene(context: SceneContext): WrappedScene {
   let R = 0
   let GB = 0
   let GH = 0
-  let BOX = { x0: 0, y0: 0, x1: 0, y1: 0 }
-  let CLOSE = { x0: 0, y0: 0, x1: 0, y1: 0 }
-  const FADE = 380
 
   let seed = 99
   const rnd = (): number => {
@@ -183,10 +208,18 @@ export default function streakScene(context: SceneContext): WrappedScene {
     return c
   })()
 
+  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
   const material = new ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
-    uniforms: { uTex: { value: null } },
+    uniforms: {
+      uTex: { value: null },
+      uRects: { value: rects },
+      uCaps: {
+        value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
+      },
+      uPR: { value: 1 }
+    },
     depthTest: false,
     depthWrite: false
   })
@@ -243,16 +276,6 @@ export default function streakScene(context: SceneContext): WrappedScene {
     c.drawImage(glow, x - w / 2, y - h / 2, w, h)
     c.globalAlpha = 1
   }
-
-  const fadeK = (d: number): number => {
-    const k = clamp(d / FADE, 0, 1)
-    return k * k * (3 - 2 * k)
-  }
-  const rectDist = (B: typeof BOX, x: number, y: number): number =>
-    Math.hypot(Math.max(B.x0 - x, 0, x - B.x1), Math.max(B.y0 - y, 0, y - B.y1))
-  // Close is text too: its own smaller fade, scaled so the same smoothstep reaches zero at its edge
-  const boxDist = (x: number, y: number): number =>
-    Math.min(rectDist(BOX, x, y), rectDist(CLOSE, x, y) * 2.5)
 
   function spark(
     x: number,
@@ -322,19 +345,6 @@ export default function streakScene(context: SceneContext): WrappedScene {
     g.putImageData(img, 0, 0)
   }
 
-  function measureBox(): void {
-    const b = context.textBox
-    // shortcut: the host's box is the widest any slide's type gets (to 0.66); this slide's longest
-    // line ends near 430 units, so that caps the right edge. Measure the live type if it ever grows.
-    BOX = {
-      x0: b.left * LW - 30,
-      y0: (b.top + 0.07) * LH - 24,
-      x1: Math.min(b.right * LW, 430) + 40,
-      y1: (b.bottom - 0.1) * LH + 30
-    }
-    CLOSE = { x0: LW - 115, y0: 0, x1: LW, y1: 70 }
-  }
-
   /** (Re)allocate every canvas for a drawing size and lay the composition out. */
   function build(width: number, height: number, carry = false): void {
     const oldLW = LW
@@ -356,7 +366,6 @@ export default function streakScene(context: SceneContext): WrappedScene {
     R = 158
     GB = 650
     GH = LH - GB
-    measureBox()
     const pw = Math.round(W * DPR)
     const ph = Math.round(H * DPR)
     ;[view, vx2] = canvas2d(pw, ph)
@@ -482,9 +491,9 @@ export default function streakScene(context: SceneContext): WrappedScene {
     ax.globalCompositeOperation = 'lighter'
     const step = 6 * Math.sign(x1 - x0) || 6
     for (let x = x0; step > 0 ? x < x1 : x > x1; x += step) {
-      const edge = clamp((x - BOX.x1 - 60) / 160, 0, 1)
-      stamp(ax, x, CY + Math.sin(x / 90) * 3, 90, 34, 0.07 * b * edge)
-      stamp(ax, x, CY + Math.sin(x / 90) * 3, 30, 7, 0.22 * b * edge)
+      const y = CY + Math.sin(x / 90) * 3
+      stamp(ax, x, y, 90, 34, 0.07 * b)
+      stamp(ax, x, y, 30, 7, 0.22 * b)
     }
   }
 
@@ -624,8 +633,8 @@ export default function streakScene(context: SceneContext): WrappedScene {
         Sbn[i]++
         if (Sbn[i] > 2 || Math.abs(vy) < 50) Ssk[i] = 1 // then it skitters along the rock
       }
-      const d = boxDist(x, y)
-      if (d <= 0 || heat <= 0.02 || x < -60 || x > LW + 60) {
+      // A spark passes behind the words: the shader caps its light there, nothing ends at them.
+      if (heat <= 0.02 || x < -60 || x > LW + 60) {
         // gone: swap-remove
         N--
         for (const a of f32) a[i] = a[N]
@@ -647,7 +656,6 @@ export default function streakScene(context: SceneContext): WrappedScene {
       const b =
         Math.pow(heat, 0.9) *
         clamp(380 / (spd + 120), 0.28, 1.5) *
-        fadeK(d) *
         (gen === 1 ? 0.8 : gen === 2 ? 1.9 : 1) *
         (gen === 1 ? 1 : Math.min(1, 0.25 + age * 6)) // thin where every spark starts, or the ring drowns
       if (b < 0.03) continue
@@ -766,8 +774,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
     c.fillStyle = CORE_CSS
     c.beginPath()
     for (let i = 0; i < N; i++) {
-      if (Sheat[i] > 0.55 && !Ssk[i] && boxDist(Sx[i], Sy[i]) > FADE)
-        c.rect(Sx[i] - 0.7, Sy[i] - 0.7, 1.4, 1.4)
+      if (Sheat[i] > 0.55 && !Ssk[i]) c.rect(Sx[i] - 0.7, Sy[i] - 0.7, 1.4, 1.4)
     }
     c.fill()
     if (head) {
@@ -800,6 +807,9 @@ export default function streakScene(context: SceneContext): WrappedScene {
     }
     c.globalAlpha = 1
     c.globalCompositeOperation = 'source-over'
+    // the text's own extent, so only the light right under the words is capped
+    placeRects(renderer, W, H, lineRects(), rects)
+    material.uniforms.uPR.value = DPR
     texture.needsUpdate = true
     renderer.render(quad, camera)
   }
