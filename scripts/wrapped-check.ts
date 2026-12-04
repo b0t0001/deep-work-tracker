@@ -10,6 +10,14 @@
  */
 import { buildWrapped, wrappedYear } from '../src/shared/wrapped'
 import type { SessionRow } from '../src/shared/analytics'
+import {
+  CLIMB,
+  HORIZON,
+  SHOW,
+  droneCam,
+  plannedProgress,
+  shellFloor
+} from '../src/renderer/src/components/wrapped/scenes/first'
 
 let passed = 0
 let total = 0
@@ -520,6 +528,82 @@ eq(
   ['hours', 'first', 'equivalent', 'closing'].filter((id) => by.get(id)?.chart !== undefined),
   []
 )
+
+section('--- the fireworks slide ---')
+
+/*
+ * The lake mirrors the whole sky, so a bloom that reaches past the shoreline
+ * meets its own reflection coming the other way and the two fuse into one mass
+ * straddling it: *"it kinda seems like the fireworks are launching like in the
+ * water sometimes"*. The shore is `y = HORIZON`, a break sits `HORIZON - y`
+ * above it, and `shellFloor` is how far that shell's lowest ember falls - the
+ * sphere plus the droop, which for a willow is mostly the droop. Asserted over
+ * every entry, because this came back the last time the composition was tuned.
+ */
+const drowned = SHOW.filter((s) => HORIZON - s.y < shellFloor(s)).map(
+  (s) => `x${s.x} y${s.y} r${s.r} short by ${(shellFloor(s) - (HORIZON - s.y)).toFixed(3)}`
+)
+eq('every bloom breaks clear of the waterline', drowned, [])
+
+/*
+ * And the answer is not to put everything at the top: *"i like the occasional
+ * low firework heights"*. Each low shell sits within 0.01 of its own floor, so
+ * it is as low as its physics allows and not a hair higher.
+ */
+const lowShells = SHOW.filter((s) => s.y >= 0.45)
+eq('five shells still break low over the water', lowShells.length, 5)
+eq(
+  'and each of them is as low as its own physics allows',
+  lowShells.filter((s) => HORIZON - s.y - shellFloor(s) > 0.01).length,
+  0
+)
+
+/*
+ * The opening: the drone rides a rocket for 500 ms and the pull-back takes
+ * over when that rocket breaks. *"it's too jerky and i got no idea what's
+ * going on"* - jerky is a discontinuity, so the two halves must meet in the
+ * same place at the same speed. Sampled at 1 ms, finer than any frame.
+ */
+eq('the hero breaks half a second in', CLIMB, 0.5)
+const CAM_W = 1600
+const CAM_H = 900
+const cam = (ms: number): [number, number, number] =>
+  droneCam(ms / 1000, plannedProgress(ms), CAM_W, CAM_H)
+/** Position in frame heights and zoom in multiples of itself, so all three compare. */
+const scaled = (ms: number): number[] => {
+  const [x, y, z] = cam(ms)
+  return [x / CAM_H, y / CAM_H, z / 4.2]
+}
+const gap = (a: number[], b: number[]): number => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+eq(
+  'the climb and the pull-back meet in the same place',
+  gap(scaled(CLIMB * 1000 - 0.001), scaled(CLIMB * 1000)) < 1e-6,
+  true
+)
+/*
+ * Equal speed, read as the one-sided difference either side of the handover.
+ * Both are near zero by construction - the rise curve brings the rocket head
+ * to rest at its apex and `smooth` leaves the pull-back flat - which is what
+ * makes the join invisible rather than merely continuous.
+ */
+const vBefore = scaled(CLIMB * 1000).map((v, i) => v - scaled(CLIMB * 1000 - 1)[i])
+const vAfter = scaled(CLIMB * 1000 + 1).map((v, i) => v - scaled(CLIMB * 1000)[i])
+eq('and at the same speed', gap(vBefore, vAfter) < 1e-4, true)
+/*
+ * No kink anywhere else either: the largest change in speed from one
+ * millisecond to the next over the whole 3 s intro. A discontinuity would
+ * stand out by orders of magnitude rather than by a few percent.
+ */
+let kink = 0
+for (let ms = 1; ms <= 3000; ms++) {
+  const d = gap(
+    scaled(ms + 1).map((v, i) => v - scaled(ms)[i]),
+    scaled(ms).map((v, i) => v - scaled(ms - 1)[i])
+  )
+  kink = Math.max(kink, d)
+}
+eq('the camera never changes speed abruptly', kink < 1e-4, true)
+console.log(`  (worst change in speed over the intro: ${kink.toExponential(2)} per ms squared)`)
 
 section('--- the stack ---')
 
