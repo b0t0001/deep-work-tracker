@@ -12,8 +12,8 @@
  *    the nods (Whistler, the Sun Stone, the Voyager record, Metropolis, Hopper's
  *    windows), so this states a rule the designs were already following.
  * 2. **One camera.** Every scene uses `LENS` and drifts at most `DRIFT`, into the
- *    same `HAZE`, so they feel shot by the same drone; the warp flight is that
- *    camera flying on.
+ *    same `HAZE`, so they feel shot by the same drone; `match` pushes that
+ *    same camera into the next scene.
  * 3. **One finish**, applied by the host over every scene and transition:
  *    `FINISH`'s grain, vignette and glow. Scenes add none of their own.
  * 4. **The spectrum is accent, never ground.** Inside a scene, spectrum colours
