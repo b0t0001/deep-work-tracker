@@ -8,10 +8,11 @@
  *
  * The slide draws no data: the headline names the hours.
  *
- * Light is dots and strands, never a smooth wash: the sky glow and the moon's
- * halo are a fine stipple whose dot size carries the brightness, the clouds
- * and the water's sky reflection are stretched-noise strands, and the glade is
- * instanced dashes. The moon is the one solid thing, a lit body with maria.
+ * Light is dots and strands, never a smooth wash: the moon's halo is fine dots
+ * that thin out with distance, the clouds are stretched-noise strands and the
+ * glade is instanced dashes. The sky and water themselves are ground, not
+ * light, so they are smooth dark shades, as frame 09 reads; stippling them
+ * read as TV static. The moon is the one solid thing, pale with soft maria.
  *
  * Draw calls: the sky and water (one full-screen triangle), the glade (one
  * instanced draw), then a composite that caps the light right under each text
@@ -129,14 +130,12 @@ const SKY_FRAG = /* glsl */ `
     vec2 dm = p - uMoon;
     float rm = length(dm) / uMR;
     if (p.y >= uHor) {
-      // The sky: cobalt off the horizon, darkening upward, as stipple.
-      float glow = 0.62 * exp(-hy * 3.2) + 0.05 * (1.0 - hy);
-      vec3 sky = mix(cCobalt, mix(cCobalt, cLight, 0.22), exp(-hy * 14.0));
-      c += sky * stip(p, cell, glow, 0.0);
-      // The moon's halo: orange close in, pink further out, also as dots.
-      float halo = exp(-max(rm - 1.0, 0.0) * 1.5);
-      vec3 hc = mix(mix(cOrange, cYellow, 0.25), cPink, smoothstep(0.0, 2.5, rm - 1.0));
-      c += hc * stip(p + 0.5 * cell, cell, halo * 0.42, 7.0) * uLift;
+      // The sky is ground, not light: night overhead, a deep cobalt lift toward the horizon.
+      c = mix(cNight, cCobalt, 0.62 * pow(1.0 - hy, 2.2));
+      // The moon's halo is the sky's one light: fine dots, dense by the moon, thinning out.
+      float halo = exp(-max(rm - 1.0, 0.0) * 2.4) * smoothstep(3.0, 1.7, rm);
+      vec3 hc = mix(mix(cYellow, cOrange, 0.25), mix(cPink, cOrange, 0.4), smoothstep(0.0, 1.4, rm - 1.0));
+      c += hc * stip(p, cell, halo * 0.36, 7.0) * uLift;
       // Cloud strands lit from below, thick near the moon's height, warm near it.
       float band = exp(-pow((p.y - uHor - 0.26 * uRes.y) / (0.11 * uRes.y), 2.0));
       vec2 drift = vec2(uT * 4.0 * S, 0.0);
@@ -161,15 +160,15 @@ const SKY_FRAG = /* glsl */ `
       if (rm < 1.02) {
         vec2 q = dm / uMR;
         float t = q.y * 0.5 + 0.5;
-        vec3 m = mix(mix(cOrange, cPink, 0.28), cYellow, smoothstep(0.0, 0.55, t));
-        m = mix(m, mix(cYellow, cLight, 0.55), smoothstep(0.5, 1.0, t));
-        float mare = smoothstep(0.5, 0.72, fbm(q * 2.6 + vec2(3.1, 7.4)));
-        m = mix(m, mix(cOrange, cYellow, 0.4), mare * 0.5);
+        // Pale: yellow mixed toward light, a little warmer low down, soft orange maria.
+        vec3 m = mix(mix(cYellow, cLight, 0.3), mix(cYellow, cLight, 0.6), smoothstep(0.0, 1.0, t));
+        float mare = smoothstep(0.48, 0.74, fbm(q * 2.6 + vec2(3.1, 7.4)));
+        m = mix(m, mix(cOrange, cYellow, 0.55), mare * 0.38);
         m *= 0.93 + 0.07 * vn(q * 34.0);
         m *= 0.8 + 0.2 * sqrt(max(0.0, 1.0 - dot(q, q)));
         // Extinction: the low limb, through more air, is redder and dimmer.
         float low = exp(-(p.y - uHor) / (0.35 * uMR));
-        m = mix(m, mix(cOrange, cPink, 0.45) * 0.8, low * 0.55);
+        m = mix(m, mix(cOrange, cYellow, 0.4) * 0.9, low * 0.4);
         m *= 0.45 + 0.55 * uLift;
         c = mix(c, m, smoothstep(uMR + 0.8, uMR - 0.8, length(dm)));
       }
@@ -178,22 +177,13 @@ const SKY_FRAG = /* glsl */ `
       float top = uHor + (26.0 * fbm(vec2(p.x / (160.0 * S), 2.0)) * max(0.0, 1.0 - hx / 0.47) + 4.0) * S;
       if (hx < 0.47 + 0.004 && p.y < top) c = cNight * 0.7;
     } else {
-      // The water: the sky's glow and the halo come back as broken ripple strands.
+      // The water is ground too: a dark shade, a little cobalt at the horizon. The glade is its light.
       float d = (uHor - p.y) / max(uHor, 1.0);
-      float z = 1.0 / (d + 0.035);
-      float row = z * 7.0 + uT * 0.35;
-      float rip = vn(vec2(p.x / ((14.0 + 130.0 * d) * S), row));
-      float fib = vn(vec2(p.x / ((3.0 + 25.0 * d) * S), row * 3.1));
-      float dash = smoothstep(0.55, 0.8, rip) * (0.5 + 0.5 * fib);
-      float dx = (p.x - uMoon.x) / uRes.x;
-      float warm = exp(-dx * dx / (0.012 + 0.05 * d));
-      vec3 wc = mix(mix(cCobalt, cLight, 0.1), mix(cOrange, cPink, 0.4), warm * uLift);
-      c += wc * dash * (0.75 * exp(-d * 2.6) + 0.05) * (0.6 + 0.7 * warm * uLift);
-      // A slight cobalt deepening of the water itself, as stipple.
-      c += cCobalt * 0.5 * stip(p, cell, 0.22 * exp(-d * 1.5), 21.0);
+      c = mix(cNight, mix(cNight, cCobalt, 0.35), pow(1.0 - d, 2.5));
       // The headland's dark reflection.
       if (p.x / uRes.x < 0.47) c *= mix(0.55, 1.0, smoothstep(0.0, 0.06, d));
     }
+    c += (h21(p) - 0.5) / 255.0;
     gl_FragColor = vec4(c, 1.0);
   }
 `
@@ -218,7 +208,7 @@ const GLADE_VERT = /* glsl */ `
     float swell = 0.65 + 0.35 * sin(y / (11.0 * uS) * (0.2 + 0.8 * d) + uT * 1.6 + aP.x * 0.3);
     float core = 1.0 - 0.65 * abs(aF.y);
     float a = (0.03 + 1.5 * glint) * swell * core * (1.0 - 0.4 * d) * uLift;
-    vec3 col = aF.w < 0.68 ? cYellow : (aF.w < 0.86 ? cOrange : cPink);
+    vec3 col = aF.w < 0.6 ? cYellow : (aF.w < 0.9 ? mix(cYellow, cLight, 0.75) : cPink);
     vCol = mix(col, vec3(1.0), glint * glint * 0.4) * a;
     vUv = position.xy;
     vec2 at = vec2(x, y) + position.xy * vec2(w, h) * 0.5;
