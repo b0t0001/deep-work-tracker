@@ -23,7 +23,6 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
-  Color,
   CustomBlending,
   AdditiveBlending,
   InstancedBufferAttribute,
@@ -41,7 +40,7 @@ import {
   Vector4
 } from 'three'
 import { lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
-import { capFor } from '../contrast'
+import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
@@ -53,14 +52,10 @@ const FAR = 260
 const MID = 22
 const HAZE = 64000
 const LABEL_PX = 15
-/** The slide's text lines, measured each frame so the cap hugs the words. */
-const SELECTORS = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
+const SELECTORS = TEXT_LINES
 /** Back, the count and Next sit over the warmest, densest haze, so they are capped too. */
 const FOOT = '.wrapped__foot > *'
 const CAPPED = SELECTORS.length + 3
-
-/** A hex as the value a render target must hold to show it (targets hold display values). */
-const display = (hex: string): Color => new Color(hex).convertLinearToSRGB()
 
 const COMMON = /* glsl */ `
   uniform float uT, uPR, uScale, uN;
@@ -529,29 +524,10 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   const camera = new OrthographicCamera(0, width, height, 0, -1, 1)
 
   // ---- the text's own extent, so only the light right under the words is capped
-  const range = document.createRange()
   const measure = (): void => {
-    const pr = renderer.getPixelRatio()
-    const c = renderer.domElement.getBoundingClientRect()
-    const sx = c.width === 0 ? 0 : (width / c.width) * pr
-    const sy = c.height === 0 ? 0 : (height / c.height) * pr
-    const put = (i: number, r: DOMRect | null): void => {
-      if (r === null || sx === 0) rects[i].set(-1e4, -1e4, -1e4, -1e4)
-      else
-        rects[i].set(
-          (r.left - c.left) * sx,
-          (c.bottom - r.bottom) * sy,
-          (r.right - c.left) * sx,
-          (c.bottom - r.top) * sy
-        )
-    }
-    SELECTORS.forEach((sel, i) => {
-      const el = document.querySelector(sel)
-      if (el !== null) range.selectNodeContents(el)
-      put(i, el === null ? null : range.getBoundingClientRect())
-    })
     const feet = document.querySelectorAll(FOOT)
-    for (let k = 0; k < 3; k++) put(SELECTORS.length + k, feet[k]?.getBoundingClientRect() ?? null)
+    const foot = [0, 1, 2].map((k) => feet[k]?.getBoundingClientRect() ?? null)
+    placeRects(renderer, width, height, [...lineRects(), ...foot], rects)
   }
 
   /** Set by still(): everything at rest at once. */
