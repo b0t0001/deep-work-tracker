@@ -66,6 +66,12 @@ const INIT = `(() => {
    * taken after, so the difference is roughly the GPU's share of the frame.
    * getContext on a canvas that already has one returns that context.
    */
+  // every main-thread task over 50 ms, [start, duration]
+  S.long = [];
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) S.long.push([e.startTime, e.duration]); })
+      .observe({ type: 'longtask' });
+  } catch (e) {}
   const px = new Uint8Array(4);
   let g = null;
   const drain = (cv) => {
@@ -312,9 +318,11 @@ export async function runStory(
       scene: boolean
       draws: [number, number, boolean, number | null][]
       marks: [number, boolean][]
+      long: [number, number][]
     }>(`
       return { scene: !!$('.wrapped canvas') && !!$('.wrapped__stage.has-scene'),
-        draws: S.draws.filter((d) => d[0] >= S.press), marks: S.marks.filter((m) => m[0] >= S.press) };
+        draws: S.draws.filter((d) => d[0] >= S.press), marks: S.marks.filter((m) => m[0] >= S.press),
+        long: S.long.filter((e) => e[0] >= S.press) };
     `)
     const fallback = errors.filter((e) => e.includes('wrapped: scene'))
     if (!st.scene) failures.push('no scene on the stage')
@@ -436,6 +444,7 @@ export async function runStory(
       `  ${String(index).padStart(2)} ${info.id.padEnd(12)} cpu ${cpu ? `${cpu.median}/${cpu.p95} ms` : '-'}` +
         `  synced ${cpu ? `${cpu.syncedMedian}/${cpu.syncedP95} ms` : '-'}` +
         `  first frame ${hitch?.firstSceneFrameMs ?? '-'} ms (longest ${hitch?.longestDrawMs ?? '-'})` +
+        `  longtask ${Math.round(Math.max(0, ...st.long.map((e) => e[1])))} ms` +
         `  ground ${groundRgb?.join(',') ?? 'paper'}  contrast ${c || 'exempt'}  ${failures.length ? 'FAIL ' + failures.join('; ') : 'ok'}`
     )
   }
@@ -487,6 +496,7 @@ export async function runStory(
     const settle = (): Promise<unknown> => page(`await wait(1500)`)
     await settle()
     const before = await read()
+    const longFrom = await page<number>(`return S.long.length`)
     const heapMB: number[] = []
     for (let trip = 0; trip < opts.trips; trip += 1) {
       if (trip > 0 && trip % 5 === 0) {
@@ -518,6 +528,10 @@ export async function runStory(
       trailingErrors: errors.length
     }
     console.log('  leak', JSON.stringify(leak))
+    const tripLong = await page<number[]>(`return S.long.slice(${longFrom}).map((e) => e[1])`)
+    console.log(
+      `  longest task during trips (every slide revisited): ${Math.round(Math.max(0, ...tripLong))} ms`
+    )
     if (errors.length) console.log('  errors during trips:', errors.slice(0, 5))
   }
 

@@ -54,6 +54,11 @@ export interface SceneContext {
    * can keep its busiest part away from it. Text must hold 4.5:1 over it.
    */
   textBox: { left: number; top: number; right: number; bottom: number }
+  /**
+   * Ask for one still frame: for a scene whose picture lands after `still()`
+   * under reduced motion, where no loop is running to draw it.
+   */
+  redraw?: () => void
 }
 
 export interface WrappedScene {
@@ -103,6 +108,8 @@ export type TransitionFactory = (context: {
 export interface SceneModule {
   default: SceneFactory
   transitionIn?: string
+  /** Start expensive work at the stage's device size before the slide is reached. */
+  prepare?: (width: number, height: number) => void
 }
 
 const sceneModules = import.meta.glob<SceneModule>('./scenes/*.ts')
@@ -117,6 +124,13 @@ export async function loadScene(slide: Slide, unitKey?: string): Promise<SceneMo
     if (load) return load()
   }
   return null
+}
+
+/** Scenes slow enough to build that they start when Wrapped opens: course's scroll. */
+const PREPARED = ['course']
+export function prepareScenes(width: number, height: number): void {
+  for (const name of PREPARED)
+    void sceneModules[`./scenes/${name}.ts`]?.().then((m) => m.prepare?.(width, height))
 }
 
 /** A transition by name, falling back to `match`, then to none (a cut). */

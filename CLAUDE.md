@@ -1343,10 +1343,16 @@ for the picture to drift from the approved still. It runs inside one function
 with `Math` shadowed locally, so its `Math.random` draws from its own seeded
 PRNG and the global is never touched; eslint skips it and `gen.d.ts` types
 it. The A1 recolour and depth bands are pure in
-`shared/wrappedScenes/course.ts` (`wrapped-course-check`). Generated and
-parsed into `Path2D`s once per run, rasterised onto four layers (water, far,
-middle, near) at device size, capped at 2560 px, again on resize after
-200 ms - never per frame. Laid in far to near over 2.3 s; then two mist bands
+`shared/wrappedScenes/course.ts` (`wrapped-course-check`). **All of it runs
+in a worker** (`scenes/shanshui/worker.ts`): generating took ~0.9 s and
+rasterising ~0.9 s, and on the main thread that one task froze the ink
+transition. The worker is started when Wrapped opens (`SceneModule.prepare`,
+called by the Stage at its size), parses once per run, and answers a size
+with four premultiplied layers (water, far, middle, near), capped at
+2560 px; the last size is cached, so a revisit costs four texture uploads,
+one a frame. Until they land the slide is paper and the text still comes at
+`introMs`; under reduced motion the scene asks for a redraw (`ctx.redraw`)
+when they do. Laid in far to near over 2.3 s; then two mist bands
 drift across the ridge feet and the water shimmers.
 
 **Verifying a scene without the preview: the shoot harness.**
