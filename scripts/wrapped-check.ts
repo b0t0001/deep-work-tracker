@@ -13,7 +13,7 @@
  * read back out of the implementation - a table copied from the code only
  * proves it still does what it did. Always exits 0; a failure is a line.
  */
-import { buildWrapped, ringWidths, wrappedYear, yearlyHours } from '../src/shared/wrapped'
+import { buildWrapped, wrappedYear, yearlyHours } from '../src/shared/wrapped'
 import type { SessionRow } from '../src/shared/analytics'
 import {
   CLIMB,
@@ -266,11 +266,9 @@ eq('and a closing slide', by.get('closing')?.caption, 'That was 2026.')
 
 /* ------------------------------------------------------------- the stem --
  *
- * The years slide is a trunk in cross-section, one growth ring a year, and
- * the ring's **width** is that year's hours. The headline is therefore read
- * straight off the picture, so the two must not be able to drift apart: the
- * scene sizes its rings from `ringWidths` over the same `yearlyHours` the
- * sentence is written from, and that relationship is what is asserted here.
+ * The years slide's headline is written from `yearlyHours`; the fall's bands
+ * are sized from `yearShares` over the same figures (asserted in
+ * `wrapped-years-check.ts`).
  */
 section('--- the stem, one ring a year ---')
 
@@ -311,50 +309,6 @@ eq(
     2026
   ).some((s) => s.id === 'years'),
   false
-)
-
-/*
- * The real history, worked out by hand: 229 + 546 + 1,070 + 1,007 = 2,852 h,
- * and 1,007 / 229 = 4.397, which is the `4.4x` the slide states. The widths
- * must be those hours over that total and nothing else - a minimum width, or
- * a square root to "balance" the picture, would make the ring the headline
- * is about stop meaning the number printed beside it.
- */
-const stem = ringWidths([229, 546, 1070, 1007])
-eq('the rings fill the radius between them', Number(stem.reduce((a, b) => a + b, 0).toFixed(9)), 1)
-eq(
-  "each ring is its year's share of the hours",
-  stem.map((x) => Number((x * 2852).toFixed(6))),
-  [229, 546, 1070, 1007]
-)
-eq(
-  'so the outermost over the innermost is the headline',
-  Number((stem[3] / stem[0]).toFixed(1)),
-  4.4
-)
-eq('a year that fell back is drawn narrower, never smoothed', stem[3] < stem[2], true)
-eq('and nothing is propped up to a minimum', ringWidths([10, 0, 90])[1], 0)
-eq('a history with no hours at all divides the radius evenly', ringWidths([0, 0]), [0.5, 0.5])
-eq('and an empty one has no rings', ringWidths([]), [])
-/*
- * The scene draws a boundary as an explicit line rather than as the edge
- * between two tones, so what it puts on screen is the running total of the
- * shares - and that is now measurable. Off a 1600x900 capture, averaged over
- * 14 rays, each width is within 0.23% of its share and no single ray is more
- * than 1.9% out; the old bark edge measured about 6% under its uniform and
- * inverted the down year at two angles.
- */
-eq(
-  'the lines are drawn at the running totals, the last of them the outer edge',
-  stem.map((_, i) =>
-    Number(
-      stem
-        .slice(0, i + 1)
-        .reduce((a, b) => a + b, 0)
-        .toFixed(4)
-    )
-  ),
-  [0.0803, 0.2717, 0.6469, 1]
 )
 
 // ------------------------------------------- what it refuses to say -------

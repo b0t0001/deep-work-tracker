@@ -66,7 +66,8 @@ import {
 } from 'three'
 import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
-import { ringWidths, yearlyHours } from '@shared/wrapped'
+import { yearlyHours } from '@shared/wrapped'
+import { yearShares as ringWidths } from '@shared/wrappedScenes/years'
 import type { SceneContext, WrappedScene } from '../scene'
 
 /** The stem is grown over this long, and the text waits for it. */

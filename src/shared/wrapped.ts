@@ -79,24 +79,6 @@ export function yearlyHours(all: readonly SessionRow[], year: number): Array<[nu
   return out
 }
 
-/**
- * Each year's share of the stem's radius: one growth ring per year, its
- * **width** proportional to that year's hours.
- *
- * Width, not area. The outer rings enclose far more wood simply because the
- * circumference is larger, and that is how a real stem works - so the ratio
- * the slide's headline states is the ratio of two widths, read straight off
- * the picture. Nothing is given a minimum: a lean year really does lay down a
- * narrow ring, and propping it up would be the picture lying about the number
- * printed beside it.
- */
-export function ringWidths(hours: readonly number[]): number[] {
-  let total = 0
-  for (const x of hours) total += Math.max(0, x)
-  if (total <= 0) return hours.map(() => (hours.length === 0 ? 0 : 1 / hours.length))
-  return hours.map((x) => Math.max(0, x) / total)
-}
-
 export interface SlideRow {
   label: string
   value: string
