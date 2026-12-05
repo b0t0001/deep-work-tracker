@@ -10,6 +10,9 @@
 import {
   BIG_AT,
   FRONTS,
+  RING0,
+  BIG_LIFE,
+  fade,
   N,
   SMALL_AT,
   SMALL_STEP,
@@ -51,11 +54,13 @@ ok(
 )
 ok(
   'eleven small drops at 1.9 s + i * 0.16 s',
-  s0.slice(1, 12).every((s, i) => Math.abs(s[2] - (SMALL_AT + i * SMALL_STEP)) < 1e-5 && s[3] === 0)
+  s0
+    .slice(RING0, RING0 + 11)
+    .every((s, i) => Math.abs(s[2] - (SMALL_AT + i * SMALL_STEP)) < 1e-5 && s[3] === 0)
 )
 ok(
   'the rest empty',
-  s0.slice(12).every((s) => s[2] === -1)
+  [...s0.slice(1, RING0), ...s0.slice(RING0 + 11)].every((s) => s[2] === -1)
 )
 ok('first big after January in 6-9 s', pond.nextBig >= BIG_AT + 6 && pond.nextBig <= BIG_AT + 9)
 
@@ -64,15 +69,20 @@ const times: number[] = []
 const bigs: number[] = []
 const wr = seeded(3)
 const watch = newPond(wr, ASPECT)
+const seen = new Set<string>()
+for (let i = 0; i < N; i++) seen.add(`${i}:${watch.drops[i * 4 + 2]}`)
 for (let t = 0; t <= 40; t += 1 / 60) {
-  const before = watch.slot
   advance(watch, t, wr, ASPECT)
-  for (let s = before; s !== watch.slot; s = s + 1 >= N ? 1 : s + 1) {
-    const at = watch.drops[s * 4 + 2]
-    if (watch.drops[s * 4 + 3] === -1) times.push(at)
+  for (let i = 0; i < N; i++) {
+    const at = watch.drops[i * 4 + 2]
+    if (seen.has(`${i}:${at}`)) continue
+    seen.add(`${i}:${at}`)
+    if (watch.drops[i * 4 + 3] === -1) times.push(at)
     else bigs.push(at)
   }
 }
+times.sort((x, y) => x - y)
+bigs.sort((x, y) => x - y)
 const gaps = times.slice(1).map((t, i) => t - times[i])
 ok('drizzle starts at 4.6 s', Math.abs(times[0] - 4.6) < 1e-6, String(times[0]))
 ok(
@@ -85,7 +95,7 @@ ok(
   'a big drop every 6-9 s',
   bigs.length >= 4 && bigGaps.every((g) => g >= 6 - 1e-6 && g <= 9 + 1e-6)
 )
-ok('slot 0 is never recycled', watch.drops[2] === Math.fround(BIG_AT) && watch.drops[3] === 1)
+ok('big drops never land in the drizzle ring', bigs.length > 0 && watch.bigSlot < RING0)
 
 // nearQ: always the near water, never past the screen rows it was drawn from.
 const nr = seeded(11)
@@ -129,6 +139,51 @@ ok(
   'fronts newest first (smallest radius first)',
   fr.every((r, j) => j === 0 || r >= fr[j - 1])
 )
+
+// Continuity: nothing vanishes in one frame. The user saw the pond "reset every
+// like 30 seconds" - January leaving the fronts snapped the specks home, and the
+// drizzle recycled big drops mid-wave. Run two minutes at 60 fps and check every
+// drop that stops being uploaded, and every front that leaves, was already gone.
+{
+  const cont = newPond(seeded(11), ASPECT)
+  const cr = seeded(12)
+  const o = packed()
+  let prevAmp = new Map<number, number>()
+  let prevFront = new Map<number, number>()
+  let worstDrop = 0
+  let worstFront = 0
+  for (let f = 0; f < 120 * 60; f++) {
+    const t = f / 60
+    advance(cont, t, cr, ASPECT)
+    pack(cont, t, o)
+    const amp = new Map<number, number>()
+    for (let i = 0; i < o.n; i++) {
+      // a drop's identity: where it fell and when (front radius / speed is its age)
+      const key = o.d[i * 4] * 1e4 + o.d[i * 4 + 1]
+      amp.set(key, o.d[i * 4 + 3] * o.p[i * 4 + 1])
+    }
+    for (const [k, v] of prevAmp) if (!amp.has(k)) worstDrop = Math.max(worstDrop, v)
+    const front = new Map<number, number>()
+    for (let j = 0; j < o.nf; j++) front.set(o.f[j * 4] * 1e4 + o.f[j * 4 + 1], o.fl[j])
+    for (const [k, v] of prevFront) if (!front.has(k)) worstFront = Math.max(worstFront, v)
+    prevAmp = amp
+    prevFront = front
+  }
+  ok(
+    'no ripple is cut off visibly (amp * k under 0.002 when it leaves)',
+    worstDrop < 0.002,
+    worstDrop.toFixed(5)
+  )
+  ok(
+    'no front leaves while it still shoves (under 2% left)',
+    worstFront < 0.02,
+    worstFront.toFixed(4)
+  )
+  ok(
+    'fade is 1 early and 0 at the end of a life',
+    fade(0, BIG_LIFE) === 1 && fade(BIG_LIFE, BIG_LIFE) === 0
+  )
+}
 
 console.log(failed === 0 ? 'all passed' : `${failed} failed`)
 if (failed > 0) process.exit(1)

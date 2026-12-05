@@ -19,6 +19,25 @@ export const BIG_AT = 4.6
 export const RAIN_AT = 4.6
 /** How many big fronts the shader can shove specks with and erase ripples behind. */
 export const FRONTS = 4
+/**
+ * Seconds each kind of drop lives, ending on a smooth fade rather than a cut.
+ * Nothing in the pond may vanish in one frame: the user saw the scene
+ * "noticeably reset every like 30 seconds" when January dropped out of the
+ * four fronts (the specks it had shoved snapped home) and when a big drop's
+ * slot was recycled by the drizzle. A big drop's life is shorter than the
+ * shortest gap that could push it out of the fronts (FRONTS x 6 s), and the
+ * drizzle ring wraps slower than a raindrop lives.
+ */
+export const RAIN_LIFE = 3.5
+export const SMALL_LIFE = 5
+export const BIG_LIFE = 22
+/** Slots 0..FRONTS-1 hold the big drops, in turn; the rest are the drizzle ring. */
+export const RING0 = FRONTS
+/** 1 for most of a life, easing to exactly 0 at its end. */
+export function fade(age: number, life: number): number {
+  const x = Math.min(1, Math.max(0, (age - 0.6 * life) / (0.4 * life)))
+  return 1 - x * x * (3 - 2 * x)
+}
 
 export type Rand = () => number
 
@@ -46,6 +65,7 @@ export function anyQ(rand: Rand, aspect: number): [number, number] {
 export interface Pond {
   drops: Float32Array
   slot: number
+  bigSlot: number
   next: number
   nextBig: number
 }
@@ -56,23 +76,29 @@ export function newPond(rand: Rand, aspect: number): Pond {
   drops.set([big[0], big[1], BIG_AT, 1], 0)
   for (let i = 0; i < 11; i++) {
     const q = anyQ(rand, aspect)
-    drops.set([q[0], q[1], SMALL_AT + i * SMALL_STEP, 0], (i + 1) * 4)
+    drops.set([q[0], q[1], SMALL_AT + i * SMALL_STEP, 0], (RING0 + i) * 4)
   }
-  return { drops, slot: 12, next: RAIN_AT, nextBig: BIG_AT + between(rand, 6, 9) }
+  return {
+    drops,
+    slot: RING0 + 11,
+    bigSlot: 1,
+    next: RAIN_AT,
+    nextBig: BIG_AT + between(rand, 6, 9)
+  }
 }
 
 /** Schedule every drop due by `t` seconds: drizzle with no lull, a big one every 6-9 s. */
 export function advance(pond: Pond, t: number, rand: Rand, aspect: number): void {
-  const put = (q: [number, number], at: number, b: number): void => {
-    pond.drops.set([q[0], q[1], at, b], pond.slot * 4)
-    pond.slot = pond.slot + 1 >= N ? 1 : pond.slot + 1
-  }
   while (t > pond.next) {
-    put(anyQ(rand, aspect), pond.next, -1)
+    const q = anyQ(rand, aspect)
+    pond.drops.set([q[0], q[1], pond.next, -1], pond.slot * 4)
+    pond.slot = pond.slot + 1 >= N ? RING0 : pond.slot + 1
     pond.next += between(rand, 0.04, 0.13)
   }
   while (t > pond.nextBig) {
-    put(nearQ(rand, aspect), pond.nextBig, 0.75)
+    const q = nearQ(rand, aspect)
+    pond.drops.set([q[0], q[1], pond.nextBig, 0.75], pond.bigSlot * 4)
+    pond.bigSlot = (pond.bigSlot + 1) % FRONTS
     pond.nextBig += between(rand, 6, 9)
   }
 }
@@ -87,6 +113,8 @@ export interface Packed {
   e: Float32Array
   /** fronts: x, y, radius, half-width */
   f: Float32Array
+  /** per front, how much of its shove is left: 1, fading to 0 at the end of its life */
+  fl: Float32Array
   /** craters: x, y, depth, 1/r^2 */
   b: Float32Array
   n: number
@@ -101,6 +129,7 @@ export function packed(): Packed {
     p: new Float32Array(N * 4),
     e: new Float32Array(N * 4),
     f: new Float32Array(FRONTS * 4),
+    fl: new Float32Array(FRONTS),
     b: new Float32Array(FRONTS * 4),
     n: 0,
     nf: 0,
@@ -117,7 +146,7 @@ export function pack(pond: Pond, t: number, out: Packed): void {
   const fronts: [number, number][] = []
   for (let i = 0; i < N; i++) {
     const t0 = D[i * 4 + 2]
-    if (D[i * 4 + 3] > 0.5 && t0 >= 0 && t > t0) fronts.push([t0, i])
+    if (D[i * 4 + 3] > 0.5 && t0 >= 0 && t > t0 && t - t0 < BIG_LIFE) fronts.push([t0, i])
   }
   fronts.sort((a, c) => c[0] - a[0])
   fronts.length = Math.min(fronts.length, FRONTS)
@@ -127,6 +156,7 @@ export function pack(pond: Pond, t: number, out: Packed): void {
       [D[i * 4], D[i * 4 + 1], mix(0.34, 0.46, b) * (t - t0), 0.5 * mix(0.045, 0.32, b)],
       j * 4
     )
+    out.fl[j] = fade(t - t0, BIG_LIFE)
   })
   out.nf = fronts.length
   let n = 0
@@ -141,8 +171,12 @@ export function pack(pond: Pond, t: number, out: Packed): void {
     const rain = D[i * 4 + 3] < 0
     const b = Math.max(0, D[i * 4 + 3])
     const k = rain ? 75 : mix(60, 34, b)
+    const life = rain ? RAIN_LIFE : b > 0.5 ? BIG_LIFE : SMALL_LIFE
+    if (age >= life) continue
     const amp =
-      (rain ? 0.006 : mix(0.01, 0.045, b)) * Math.exp(-age * (rain ? 1.9 : mix(1.1, 0.2, b)))
+      (rain ? 0.006 : mix(0.01, 0.045, b)) *
+      Math.exp(-age * (rain ? 1.9 : mix(1.1, 0.2, b))) *
+      fade(age, life)
     if (b > 0.5 && nb < FRONTS && age < 1.2) {
       out.b.set(
         [D[i * 4], D[i * 4 + 1], -0.1 * b * Math.exp(-age * 4.5), 1 / (0.09 * 0.09)],

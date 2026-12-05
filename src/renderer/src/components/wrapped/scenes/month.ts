@@ -66,7 +66,7 @@ const FRAG = /* glsl */ `
 uniform vec2 uRes;uniform float uT;uniform float uZoom;
 uniform vec4 uD[${N}];uniform vec4 uP[${N}];uniform int uN;
 uniform vec4 uB[${FRONTS}];uniform int uNB;uniform vec2 uShake;
-uniform vec4 uE[${N}];uniform vec4 uF[${FRONTS}];uniform int uNF;
+uniform vec4 uE[${N}];uniform vec4 uF[${FRONTS}];uniform float uFL[${FRONTS}];uniform int uNF;
 uniform vec4 uRect[${TEXT_LINES.length}];
 vec2 shove(vec2 q){
   vec2 d=vec2(0.);
@@ -75,7 +75,7 @@ vec2 shove(vec2 q){
     vec4 f=uF[j];vec2 v=q-f.xy;float r=max(length(v),1e-3);
     float s=max(f.z-r,0.);
     // a kick as the front passes, then coasting that slows under drag, then a slow settle
-    d+=v/r*0.9*exp(-r*1.1)*(0.2*smoothstep(0.,0.06,s)+1.-exp(-s*1.3))*exp(-s*0.12);
+    d+=uFL[j]*v/r*0.9*exp(-r*1.1)*(0.2*smoothstep(0.,0.06,s)+1.-exp(-s*1.3))*exp(-s*0.12);
   }
   return d;
 }
@@ -178,6 +178,7 @@ const month: SceneFactory = (ctx) => {
     uShake: { value: new Vector2() },
     uE: { value: out.e },
     uF: { value: out.f },
+    uFL: { value: out.fl },
     uNF: { value: 0 },
     uRect: { value: rects }
   }
