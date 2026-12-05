@@ -63,6 +63,7 @@ eq('storm: a year with no hours still draws a storm', stormScale(0), 1)
 eq('storm: one month of work draws the average storm', stormScale(1), 1)
 eq('storm: a peak four times the average is capped', stormScale(4), 2.6)
 eq('storm: the lift carries through between', stormScale(1.8), 1.8)
+eq('storm: NaN draws the average storm, never NaN', stormScale(NaN), 1)
 
 console.log(failed === 0 ? 'all passed' : `${failed} failed`)
 if (failed > 0) process.exit(1)
