@@ -47,6 +47,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  DoubleSide,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   Mesh,
@@ -101,7 +102,7 @@ const TOP_UNIT = 7.0
  */
 const PUFFS_UNIT = 760
 const PUFFS_MAX = 2000
-const RAIN_PER = 1500
+const RAIN_PER = 1150
 const BOLT_SEGS = 220
 
 const FIRST_STRIKE_MS = 820
@@ -321,6 +322,15 @@ vec4 strand(vec3 a3, vec3 b3, vec2 corner, float halfPx, out float ok) {
   vec2 t = b - a;
   float len = max(length(t), 1e-3);
   vec2 n = vec2(-t.y, t.x) / len;
+  /*
+   * Square caps: the bolt's segments butt end to end, and plain rectangles leave a
+   * wedge of nothing on the outside of every bend, which reads as a dashed line.
+   * Half a width at each end is enough to overlap. A lone rain strand grows by the
+   * same 2px, which is nothing against its length.
+   */
+  vec2 ext = (t / len) * halfPx;
+  a -= ext;
+  b += ext;
   vec2 lo = min(a, b) - halfPx;
   vec2 hi = max(a, b) + halfPx;
   ok = (hi.x < -4.0 || lo.x > uRes.x + 4.0 || hi.y < -4.0 || lo.y > uRes.y + 4.0) ? 0.0 : 1.0;
@@ -422,7 +432,8 @@ varying vec2 vUv;
 varying vec3 vCol;
 void main() {
   // A hard core with a two-pixel edge. No gradient round it: a halo is forbidden here.
-  float e = smoothstep(1.0, 0.5, abs(vUv.x)) * smoothstep(1.0, 0.86, abs(vUv.y));
+  // No taper along the length: segments butt end to end, and fading their ends dashes the channel.
+  float e = smoothstep(1.0, 0.5, abs(vUv.x));
   gl_FragColor = vec4(vCol * e, 1.0);
 }
 `
@@ -545,8 +556,9 @@ const month: SceneFactory = (ctx) => {
     }
     for (let i = 0; i < RAIN_PER; i++) {
       const k = l * RAIN_PER + i
-      // Triangular toward the middle: the curtain is thickest under the core.
-      const x = ((rnd() + rnd() + rnd()) / 1.5 - 1) * HALF * 0.82
+      // Gently toward the middle: thickest under the core, but flat enough that the
+      // additive pile never clips to white.
+      const x = (rnd() + rnd() - 1) * HALF * 0.95
       rA.set([x, (rnd() * 2 - 1) * HALF * DEPTH * 0.8, rnd(), 0.4 + 1.7 * rnd()], k * 4)
       rB.set([rnd(), 2.4 + 1.6 * rnd(), 0.18 + 0.82 * Math.pow(rnd(), 1.3), 0], k * 4)
       aRainL[k] = l
@@ -647,7 +659,7 @@ const month: SceneFactory = (ctx) => {
     cHorizon: { value: blend(P.cobalt, P.light, 0.22) },
     // The resting mass: cobalt pulled well toward the light, so it is slate and not neon.
     cCloud: { value: blend(P.cobalt, P.light, 0.52).multiplyScalar(0.125) },
-    cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(1.15) },
+    cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(0.42) },
     cFlash: { value: blend(P.yellow, P.light, 0.42).multiplyScalar(0.09) },
     cBolt: { value: blend(P.yellow, P.light, 0.3) },
     cCore: { value: display(P.light) }
@@ -660,6 +672,9 @@ const month: SceneFactory = (ctx) => {
       fragmentShader,
       depthTest: false,
       depthWrite: false,
+      // Every mesh here is a flat screen-space billboard, so facing is meaningless -
+      // and strand() winds its quad clockwise in NDC, which FrontSide culls outright.
+      side: DoubleSide,
       ...(additive ? { transparent: true, blending: AdditiveBlending } : {})
     })
 
