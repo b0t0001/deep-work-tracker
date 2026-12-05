@@ -4,10 +4,11 @@
  *   npx esbuild scripts/wrapped-month-check.ts --bundle --platform=node --format=esm --outfile=out/checks/month.mjs
  *   node out/checks/month.mjs
  *
- * Covers a full year, an empty chart, a year of zeros, a one-month year and the
- * lift of the peak over the average month. Exits 1 on any failure.
+ * Covers a full year, an empty chart, a year of zeros, a one-month year, the
+ * lift of the peak over the average month, and the two lifts the scene has to
+ * draw a storm for anyway. Exits 1 on any failure.
  */
-import { hoursLabel, monthPlan } from '../src/shared/wrappedScenes/month'
+import { hoursLabel, monthPlan, stormScale } from '../src/shared/wrappedScenes/month'
 import type { ChartBar } from '../src/shared/wrapped'
 
 let failed = 0
@@ -38,6 +39,7 @@ eq('empty: no peak', empty.peak, -1)
 eq('empty: no figure', empty.figure, '')
 
 const zeros = monthPlan(year([]))
+eq('zeros: no peak', zeros.peak, -1)
 eq('zeros: no peak even if flagged', monthPlan(year([], 3)).peak, -1)
 eq('zeros: no figure', zeros.figure, '')
 
@@ -54,6 +56,13 @@ eq(
   monthPlan(year([10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10])).lift,
   1
 )
+
+// The scene's one data-driven branch: a year with no hours and a year with one
+// month of work must both still raise the storm an average month would.
+eq('storm: a year with no hours still draws a storm', stormScale(0), 1)
+eq('storm: one month of work draws the average storm', stormScale(1), 1)
+eq('storm: a peak four times the average is capped', stormScale(4), 2.6)
+eq('storm: the lift carries through between', stormScale(1.8), 1.8)
 
 console.log(failed === 0 ? 'all passed' : `${failed} failed`)
 if (failed > 0) process.exit(1)

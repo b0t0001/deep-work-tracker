@@ -59,7 +59,7 @@ import {
   Vector4,
   WebGLRenderTarget
 } from 'three'
-import { monthPlan } from '@shared/wrappedScenes/month'
+import { monthPlan, stormScale } from '@shared/wrappedScenes/month'
 import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
@@ -108,18 +108,6 @@ const BOLT_SEGS = 220
 const FIRST_STRIKE_MS = 820
 const GAP_MS = 1380
 const STRIKE_LIFE_MS = 560
-
-/**
- * How far under `capFor`'s own cap the flash is held behind a line.
- *
- * Every other scene keeps its art clear of the words and caps as a safety net;
- * a storm fills the frame, so here the cap is the only thing holding the
- * contrast and a flash reaches it on real pixels. The margin covers the sRGB
- * toe on a saturated channel, which a single scale reads a little optimistically
- * - the same allowance `years` makes, and it only darkens what is already
- * behind a letter.
- */
-const CAP_MARGIN = 0.82
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
 const smooth = (x: number): number => {
@@ -184,7 +172,7 @@ const CLIP_VERT = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }'
 const SKY_FRAG = /* glsl */ `
 precision highp float;
 uniform vec2 uRes;
-uniform float uS, uHor, uLift, uFlash, uFlashX;
+uniform float uS, uHor, uHorizonIn, uFlash, uFlashX;
 uniform vec3 cNight, cCobalt, cHorizon, cFlash;
 float h21(vec2 p) {
   uvec2 v = uvec2(ivec2(floor(p)) + 65536);
@@ -221,7 +209,7 @@ void main() {
   if (p.y >= uHor) {
     // The sky is ground: night overhead, the faintest cobalt lift at the horizon.
     float hy = (p.y - uHor) / max(uRes.y - uHor, 1.0);
-    c = mix(cNight, mix(cNight, cCobalt, 0.35), pow(1.0 - hy, 3.4));
+    c = mix(cNight, cCobalt, 0.35 * pow(1.0 - hy, 3.4));
     /*
      * The distant masses: scenery. Two octaves of noise give whatever number of
      * lumps composes well across the frame - never eleven, never in order, never
@@ -236,15 +224,26 @@ void main() {
        * read as confetti across the bottom of the frame.
        */
       float d = (top - p.y) / max(top - uHor, 1.0);
-      float v = 0.17 * smoothstep(0.0, 0.5, d) * (0.3 + 0.7 * (1.0 - d)) * uLift;
+      /*
+       * The band's light has to reach zero at its base as well as its top. It
+       * ended on 0.3 of full at the horizon, and the horizon is a straight line
+       * across every column - which drew the band's bottom as a ruled edge.
+       */
+      float band = smoothstep(0.0, 0.5, d) * smoothstep(1.0, 0.82, d);
+      float v = 0.17 * band * (0.3 + 0.7 * (1.0 - d)) * uHorizonIn;
       float near = exp(-abs(p.x - uFlashX) / (0.5 * uRes.x));
       vec3 hc = mix(cHorizon, cFlash, 0.7 * uFlash * near);
-      c += hc * (v + 0.28 * uFlash * near * smoothstep(0.0, 0.5, d));
+      c += hc * (v + 0.28 * uFlash * near * band);
     }
   } else {
     // The ground: a dark shade, with a strike's light on it as dots, never a wash.
     float d = (uHor - p.y) / max(uHor, 1.0);
-    c = mix(cNight, mix(cNight, cCobalt, 0.22), pow(1.0 - d, 2.6));
+    /*
+     * The same cobalt at the join as the sky's, or the two shades meet in a step
+     * one pixel tall and 2,375 columns wide - which reads as the edge of a
+     * rectangle laid over the picture, the one line a sky never has.
+     */
+    c = mix(cNight, cCobalt, 0.35 * pow(1.0 - d, 2.6));
     float near = exp(-abs(p.x - uFlashX) / (0.42 * uRes.x)) * exp(-d * 2.6);
     c += cFlash * stip(p, cell * 1.3, 0.18 * uFlash * near, 29.0);
   }
@@ -401,7 +400,7 @@ void main() {
 const BOLT_VERT = /* glsl */ `
 ${PROJECT}
 ${STRAND}
-uniform float uBoltAge, uBoltLight, uBoltZ, uBoltX, uBase;
+uniform float uBoltAge, uBoltLight, uBoltZ, uBoltX, uBase, uIn;
 uniform vec3 cBolt, cCore;
 attribute vec4 bA; // x0, y0, x1, y1 within the mass
 attribute vec4 bB; // z, width, start time (ms), generation
@@ -420,13 +419,28 @@ void main() {
    * drawn as a strand and never as a halo.
    */
   float out_ = smoothstep(uBase * 2.6, uBase * 0.6, 0.5 * (bA.y + bA.w));
-  float vis = mix(0.46, 1.0, out_);
+  float vis = mix(0.55, 1.0, out_);
   // Never under 2px: see the note on the rain's width. A channel 3px wide drawn
   // with a soft edge is a channel nobody sees.
   float hwT = uF * bB.y * 0.05 / max(z, 0.3);
   float hw = clamp(hwT, 2.0, 13.0);
-  vCol = mix(cBolt, cCore, 0.45 + 0.55 * out_)
-    * on * vis * (2.6 - 0.45 * bB.w) * clamp(hwT / hw, 0.55, 1.0);
+  /*
+   * A channel at one flat value reads as a drawn vector rather than as light, so
+   * the brightness undulates down the run. It rides on the segment's own start
+   * time, which climbs monotonically from the top, so neighbours stay close: a
+   * per-segment random beaded the chain, and fading a segment's ends - the other
+   * obvious place to put variation - dashes it.
+   */
+  float flick = 0.72 + 0.28 * (0.5 + 0.5 * sin(bB.z * 0.17));
+  /*
+   * Yellow-hot, not white-flat. The slide's headline is yellow because
+   * lightning is, so the channel has to keep the hue: it leans on the near-white
+   * core only low in its run, and the gain stays near 1 so the blue channel is
+   * never driven to clipping with the other two. At 2.6x every segment below the
+   * cloud base saturated all three, which is the flat patch the dots rule bans.
+   */
+  vCol = mix(cBolt, cCore, 0.05 + 0.2 * out_)
+    * on * vis * uIn * flick * (1.15 - 0.2 * bB.w) * clamp(hwT / hw, 0.55, 1.0);
   float ok;
   vec4 at = strand(a3, b3, position.xy, hw, ok);
   if (ok < 0.5) { ${OFF_SCREEN} }
@@ -508,14 +522,10 @@ const month: SceneFactory = (ctx) => {
   let height = Math.max(1, ctx.height)
   const pr = (): number => renderer.getPixelRatio()
 
-  /*
-   * The only figure the picture uses, and the only one it may. `lift` of 0 (a
-   * year with no hours) and of 1 (one month of work) both draw a storm - the
-   * one an average month would raise. Above that the tower and the mass in it
-   * grow together, so the shape says what the caption says.
-   */
+  // The only figure the picture uses, and the only one it may. `stormScale` is
+  // shared so the lift-of-0 and lift-of-1 guards can be pinned without a context.
   const plan = monthPlan(ctx.slide.chart?.kind === 'bars' ? ctx.slide.chart.bars : undefined)
-  const L = Math.min(2.6, Math.max(1, plan.lift > 0 ? plan.lift : 1))
+  const L = stormScale(plan.lift)
   const TOP = BASE + TOP_UNIT * L
   const PUFFS = Math.min(PUFFS_MAX, Math.round(PUFFS_UNIT * L))
   /** Downwind lean of the rain, and of the anvil's overhang toward the viewer. */
@@ -648,7 +658,7 @@ const month: SceneFactory = (ctx) => {
     uS: { value: 1 },
     uT: { value: 0 },
     uIn: { value: 0 },
-    uLift: { value: 0 },
+    uHorizonIn: { value: 0 },
     uZ: { value: new Vector3() },
     uA: { value: new Vector3() },
     uShift: { value: new Vector3(0, 3.5, -2.5) },
@@ -670,7 +680,7 @@ const month: SceneFactory = (ctx) => {
     cCloud: { value: blend(P.cobalt, P.light, 0.52).multiplyScalar(0.125) },
     cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(0.3) },
     cFlash: { value: blend(P.yellow, P.light, 0.42).multiplyScalar(0.09) },
-    cBolt: { value: blend(P.yellow, P.light, 0.3) },
+    cBolt: { value: blend(P.yellow, P.light, 0.05) },
     cCore: { value: display(P.light) }
   }
 
@@ -733,11 +743,16 @@ const month: SceneFactory = (ctx) => {
       uRes: { value: new Vector2(1, 1) },
       uRects: { value: rects },
       uCaps: {
+        /*
+         * `capFor`'s own cap, with nothing taken off it: the measured headline
+         * sits at 11-12.5:1 against a 4.5 floor, so a second margin was only
+         * darkening the art under the words to buy headroom nothing spends.
+         */
         value: [
           capFor(palette.headline, 1),
           capFor(palette.text, 1),
           capFor(palette.text, 0.75)
-        ].map((c) => encodeSrgb(c * CAP_MARGIN))
+        ].map(encodeSrgb)
       },
       uPR: { value: 1 }
     },
@@ -829,7 +844,7 @@ const month: SceneFactory = (ctx) => {
     }
     shared.uT.value = ms / 1000
     shared.uIn.value = smooth((ms - 320) / 1500)
-    shared.uLift.value = smooth(ms / 620)
+    shared.uHorizonIn.value = smooth(ms / 620)
 
     const strike = activeStrike(ms)
     if (strike === null) {
@@ -859,7 +874,17 @@ const month: SceneFactory = (ctx) => {
       shared.uBoltLight.value = light
       shared.uBoltAge.value = strike.age
       shared.uBoltX.value = boltX + shift
-      // Nearer than the mass it hangs in, so the channel reads at a glance.
+      /*
+       * Nearer than the mass it hangs in, so the channel reads at a glance -
+       * and deliberately not matched by `uBolt`, the origin the cloud and rain
+       * sample their flash from. Pulling the light forward too would put it
+       * 0.28 of a mass depth from the dots it is meant to light, which at
+       * `uFlashK` 5.5 is 0.68x on the nearest mass and 0.11x on the farthest:
+       * lightning that lights nothing, the fault the mass-picking note records.
+       * Pushing the channel back to match costs it 28% of its drawn size and
+       * drops its thinner segments onto the 2px floor. So the glow's centre
+       * sits a little behind the channel; that is the cheaper of the three.
+       */
       shared.uBoltZ.value = boltZ * 0.72
       shared.uBolt.value.set(boltOrigin.x + shift, boltOrigin.y, boltOrigin.z + boltZ)
       shared.uFlashX.value =

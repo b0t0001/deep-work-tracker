@@ -32,3 +32,15 @@ export function monthPlan(bars: readonly ChartBar[] | undefined): MonthPlan {
   const average = worked.reduce((t, b) => t + b.value, 0) / worked.length
   return { peak, figure: `${hoursLabel(list[peak].value)} h`, lift: list[peak].value / average }
 }
+
+/**
+ * How large the storm stands, from the lift. A `lift` of 0 (a year with no
+ * hours) and of 1 (one month of work) both come back as 1, so both still draw
+ * the storm an average month would raise; above that the tower and the mass in
+ * it grow together, capped so the mass never outruns the frame. Here rather
+ * than in the scene because the scene needs a WebGL context to instantiate and
+ * this is the one data-driven branch it has.
+ */
+export function stormScale(lift: number): number {
+  return Math.min(2.6, Math.max(1, lift > 0 ? lift : 1))
+}
