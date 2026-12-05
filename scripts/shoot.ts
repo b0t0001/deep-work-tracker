@@ -38,9 +38,11 @@ import {
   querySessions
 } from '../src/main/db/sessions'
 import { historyState } from '../src/main/db/history'
+import { listProjectsForAdmin } from '../src/main/db/projectAdmin'
 import { analytics } from '../src/main/db/analytics'
 import { backupStatus } from '../src/main/backup'
 import { TimerEngine } from '../src/main/timer'
+import { buildSheet, runStory } from './wrapped-story-check'
 
 interface Shot {
   id: string
@@ -79,6 +81,11 @@ const live = process.argv.includes('--live')
 if (live) {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
   app.commandLine.appendSwitch('js-flags', '--expose-gc')
+}
+// `--reduced-motion` answers prefers-reduced-motion: reduce, for the probes
+// that check motion turns itself off.
+if (process.argv.includes('--reduced-motion')) {
+  app.commandLine.appendSwitch('force-prefers-reduced-motion')
 }
 const only = arg('only')
   ?.split(',')
@@ -280,6 +287,20 @@ const CONSTELLATION_SHOTS: Shot[] = [
     1000
   ),
   cstShot('probe-cst-hover-1150', 1150, CST_HOVER),
+  cstShot('cst-pulse-peak-1900', 1900, `stage.constellationPulse(1); await wait(500);`, 1000),
+  cstShot('cst-pulse-trough-1900', 1900, `stage.constellationPulse(-1); await wait(500);`, 1000),
+  cstShot(
+    'cst-lidar-pulse-peak-1900',
+    1900,
+    `const lidar = stage.closest('.an-panel').querySelector('.cst__shape').querySelectorAll('button')[1]; lidar.click(); await wait(700); stage.constellationPulse(1); await wait(500);`,
+    1000
+  ),
+  cstShot(
+    'cst-lidar-pulse-trough-1900',
+    1900,
+    `const lidar = stage.closest('.an-panel').querySelector('.cst__shape').querySelectorAll('button')[1]; lidar.click(); await wait(700); stage.constellationPulse(-1); await wait(500);`,
+    1000
+  ),
   cstShot(
     'cst-lidar-1900',
     1900,
@@ -517,6 +538,24 @@ document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await w
     note: 'Not a picture: frame cost per mode, and that switching rebuilds nothing.'
   },
   {
+    // The breath must swing around the settled brightness, not raise it: the
+    // light the cloud adds, at rest and averaged over one breath of 24
+    // phases, in each mode, read from the whole canvas.
+    id: 'probe-cst-pulse',
+    width: 1900,
+    height: 1000,
+    route: '/dashboard',
+    drive:
+      CST_OPEN +
+      `
+      const galaxy = stage.constellationLight(24);
+      const lidar = stage.closest('.an-panel').querySelector('.cst__shape').querySelectorAll('button')[1]; lidar.click(); await wait(700);
+      const lidarLight = stage.constellationLight(24);
+      document.title = JSON.stringify({ galaxy, lidar: lidarLight });
+    `,
+    note: 'Not a picture: light at rest against light averaged over a breath.'
+  },
+  {
     // Range switching must not leak: ten switches, then the renderer's own
     // count of live geometries and the number of canvases on the page.
     id: 'probe-cst-leak',
@@ -605,10 +644,12 @@ const CST_PERF_SHOTS: Shot[] = [
       st.closest('.an-section').scrollIntoView({ block: 'start' });
       st.constellationStill();
       await wait(1500);
+      stats(true);
       const s0 = stats().drawn;
       await wait(3000);
-      const stillFrames = stats().drawn - s0;
-      document.title = JSON.stringify({ clickToPanelMs: Math.round(mounted), inViewToFirstFrameMs: Math.round(first), inViewToTurnMs: Math.round(idleToTurn), stoppedByPointerMove: stoppedByInput, inputToTurnMs: Math.round(inputToTurn), turn5s: { frames: turnFrames, cpuMedian: turn.cpuMedian, cpuP95: turn.cpuP95, gapMedian: turn.gapMedian, gapP95: turn.gapP95, calls: turn.calls, pixelRatio: turn.pixelRatio }, stillFramesIn3s: stillFrames, offscreenFramesIn3s: offFrames });
+      const stillStats = stats();
+      const stillFrames = stillStats.drawn - s0;
+      document.title = JSON.stringify({ clickToPanelMs: Math.round(mounted), inViewToFirstFrameMs: Math.round(first), inViewToTurnMs: Math.round(idleToTurn), stoppedByPointerMove: stoppedByInput, inputToTurnMs: Math.round(inputToTurn), turn5s: { frames: turnFrames, cpuMedian: turn.cpuMedian, cpuP95: turn.cpuP95, gapMedian: turn.gapMedian, gapP95: turn.gapP95, calls: turn.calls, pixelRatio: turn.pixelRatio }, stillFramesIn3s: stillFrames, stillCpu: [stillStats.cpuMedian, stillStats.cpuP95], offscreenFramesIn3s: offFrames });
     `,
     note: 'Not a picture: frame timing turning, still and off screen.'
   },
@@ -667,10 +708,12 @@ const CST_PERF_SHOTS: Shot[] = [
       st.closest('.an-section').scrollIntoView({ block: 'start' });
       st.constellationStill();
       await wait(1500);
+      stats(true);
       const s0 = stats().drawn;
       await wait(3000);
-      const stillFrames = stats().drawn - s0;
-      document.title = JSON.stringify({ clickToPanelMs: Math.round(mounted), inViewToFirstFrameMs: Math.round(first), inViewToTurnMs: Math.round(idleToTurn), stoppedByPointerMove: stoppedByInput, inputToTurnMs: Math.round(inputToTurn), turn5s: { frames: turnFrames, cpuMedian: turn.cpuMedian, cpuP95: turn.cpuP95, gapMedian: turn.gapMedian, gapP95: turn.gapP95, calls: turn.calls, pixelRatio: turn.pixelRatio }, stillFramesIn3s: stillFrames, offscreenFramesIn3s: offFrames });
+      const stillStats = stats();
+      const stillFrames = stillStats.drawn - s0;
+      document.title = JSON.stringify({ clickToPanelMs: Math.round(mounted), inViewToFirstFrameMs: Math.round(first), inViewToTurnMs: Math.round(idleToTurn), stoppedByPointerMove: stoppedByInput, inputToTurnMs: Math.round(inputToTurn), turn5s: { frames: turnFrames, cpuMedian: turn.cpuMedian, cpuP95: turn.cpuP95, gapMedian: turn.gapMedian, gapP95: turn.gapP95, calls: turn.calls, pixelRatio: turn.pixelRatio }, stillFramesIn3s: stillFrames, stillCpu: [stillStats.cpuMedian, stillStats.cpuP95], offscreenFramesIn3s: offFrames });
     `,
     note: 'Not a picture: the same timing in LiDAR mode.'
   },
@@ -733,8 +776,161 @@ const CST_PERF_SHOTS: Shot[] = [
   }
 ]
 
+/**
+ * The year in review: every slide, at both widths, in two accents.
+ *
+ * The accent is set the way the settings picker sets it - written to
+ * localStorage and announced with a StorageEvent - because `useAccentSync` is
+ * already mounted by the time a drive runs, and it listens for that event.
+ * Writing the key alone would photograph the default accent.
+ *
+ * The drive **throws** when the card is not there rather than clicking
+ * nothing: `click` returns false silently, so without this a run outside
+ * December would file a picture of the Analytics tab under a slide's name,
+ * which is the class of fault this harness exists to avoid.
+ */
+function wrappedShot(accent: string, hex: string, width: number, at: number): Shot {
+  return {
+    id: `wrapped-${accent}-${width}-${String(at).padStart(2, '0')}`,
+    width,
+    height: 760,
+    route: '/dashboard',
+    drive: `
+      localStorage.setItem('dwt.accent', '${hex}');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'dwt.accent', newValue: '${hex}' }));
+      click('.tabs .tab:nth-child(3)'); await wait(1200);
+      if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+      click('.wrapped-card'); await wait(1400);
+      for (let i = 0; i < ${at}; i += 1) { click('.wrapped__advance'); await wait(1100) }
+    `,
+    note: `Wrapped slide ${at + 1} on ${accent} at ${width}px.`
+  }
+}
+
+/** Reports which slides the real history supports, and their headlines. */
+const WRAPPED_IDS: Shot = {
+  id: 'probe-wrapped-ids',
+  width: 1900,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(1400);
+    const closes = [...document.querySelectorAll('*')]
+      .filter((el) => el.children.length === 0 && (el.textContent || '').trim() === 'Close')
+      .map((el) => { const r = el.getBoundingClientRect(); return el.className + '@' + Math.round(r.left) + ',' + Math.round(r.top) });
+    const ghost = document.elementFromPoint(372, 40);
+    const atGhost = ghost ? ghost.tagName.toLowerCase() + '.' + (ghost.className || '') : 'nothing';
+    const seen = [];
+    for (let i = 0; i < 30; i += 1) {
+      const head = document.querySelector('.wrapped__headline');
+      if (!head) break;
+      seen.push(head.textContent.trim() + ' | ' + document.querySelector('.wrapped__caption').textContent.trim());
+      const next = document.querySelector('.wrapped__advance');
+      if (!next) break;
+      next.click();
+      await wait(1100);
+    }
+    document.title = seen.length + ' slides :: closes=' + closes.length + ' ' + closes.join(' ') + ' at372,40=' + atGhost + ' :: ' + seen.join(' // ');
+  `,
+  note: 'Every slide the real year supports, as text.'
+}
+
+/**
+ * Whether Back actually goes back - which no screenshot can say.
+ *
+ * Reads the headline and the counter at each step, forward three, back two,
+ * then back again with the keyboard, and finally Back on the first slide,
+ * which must do nothing rather than wrap round to the end. Run with
+ * `--reduced-motion`: the headline counts up over 850ms and a hidden window
+ * draws about one frame a second, so without it every figure read here is a
+ * number part-way to its target.
+ */
+const WRAPPED_BACK: Shot = {
+  id: 'probe-wrapped-back',
+  width: 1400,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(600);
+    const read = () => document.querySelector('.wrapped__count').textContent.trim()
+      + ' ' + document.querySelector('.wrapped__headline').textContent.trim();
+    const steps = ['open ' + read()];
+    const nextBtn = () => [...document.querySelectorAll('.wrapped__step')].at(-1);
+    const backBtn = () => [...document.querySelectorAll('.wrapped__step')][0];
+    for (let i = 0; i < 3; i += 1) { nextBtn().click(); await wait(300); steps.push('next ' + read()) }
+    for (let i = 0; i < 2; i += 1) { backBtn().click(); await wait(300); steps.push('back ' + read()) }
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await wait(300); steps.push('arrowleft ' + read());
+    const dirBack = document.querySelector('.wrapped__slide').className;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await wait(300); steps.push('arrowright ' + read());
+    const dirFwd = document.querySelector('.wrapped__slide').className;
+    while (!backBtn().disabled) { backBtn().click(); await wait(120) }
+    steps.push('at the start ' + read() + ', back disabled=' + backBtn().disabled);
+    backBtn().click(); await wait(300);
+    steps.push('clicking it anyway ' + read());
+    document.title = steps.join(' // ') + ' :: classes back=' + dirBack + ' fwd=' + dirFwd;
+  `,
+  note: 'Back and forward, driven. The counter and headline must move together and the first slide must be a floor.'
+}
+
+/*
+ * The stage, and the one thing about it that is invisible in a screenshot:
+ * that the Analytics panel's own cloud has gone while the story is up.
+ *
+ * Wrapped is an overlay inside the tab, so the panel stays in the viewport and
+ * its IntersectionObserver still reports it as on screen - it would go on
+ * drawing a cloud nobody can see, behind one they can. Counting canvases is
+ * how that is told apart from a panel that merely looks hidden.
+ */
+const WRAPPED_STAGE: Shot = {
+  id: 'probe-wrapped-stage',
+  width: 1400,
+  height: 760,
+  route: '/dashboard',
+  drive: `
+    click('.tabs .tab:nth-child(3)'); await wait(1200);
+    const body = document.querySelector('.dashboard__body');
+    body.scrollTop = body.scrollHeight; await wait(2500);
+    const canvases = () => document.querySelectorAll('canvas').length;
+    const panel = canvases();
+    body.scrollTop = 0; await wait(400);
+    if (!document.querySelector('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+    click('.wrapped-card'); await wait(2200);
+    const open = canvases();
+    const stage = document.querySelector('.wrapped__stage');
+    const scene = stage === null ? 'no stage' : (stage.classList.contains('has-scene') ? 'scene' : 'bare');
+    const hits = stage === null ? 'none' : getComputedStyle(stage).pointerEvents;
+    const chart = document.querySelector('.wrapped__chart');
+    const flat = chart === null ? 'absent' : getComputedStyle(chart).display;
+    [...document.querySelectorAll('.wrapped__step')].at(-1).click(); await wait(900);
+    const second = canvases();
+    document.querySelector('.wrapped__close').click(); await wait(600);
+    document.title = 'canvases panel=' + panel + ' story=' + open + ' slide2=' + second
+      + ' closed=' + canvases() + ' :: stage=' + scene + ' pointer=' + hits + ' flat chart=' + flat;
+  `,
+  note: "One renderer for the whole story. The panel's cloud is dropped while Wrapped is open and comes back after, so story and slide2 are both 1 - the stage's own canvas - and closed returns to the panel's. A slide whose scene has loaded hides its flat chart, which is how the same figures avoid being drawn twice."
+}
+
+const WRAPPED_SHOTS: Shot[] = [
+  ['ruby', '#d92b4b'],
+  ['jade', '#2eb85c']
+].flatMap(([accent, hex]) =>
+  [1150, 1900].flatMap((width) =>
+    Array.from({ length: 13 }, (_, at) => wrappedShot(accent, hex, width, at))
+  )
+)
+
 const SHOTS: Shot[] = [
   ...INSIGHT_SHOTS,
+  WRAPPED_IDS,
+  WRAPPED_BACK,
+  WRAPPED_STAGE,
+  ...WRAPPED_SHOTS,
   ...CONSTELLATION_SHOTS,
   ...CST_PERF_SHOTS,
   {
@@ -1559,6 +1755,11 @@ function registerHandlers(): void {
       newTimer: 'CommandOrControl+Shift+N'
     }),
     'window:isFullScreen': () => false,
+    // The Settings tab's project list (followups 98165c8). Without it the
+    // dashboard rendered a blank page here, which every dashboard shot
+    // then photographed.
+    'projects:list': () => listProjectsForAdmin(),
+    'log:location': () => join(profile, 'logs', 'errors.log'),
     'app:preview': () =>
       asPreview
         ? {
@@ -1671,6 +1872,18 @@ function surface(): BrowserWindow {
       backgroundThrottling: !live
     }
   })
+  // `--console` prints the page's errors and warnings: a dashboard that
+  // fails to render is a blank page in every shot, and says why only here.
+  if (process.argv.includes('--console')) {
+    canvas.webContents.on('console-message', (event) => {
+      const level = (event as unknown as { level?: string }).level
+      if (level === 'error' || level === 'warning') {
+        console.log(
+          `    [${level}] ${(event as unknown as { message: string }).message.slice(0, 400)}`
+        )
+      }
+    })
+  }
   return canvas
 }
 
@@ -1826,6 +2039,72 @@ app.whenReady().then(async () => {
   }
 
   registerHandlers()
+
+  /*
+   * `--wrapped-at N --times 800,4000,12000 [--size 1900x1000]`: open Wrapped,
+   * step to slide N (0-based) with the arrow key, and capture at each time
+   * after arriving, from one continuous visit, so an intro can be seen at
+   * several moments. Run with `--live`: a hidden window draws about one frame
+   * a second, so its captures are of whatever frame happened to be drawn.
+   */
+  // `--story`: the whole Wrapped story, checked slide by slide (wrapped-story-check.ts).
+  // `--sheet <story dir> <frames dir> <out.png>` lays its t3 captures beside the references.
+  const sheet = process.argv.indexOf('--sheet')
+  if (sheet !== -1) {
+    const [story, frames, out] = process.argv.slice(sheet + 1, sheet + 4).map((p) => resolve(p))
+    await buildSheet(story, frames, out)
+    app.exit(0)
+    return
+  }
+  if (process.argv.includes('--story')) {
+    const reduced = process.argv.includes('--reduced-motion')
+    const size = (arg('size') ?? '1900x1000').split('x').map(Number) as [number, number]
+    const ok = await runStory(surface(), join(__dirname, '../renderer/index.html'), outDir, {
+      size,
+      times: (arg('times') ?? '1000,10000').split(',').map(Number),
+      trips: Number(arg('trips') ?? 0),
+      reduced,
+      tag: arg('tag') ?? (reduced ? 'reduced' : String(size[0]))
+    })
+    app.exit(ok ? 0 : 1)
+    return
+  }
+
+  const wrappedAt = arg('wrapped-at')
+  if (wrappedAt !== null) {
+    const [w, h] = (arg('size') ?? '1900x1000').split('x').map(Number)
+    const times = (arg('times') ?? '1000,4000,12000').split(',').map(Number)
+    const win = surface()
+    win.setContentSize(w, h)
+    await win.loadFile(join(__dirname, '../renderer/index.html'), { hash: '/dashboard' })
+    await new Promise((done) => setTimeout(done, 800))
+    const head = await win.webContents.executeJavaScript(
+      `(async () => { ${DRIVE_HELPERS}
+        click('.tabs .tab:nth-child(3)'); await wait(1200);
+        if (!$('.wrapped-card')) throw new Error('no Wrapped card - is it December?');
+        click('.wrapped-card'); await wait(1400);
+        const want = '${Number(wrappedAt) + 1} /';
+        // A press during an intro only skips it, so press until the count arrives.
+        for (let i = 0; i < 80 && !($('.wrapped__count')?.textContent ?? '').trim().startsWith(want); i += 1) {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+          await wait(500);
+        }
+        return $('.wrapped__count')?.textContent + ' ' + $('.wrapped__headline')?.textContent;
+      })()`,
+      true
+    )
+    console.log(`  slide ${wrappedAt}: ${head}`)
+    const start = Date.now()
+    for (const t of times) {
+      await new Promise((done) => setTimeout(done, Math.max(0, start + t - Date.now())))
+      const image = await win.webContents.capturePage()
+      const file = join(outDir, `wrapped-${wrappedAt}-${w}-${t}.png`)
+      writeFileSync(file, image.toPNG())
+      console.log(`  ${t} ms  ${file}`)
+    }
+    app.exit(0)
+    return
+  }
 
   const wanted = only ? SHOTS.filter((s) => only.includes(s.id)) : SHOTS
   for (const shot of wanted) {

@@ -275,20 +275,38 @@ This distinction is load-bearing and was missed in the first draft.
   time the clock was actually running, never the wall-clock span from
   `started_at` to `ended_at`. Pause intervals are recorded so this is auditable.
 - **Stop** — the session is over, and the only point that asks for anything.
-  The strip that appears offers Undo, a quantity and unit, and the one-click
-  reasons. The unit arrives pre-filled from the last one this task was measured
-  in, falling back to the most recent unit used at all, so the common case is
-  typing one number. Both fields write as they are typed rather than behind a
-  confirm button, and **touching either cancels the 30-second auto-dismiss** —
-  a prompt that vanishes mid-word is one you stop bothering with.
+  The strip that appears offers Undo, a quantity and unit, and three
+  reasons: done, tired, cut off. The unit arrives pre-filled from the last one
+  this task was measured in, falling back to the most recent unit used at all,
+  so the common case is typing one number. Both fields write as they are typed
+  rather than behind a confirm button.
+- **Only a reason ends the session.** The user, 11/11/2026: *"i only want the
+  3 buttons (done, tired, cut off) to end the session"*, and the fields reset
+  *"when I click one of the 3 buttons ... not the moment I hit 'stop'"*. The
+  row is still written at stop - timing is never held hostage to an answer -
+  but the task, duration and project stay on screen until a reason is
+  picked, and the strip no longer dismisses itself (it used to after thirty
+  seconds, which would now strand the fields). There is no checkmark: it
+  closed the strip without a reason and was removed. Enter walks quantity ->
+  unit -> the done button, focused rather than pressed. Starting a new run
+  over an unanswered strip closes it, keeping the fields, and that session
+  simply has no reason - still allowed, since `stop_reason` may be null.
+- **The strip wears the dial's type and the accent.** *"the popup doesn't
+  align with the rest of the app's UI design, and i swear the font isn't the
+  same... i would also want the popup to use the accent color"*. It was the
+  same face, Archivo - measured - at 11px and default weight beside a clock
+  and project drawn light, tightly tracked and two or three times the size,
+  which reads as another font. The strips are now tinted with the accent,
+  the reasons are accent pills that fill on hover and focus, and Undo is the
+  quiet one, plain text.
 - **A session paused longer than the auto-end threshold ends automatically**,
   recording time up to the pause. Default 3 hours, configurable. This exists
   because the user's habit is to pause and close the window rather than stop.
   The threshold is deliberately long: it is a backstop for a pause that was
   forgotten, not a judgement about how long a break may be.
 
-**Stopping must be undoable.** A 30-second "undo — resume session" banner after
-stopping, and the session stays editable in history afterwards. Accidentally
+**Stopping must be undoable.** Undo stays on the strip until a reason is
+picked, and the session stays editable in history afterwards. Accidentally
 hitting stop instead of pause must never lose timing data.
 
 ### The app speaks for itself
@@ -302,11 +320,25 @@ buttons; a tab that cannot load says so in place, with Try again; a save that
 fails says why beside the button that was pressed. `ui:alert` was removed
 rather than left for the next convenient use.
 
+**A yes/no counts too.** *"deleting sessions still has a windows popup. this
+should be an in-app popup"* (11/11/2026), which settles the question this
+file had left open. Every confirmation in the dashboard - delete, the second
+step for an imported row, restore, replace an import - is a strip in place,
+under the thing it is about, with the action and Cancel beside it.
+`ui:confirm` was **removed**, handler and preload entry, rather than left for
+the next convenient use, exactly as `ui:alert` was.
+
+The strip is under the thing rather than over the page on purpose: a modal
+covers the row being deleted and makes the user trust a sentence instead of
+reading it. In the table the confirmation is a row of its own spanning every
+column, so the session - its date, project, task and hours - is still on
+screen while the question is asked.
+
 The exception is a failure with no window to speak in: startup steps that
 fail before any window exists, and the damaged-database warning at launch,
-still use a native dialog, because the alternative is saying nothing.
-Confirmations of destructive actions (delete, restore, replace an import)
-are still native `ui:confirm` dialogs - see Known gaps.
+still use a native dialog, because the alternative is saying nothing. The
+file pickers stay native too - a picker is a picker, not the app failing to
+speak for itself.
 
 ### Windows
 
@@ -339,6 +371,19 @@ app's text white, as the user asked. `useAccentSync` sets `--accent` and
 `--accent-complement` together, so every window follows a change live. Only
 the `manual` source badge uses it. `scripts/accents-check.ts` asserts the
 relationship.
+
+**Text on a solid accent is computed too: `--on-accent`.** *"i don't want red
+text on a red background. i would want white text on a red background is ok.
+... this needs to generalize for all the accent colors and still be
+readable"* (11/11/2026, of the stop strip on Ruby). White reads at about 5:1
+on Ruby and Sapphire and about 2.5:1 on Turquoise, Jade, Amber and Moonstone,
+so `onAccent` in `shared/accents.ts` takes whichever of white and the app's
+near-black reads better, and `useAccentSync` sets it beside `--accent`. Every
+solid accent fill with text on it uses it - the start button, the stop
+strip's reasons, chips, segmented and primary actions, the active project
+suggestion - and `scripts/accents-check.ts` holds all seven accents to 4.5:1.
+**Never put accent text on an accent tint**; that is the red-on-red the user
+rejected.
 
 **Scrollbars are a thin, quiet pill, styled with `::-webkit-scrollbar`.** The
 user asked for one like the Claude app's: *"a scroll bar with just a very
@@ -578,8 +623,15 @@ Work's tasks are a valedictorian speech and thank-you cards rather than a job.
 Stripping the number leaves 68 categories across the full history, but 2026 use
 is concentrated: HW (153), College Apps (75), Startup (70), Entrepreneurship
 (49), Job (38), College (29), Scioly (20), Scholarships (20), Sprocket (17).
-Note the drift — `College Apps` / `College Applications` / `College` /
-`Applications` are one thing, as are `Study for APs` / `Study AP` and
+Note the drift — `College Apps` / `College Applications` / `Applications`
+are one thing, and so is a bare `College` **through 5/11/2026 only**: after
+that date it means college itself (Penn logistics, placement tests, club
+applications), its own project `College`. The 9/23 consolidation folded every
+`College` into College Apps; the user caught it on 11/25/2026 (*"why did you
+merge my imported 'college' project into college apps? everything after
+5/11/2026 should be put into a new project called College"*). 31 sessions
+were moved and `collegeAfterAdmission` in the importer keeps a re-import from
+redoing it. A label's meaning can change with the date, as a unit's can. As are `Study for APs` / `Study AP` and
 `Internship` / `Internships`. Free-text labels degraded over 3.5 years, which is
 the argument for projects being real rows rather than strings.
 
@@ -730,9 +782,9 @@ Filters, all applied in SQL rather than by slicing an array in the renderer:
   two are used interchangeably when looking for something: "the essay" is a
   task, "College Apps" is a project, and nobody remembers which one a given
   label ended up in. `%` and `_` in the box are escaped so they stay literal.
-- **Project**, listed most-used first and only for projects that have sessions.
-  The import leaves 66, most of them a handful of rows from years ago;
-  alphabetical would bury the nine that carry the recent history.
+- **Project**, listed alphabetically and only for projects that have sessions.
+  It was most-used first, to keep the busy few on top of 66; the user asked
+  for alphabetical on 11/25/2026, once the list was down to 37.
 - **Source** — Any / Timed / Manual / Imported. `source` already drives which
   rows analytics may use, so being able to see each set is how that gets
   checked.
@@ -1109,6 +1161,195 @@ shapes.
   asserts it. `buildFacts`/`pickFact` in `facts.ts` are no longer rendered;
   `scripts/stats-check.ts` still covers them.
 
+**The year in review, in December only.** *"add a 'spotify wrapped' thing
+that gives a fun breakdown of my working stats for this year. make it expire
+by the end of every year. it should look super cool too"* (12/02/2026). A card
+at the top of Analytics opens a full-window story inside the dashboard -
+progress bars, click or arrows to move, Escape to close. No new window, IPC or
+query: every figure comes from `sessionRows`, through `insightKit` helpers, so
+it cannot disagree with the rest of the tab.
+
+- **`wrappedYear` in `shared/wrapped.ts` is the whole date rule**: December
+  only, the current calendar year, gone on January 1. Making it run all year is
+  a one-line change.
+- **A slide the year cannot support is left out**, and the insight rules
+  apply: there is no this-year-against-last slide in 2026, because -5.8% is
+  under `moved()`'s 20%. `scripts/wrapped-check.ts` (34).
+- **Colour is palette C**, fixed and not the app accent - see "The 3D stage
+  and palette C" below. (It was three fills from the accent until 12/03.)
+- **Advancing past the last slide closes from a `useCallback`, not from inside
+  a state updater** - the same fault as the panel drop that committed the
+  wrong order, and evidently an easy one to rewrite.
+- **Back and Next are buttons in a footer**, beside `3 / 13`, as well as the
+  arrow keys; the first slide is a floor and the last says Finish. A slide
+  arrives from the side it was stepped to, so going back does not read as
+  forward.
+- **The DOM's motion is transform and opacity only**: the headline counts up
+  to its figure over 850 ms (the drifting shapes and row bars are gone; the
+  scenes carry the motion now).
+  Only a headline that starts with a number and has no slash counts - a
+  percentage or a date counting up reads as one still being computed - and
+  the last frame is the builder's own string. `prefers-reduced-motion` turns
+  all of it off.
+- **The harness photographs Wrapped under `--reduced-motion`.** A hidden
+  window draws about a frame a second, so a count-up was captured mid-way and
+  read as 830 h for 1,007 h - a figure that looks like data and is not. Any
+  probe reading an animated value has the same exposure.
+- **The slides added on 12/03** - where the year started, new projects (first
+  seen anywhere in the history this year, so it reads every row), biggest
+  week, longest session, strongest weekday (flexible work, past
+  `weekdayLift`), peak hours (app-timed, past `peakShare`), the top five
+  outputs and eight-hour workdays - each follow the insight rules. Two cuts
+  are deliberate: **no slide counts units** (2026 has 103, because a unit is
+  free text, so the count is about typing), and **the longest session is
+  dropped when it prints the same figure as the biggest day** (01/17 was one
+  15.0 h session). The output rows' bars are hours, never quantities across
+  units. `scripts/wrapped-check.ts` (61).
+
+**The 3D stage and palette C (rebuilt 12/03-12/04/2026).** Every slide now has
+a WebGL scene behind its text. The design is
+`docs/superpowers/specs/2026-12-03-wrapped-style-frames-design.md`, the build
+plan is `docs/superpowers/plans/2026-12-03-wrapped-restart-build.md`, and each
+slide was built to a still frame in `notes/wrapped-frames/NN-<id>.png` (six
+of them to running prototypes in `notes/wrapped-frames/proto/`).
+
+- **Architecture.** `components/wrapped/Stage.tsx` owns one `WebGLRenderer`
+  for the whole story. Each slide's scene is `wrapped/scenes/<id>.ts`, a
+  factory loaded lazily by file name, given a `SceneContext`: the renderer,
+  size, slide, the year's rows and all rows, the year, `palette` and
+  `textBox`. A scene returns `frame(t)`, `still()`, `introMs`, `skipIntro()`,
+  `resize()` and `dispose()`, and must free everything it made. The host
+  renders the scene into a target, then a finish pass copies it to the screen.
+  **Never create a second WebGL context.**
+- **Palette C replaces the accent here.** Wrapped no longer follows the app
+  accent: `shared/wrappedPalette.ts` holds night `#0b0c10`, paper `#f3efe6`,
+  ink `#16181c`, light `#f2f4f7`, pink `#ff3d8b`, orange `#ff8a1f`, yellow
+  `#ffd23f`, cyan `#2ec5ff`, cobalt `#1f4fd1`, and `SLIDE_LOOK` gives every
+  slide its ground and headline colour. `wrapped-palette-check` (48).
+- **Nothing darkens the text.** No plate, scrim, vignette or text-shadow; the
+  finish pass's grain, vignette and glow are zeroed. Art keeps off the words
+  by composition, and a scene may dim only its *own* light right under a
+  measured text line to hold 4.5:1.
+- **Keep clear of the actual text lines, not the whole `TEXT_BOX`.** The
+  user's rule is that *visuals take most of the screen*. `TEXT_BOX` in
+  `Wrapped.tsx` is sized for the widest headline any slide can have, so
+  holding art right of it left half the window empty. Scenes measure each
+  line (headline, caption, detail) with `measureText` at main.css's sizes and
+  stay clear of that line plus 2.5% W; `components/wrapped/contrast.ts` holds
+  the shared `display`, `lineRects`, `placeRects` and `capFor`. Two scenes
+  still find lines by the `.wrapped__*` class names - renaming those classes
+  silently turns their dimming off.
+- **Abstract, never photoreal.** *"the tree ring looks too much like an
+  actual tree. it should be more abstract. remember, you are not very good at
+  creating realistic looking things"* (12/04/2026, of a `years` slide built
+  from photographs of real end grain). Reference research is for **structure
+  and behaviour**, not surface: get the anatomy and the physics right, then
+  draw them in the story's own language - strands, dots, lines, flat palette
+  colour. The instruction to research a reference, given alone, produces
+  photorealism, which lands in the uncanny zone and reads as cheap CGI. A
+  scene that could be mistaken for a photograph is a defect. Every other
+  slide is already drawn this way, so a photographic one is out of step with
+  its neighbours as well.
+- **The dots rule, and what it does not cover.** *Light is dots or strands,
+  never flat patches* - a glow, halo, haze or bloom is drawn as particles or
+  rays. It applies to **light only**: a sky, water or paper ground is a smooth
+  shade, and ink on paper is pigment with brush grain, not speckle. Both were
+  over-applied once (a moonrise whose whole sky read as TV static, ink
+  mountains hollowed by white speckle) and corrected.
+- **No smoke blooms, no flat glow patches**, even where a frame shows one.
+- **`introMs` is at most about 3 s**, and the text waits for it. **A skipped
+  intro eases the remainder in over ~350 ms**; snapping is a visible pop and
+  was a review finding on four scenes.
+- **`compileAsync` only caches with a render target bound**, so every scene
+  warms up through `warmUp()` in `sceneKitA.ts` rather than calling it
+  directly. three.js keys a program partly on where it writes: compiled
+  against the screen, the programs the first real frame needs are compiled
+  again and the block moves rather than goes. Measured on `course`: 1,426 ms
+  inside `compileAsync`, then 1,337 ms in the first render, 9 programs
+  becoming 14. A 1x1 target is enough to match. `closing` shipped without it,
+  so the aurora fix was only half working for a day, and two builders found
+  it independently - which is the argument for one helper rather than a
+  fourth copy of the six lines.
+- **GLSL inlines every call**, so count how many times `main()` calls an
+  expensive function: that many full copies are in the program. Loop over
+  repeats instead of unrolling them. Aurora went from 4,091 ms to 310 ms by
+  looping alone.
+- **Colours are cleared as given: `setClearColor(new Color(hex))`.** On 12/04
+  a "fix" converted the clear through `convertLinearToSRGB`, and every night
+  slide turned a flat grey (58,59,68 instead of 11,12,16) - the user caught
+  it in the preview. Three already writes the clear so the finish pass shows
+  the hex. **No check measured the ground**, which is why it shipped;
+  `scripts/wrapped-story-check.ts` reads a corner of every slide now and
+  holds a night one to (11,12,16) within 3. Inside a scene,
+  uniform colours that a shader outputs directly do need `display()`.
+- **The reduced-motion still waits two animation frames for the text.** Every
+  scene that dims the light under the type measures it with `lineRects`, and
+  `Wrapped.tsx` does not *render* the text until `onTextShow` - so a still
+  drawn in the same tick as that call measures nothing, parks every cap off
+  screen, and draws the one frame reduced motion ever gets with the capping
+  switched off. One frame is not enough either: React commits through its
+  scheduler, which posts a MessageChannel message, and a macrotask can land
+  after an animation frame. Measured on a first visit, with no wait and again
+  with one frame, identical to two decimals: streak's headline 4.26:1,
+  projects' caption 1.23, newprojects' headline 1.19. With two frames: 4.96,
+  8.42, 5.31. The animated path never showed any of it, because its next frame
+  is 16 ms later and re-measures - which is why four contrast passes, all run
+  animated, came back clean. **Any new check of a dimmed slide runs
+  `--reduced-motion` as well as animated.**
+- **A per-vertex cap cannot bound an additive pile.** `projects` caps each
+  strand in its vertex shader and the strands blend additively, so five
+  strands each sitting exactly on the cap paint five times it - measured 4.4x
+  over, behind the caption. Two things follow for any scene that caps this
+  way: measure the distance from the sprite's *edge*, since a point sprite is
+  drawn around its vertex and a head twenty pixels clear still paints fifteen
+  inside; and divide the per-strand cap by the pile it has to survive
+  (`CAP_PILE`). Bounding the sum properly means rendering the scene to its own
+  target and capping the composite, which is a full-screen pass.
+- **Rebuilding under a running preview breaks it**: lazy chunks are renamed
+  and the open window's imports 404. Close the preview, build, reopen.
+- **The stage runs under the bars and the footer.** `.wrapped__advance` is
+  `position: static` so the stage's containing block is the whole window;
+  it was once clipped above the footer.
+- **Back does not reverse a transition** - a slide arrives from the side it
+  was stepped to, but the scene transition itself always plays forward.
+- **Back and Next hand focus back to the stage** after a click, or the next
+  arrow key lights the button's focus ring.
+- **`npm run lint` ignores `notes/**` and `.superpowers/**`.** The notes carry
+  three.js's own sources, which crashed eslint with `Invalid string length`.
+
+**The pond (`month`, 12/05/2026).** The storm was rejected (*"not the right
+visualization for the biggest month"*); the pond replaced it from a mockup
+approved over 18 iterations (`pond-white-v18.html`), which is the spec. Paper
+ground, cobalt headline, white water in perspective, ink ripples and specks:
+eleven small drops, then January as one big drop with a crater, a
+quarter-strength shake and a front that erases the smaller ripples it passes
+and shoves the specks, then drizzle with no lull and a big drop every 6-9 s.
+It shows no data. One full-screen draw; cheap by three rules the user gave -
+dead drops culled on the CPU, the height gradient analytic per drop in one
+pass, and a drop skipped per pixel outside its ring band. The schedule, cull
+and packing are pure in `shared/wrappedScenes/month.ts`, pinned by
+`scripts/wrapped-month-check.ts`. Under the text the scene fades its own ink
+0.9 of the way to white inside each measured line plus 2.5% W - the art goes
+quiet, nothing is laid over it.
+
+**Verifying a scene without the preview: the shoot harness.**
+`npx electron-vite build`, then
+`npx esbuild scripts/shoot.ts --bundle --platform=node --format=cjs --external:electron --outfile=out/shoot/index.js`
+(the build empties `out/`, so re-bundle after every build), then
+`npx electron out/shoot/index.js --live --console --csv "<backup csv>" --out <dir> --wrapped-at <N> --times 800,3000,10000 --size 1600x900`.
+It runs in a throwaway profile and presses Next until the count reaches
+slide N. The real 11-30 backup has 13 slides and no `peak`;
+`scripts/wrapped-peak-fixture.ts` generates a CSV that has one. Times below
+~1.5 s land inside the slide transition. Captures are pixels: read a
+background value with `System.Drawing` in PowerShell (no PIL here).
+`scripts/wrapped-story-check.ts` drives the whole story: every slide visited
+in order at 1150x700, 1900x1000 and 2560x1440 and under reduced motion, each
+one captured, its console read, its ground sampled, the contrast of every text
+line measured against the pixels actually behind it, and 20 Back/Next trips
+compared for leaked GL objects and heap. Run it from the harness:
+`npx electron out/shoot/index.js --story --live --csv <backup.csv> --out <dir>
+[--size WxH] [--trips 20] [--reduced-motion]`.
+
 **One tooltip for every chart: a quiet caption and a loud number.** *"just
 make whatever the text is like gray and then make the font size smaller. The
 actual statistic should be white and it should pop out and it should be in a
@@ -1414,14 +1655,39 @@ it is the one panel with no list.
   dialog: see "The app speaks for itself". An empty field is not an error -
   it is a box nobody has finished typing in.
 
-**Every bar carries its number, which is what decides the grain.** *"numbers
+**Every point carries its number, which is what decides the grain.** *"numbers
 still don't display on this chart"* - at past 8 weeks the hours chart drew 56
 daily points and labelled exactly one, the peak, because 56 labels would have
 collided. The user had already said a chart whose data points they cannot read
 tells them nothing, so the answer is not to thin labels harder: it is to draw
-fewer, bigger buckets. It is bars rather than an area for the same reason an
-area could not be fixed - an area has points, not slots, and there is nowhere
-for a label to sit that is unambiguously one day's.
+fewer, bigger buckets.
+
+**It is an area again, with every point labelled** (11/11/2026: *"this chart
+should be an area chart, not a bar chart. i want the numbers to remained
+labeled"*). It was bars for a while, on the argument that an area has points,
+not slots, so a label has nowhere to sit that is unambiguously one day's. That
+turned out to be answerable: what made a bar's label unambiguous was a visible
+object under it belonging to one bucket, and **a dot is that object**.
+`grainFor` / `MAX_BARS` were not changed and still guarantee there are never
+more dots than can be told apart.
+
+- **The dot needs a ring in the panel colour** to be visible at all - an
+  accent dot on a 2px accent line is the line, which the screenshot showed and
+  an element count did not. It is styled in `CHART_CSS`, not through the dot
+  props, because an SVG presentation attribute does not reliably resolve
+  `var()`.
+- **`monotone`, not a plain cubic**: shape-preserving, so it never overshoots a
+  dip into a curve implying hours nobody worked.
+- **A flat fill**, no vertical fade - the "subtle gradient" the user had
+  already had removed, and a second encoding of a value the height and label
+  give.
+- **An area's end points sit on the plot edges**, where a bar's sat half a
+  band inside, so an end label would hang over the y axis or off the svg.
+  `margin.left` cannot fix that (it is outside the axis). The x axis is padded
+  by half the widest of the value labels and date ticks, measured at the live
+  text scale, which moves the points inward instead. Measured at 1150 and
+  1900: a dot for every label at every range, `0` still labelled, tightest
+  gap 18.5px against the 4px floor, both end labels inside the svg.
 
 `grainFor` walks day → week → month → quarter and takes the first whose bucket
 count fits `MAX_BARS` (32, which is 34px a bar at 1,150px against a label of
@@ -1519,6 +1785,29 @@ Three things that are easy to get wrong here:
   chart body through a **render prop**, not a context - the chart body is
   written inside the same component that renders the frame, so it would sit
   outside any provider that component set up and read the default forever.
+
+**Focus rings: check this before adding any control or overlay.** The user
+has hit a stray focus ring at least four times - the amber box on a chart,
+the accent box on a tab after Alt+Tab, the select's ring, and on 12/03/2026
+a blue line across Wrapped whenever the arrow keys were pressed (*"this
+isn't the 1st time ive encountered this issue... guard against [it] whenever
+adding new features"*). Each one looked like a new bug and was the same one.
+Before shipping a control, overlay or full-window view, ask:
+
+1. **What is focused while it is on screen?** A full-window view or popup
+   moves focus into itself on open and hands it back to the opener on close
+   (Wrapped's `stage` ref). Focus left on something behind it lights that
+   thing's ring the moment a key is pressed.
+2. **Does a large clickable surface take focus?** A button covering a
+   slide, a chart's `svg` with `tabindex`, a whole card: its ring is a box
+   round the window. Give it `outline: none` with the keyboard path covered
+   elsewhere (arrow keys, a real visible button).
+3. **Is it a `select` or input?** Those match `:focus-visible` on a mouse
+   click, so the global suppressor misses them.
+4. **Verify by pressing keys, not clicking.** Clicking leaves
+   `:focus-visible` false and hides the bug; an arrow key or Tab after the
+   click is what shows it. Drive real key events through CDP and list every
+   element with a computed outline, as the 12/03 probe did.
 
 **A `<select>` needs its own focus rule** - the suppressor above does not
 reach it, and that is only visible by measuring. Clicked with a real mouse, a
@@ -1665,14 +1954,43 @@ to this panel re-runs `--live` probes and keeps them.
   travels outward through time while the cloud turns, a soft accent light
   marks the core, and 900 points of fixed dust on a far shell slide behind the
   cloud as it turns, which is what makes it read as standing in space.
-- **The turn starts after five seconds of idle** - *"enable the slow
-  rotation after like a 5 second idle timer."* Any pointer, wheel or keyboard
-  input on the panel (drag, zoom, hover, the legend, the Projects list, the
-  range dropdown) stops it and restarts the clock; `IDLE_RESUME_MS` of
-  nothing starts it again from rest, easing to full speed over `SPIN_UP_MS`
-  (1 s, smoothstep). The clock starts only once the panel has first been on
-  screen. Measured: in view to turning 5,026 ms; one pointer move stops it at
-  once and it restarts 5,013 ms later.
+- **The turn starts after three seconds of idle.** It was five - *"enable
+  the slow rotation after like a 5 second idle timer"* - until the user
+  asked on 11/11/2026 to *"increase the idle rotation speed, and decrease the
+  activation period for the idle mode from 5 to 3 seconds"*. Any pointer,
+  wheel or keyboard input on the panel (drag, zoom, hover, the legend, the
+  Projects list, the range dropdown) stops it and restarts the clock;
+  `IDLE_RESUME_MS` (3,000) of nothing starts it again from rest, easing to
+  full speed over `SPIN_UP_MS` (1 s, smoothstep). The clock starts only once
+  the panel has first been on screen. Measured: in view to turning 3,015 ms;
+  one pointer move stops it at once and it restarts 3,014 ms later.
+- **The turn is `TURN_SPEED` 0.56**, one revolution in about 107 seconds. It
+  was 0.32, a little over three minutes; 1.75x reads as turning at a glance
+  and is still slow enough to follow one arm round.
+- **The glow breathes, in both looks.** *"add a slow 'pulse' to the
+  constellation in both lidar and galaxy mode for the glow"*. A sine on the
+  wall clock, `PULSE_PERIOD_MS` 6,000 - slow enough to read as calm rather
+  than as a signal, and not a multiple of the swell's 11 seconds, so the two
+  never lock into one beat. It runs whether or not the cloud is turning, so
+  it does not jump when the turn starts or stops.
+  - **It swings around the settled brightness, never above it on average**
+    - the user had settled Galaxy's level (*"The brightness right now is
+    actually fine"*) and a breath that brightened it would undo that. A sine
+    has a mean of zero, and it is measured rather than assumed:
+    `constellationLight` renders 24 phases of one breath and reads the whole
+    canvas, with the stars hidden for a baseline so the figure is the stars'
+    own light. Galaxy: +27% at the peak, -28% at the trough, mean over the
+    breath -0.33% against rest (screen blending flattens the brightest
+    pixels a touch). LiDAR: +8% / -8%, mean -0.05%.
+  - **Galaxy swings its whole glow (`PULSE_GALAXY` 0.3); LiDAR only the
+    emission round each dot (`PULSE_LIDAR` 0.6 of the glow term)**, never the
+    dot itself, so the scan stays a scan.
+  - **The first depths were 0.14 and 0.35 and could not be seen**: peak and
+    trough screenshots were indistinguishable, and the whole-canvas reading
+    was ±0.7%, because lines, rings and dust are most of the canvas's light.
+    Measuring the stars alone is what showed the swing was real but small.
+  - `prefers-reduced-motion` turns it off, and with it every frame it would
+    cost.
 - **Interaction**: drag to orbit, hover for a `ChartTip`
   (date and project small, duration big, output below) plus a ring on the star
   and its whole sitting drawn bright, click a legend row to isolate an arm,
@@ -1697,8 +2015,15 @@ How it stays cheap:
   Import requests only `index-*.js`; opening Analytics adds the chunk.
 - **Drawn on demand.** A frame is drawn when something asks (`invalidate`):
   the controls moving, a hover, isolation, a resize, the range. The loop runs
-  on only while there is motion - the idle turn, damping settling, isolation
-  easing - and a still cloud draws **nothing**. Off screen
+  at the display's rate only while there is motion - the idle turn, damping
+  settling, isolation easing. **A still cloud draws at `PULSE_FPS` (15)**,
+  because the breath is motion: a six-second sine shows nothing at 120 frames
+  a second that it does not at 15, and the frames are timed with a
+  `setTimeout` but still drawn through `requestAnimationFrame` and
+  `invalidate`, so every rule below still refuses them. Anything else that
+  asks for a frame cancels the wait and is drawn at once. With
+  `prefers-reduced-motion` there is no breath, and a still cloud draws
+  nothing at all, as it did before. Off screen
   (IntersectionObserver), with the window hidden or minimised
   (`document.hidden`) or with another tab open (the panel is unmounted) it
   draws nothing either. A request made *during* a frame is absorbed by that
@@ -1727,23 +2052,31 @@ How it stays cheap:
   on a filtered array. `within()` makes a new array every render, and handed
   one the panel re-uploaded every buffer whenever anything on the tab changed.
 
-Measured on the real-size copy (2,478 sessions, 1,169 sitting lines), 11/06/2026:
+Measured on the real-size copy (2,478 sessions, 1,169 sitting lines), 11/06/2026,
+and re-measured 11/11/2026 with the breath (device pixel ratio 1.5 on this
+machine that day, against 1.25 before - the absolute figures moved with the
+machine, so the comparison that matters was run back to back: the followups
+build without the breath measured 0.4 / 1.0 ms and 0.8 / 2.1 ms per turning
+frame on two runs, the breath build 0.4 / 0.9 and 0.8 / 2.0):
 
 | | |
 | --- | --- |
 | `analytics()` | 41 ms median against 39 before (80 runs each), +26 KB |
-| turning, all time, 1900px (`--live`), Galaxy | 120 fps (frames 8.3 ms apart, p95 8.5); CPU per frame 0.4 ms median, 0.7 ms p95 |
-| the same, LiDAR | 120 fps (8.3 / 8.5); CPU 0.3 ms median, 0.6 ms p95 |
+| turning, all time, 1900px (`--live`), Galaxy | 120 fps (frames 8.3 ms apart, p95 8.5); CPU per frame 0.4-0.8 ms median, 0.9-2.0 ms p95, the same as without the breath |
+| the same, LiDAR | 120 fps (8.3 / 8.6); CPU 0.7-1.1 ms median, 1.6-2.4 ms p95 on 11/11 |
 | GPU-synced frame, 2248x775 device px | Galaxy 1.7-2.1 ms, LiDAR 1.4-1.9 ms across runs (5 ms with MSAA on) |
-| still, 3 s | 0 frames |
+| still, 3 s | 40-41 frames (the breath at 15 fps), 0.4-0.8 ms each: under 1% of one core |
+| still, 3 s, prefers-reduced-motion (`--reduced-motion`) | 0 frames, and no turn |
 | scrolled off screen, turning, 3 s | 0 frames |
-| 20 trips Data <-> Analytics | JS heap 20.7 MB -> 20.7 MB after GC, 9 live geometries -> 9, 1 canvas |
+| 20 trips Data <-> Analytics | JS heap 20.7 MB -> 20.7 MB after GC, 9 live geometries -> 9, 1 canvas; 22.0 -> 22.0 MB on 11/11 |
 | click Analytics -> panel built | ~500 ms (the whole tab's payload and the chunk) |
 | panel scrolled into view -> first frame | ~110-150 ms |
 
 `npx electron out/shoot/index.js --live --db <copy> --only
 probe-cst-perf,probe-cst-memory,probe-cst-timer-scripts,probe-cst-settings-scripts,probe-cst-dashboard-scripts`
-reproduces every row but the first. `--live` shows the harness window off
+reproduces every row but the first; add `--reduced-motion` for the
+reduced-motion row, and run `probe-cst-pulse` (without `--live`) for the
+light over a breath. `--live` shows the harness window off
 screen with occlusion tracking off; the normal hidden window draws about one
 frame a second, which is fine for a picture and useless for smoothness.
 
@@ -1825,13 +2158,179 @@ the folder, the schedule and what is currently kept.
   them, and pauses are packed into one column as `paused|resumed` pairs
   separated by semicolons. A backup needing three files is a backup with three
   ways to go missing.
+- **After the sessions, a `#projects` and a `#settings` section** (since
+  11/16/2026). A session row starts with its numeric id, so a line starting
+  with `#` can only be a marker, and `countRows` stops at the first one so the
+  size guard counts sessions only. `#projects` carries every project with its
+  exact name, hidden flag and colour - including projects with no sessions,
+  which a name on a session row cannot. `#settings` carries `app_settings`
+  (layout, the constellation's projects, saved timers) **except the backup
+  folder**, which names a place on one machine and is kept as it is.
+- **A backup is written whole, then named.** It goes to a `.partial` file
+  nothing lists and is linked to its real name in one step (`linkSync`, which
+  fails rather than replaces), so a crash mid-write cannot leave a truncated
+  file under a real backup's name.
+- **A backup and a restore are the identity.** Found 11/16/2026, after a
+  preview round trip passed on analytics while six ways to alter data were
+  still open: a restore renamed and merged projects (`Gen 2` -> `Gen`,
+  `Tutor` -> `Job`), unhid hidden ones, dropped empty ones, trimmed spaces off
+  free text, left Undo pointing at a database that was gone, and carried no
+  settings. `scripts/backup-fidelity-check.ts` (16) asserts each one is
+  closed. **Analytics cannot see any of these**; a round trip that compares
+  only analytics proves very little.
 - **Eight are kept, and the rest go to the Recycle Bin.** `shell.trashItem`,
   not `unlink` — deleting outright means a bug in the retention rule destroys
   data silently, while the bin holds them for 30 days. Only files matching
-  `deep-work-backup-YYYY-MM-DD-HHMM.csv` are ever listed or pruned, so anything
-  else in that folder is left alone.
+  `deep-work-backup-YYYY-MM-DD-HHMM[SS].csv` are ever listed or pruned, so
+  anything else in that folder is left alone.
+- **No backup ever overwrites another.** Names stopped at the minute until
+  11/16/2026, so two backups in one minute shared a name and the second
+  replaced the first - and a restore writes a safety backup of what it
+  discards, which a "Back up now" in the same minute then wrote over. Found by
+  a restore / back up / restore round trip in the preview. Names now carry
+  seconds, the file is opened with `wx` (fail, never overwrite), and a taken
+  name moves the stamp on a second. Old `HHMM` files still list and sort in
+  order beside new ones.
 - **An empty database is not backed up.** Eight slots at 3.5 days is a month of
   history; filling one with a snapshot of nothing pushes a real one out.
+
+### Export to Excel: the sheet, not the backup
+
+*"give me a option to back up my data to an Excel spreadsheet. And it should
+be formatted in the same way that my Google Sheet is."* A button in Settings
+> Backups writes `main/excel.ts`'s workbook wherever a save dialog is pointed
+(a file picker is a picker, not the app failing to speak for itself; the
+outcome and any failure are printed beside the button).
+
+**It is not a backup and cannot be restored from.** The CSV above carries
+ids, timestamps, pauses, stop reasons and pace targets, which is what
+`restore.ts` needs; this carries the ten columns the user has been reading
+for three and a half years. Two files with two jobs, and the Settings copy
+says which is which.
+
+**The countdown convention has to match the importer**, or a round trip
+through the sheet would move every duration. `Start` is what the timer was
+set to and `End` is what was left, so `Start - End` is the time worked.
+
+- **A loop writes `planned x laps`.** `planned_duration_s` is deliberately
+  one lap, so a two-lap 45-minute loop writes `1:30:00` and the subtraction
+  still gives the real time.
+- **Start is floored at the time worked.** A hand-entered row's planned and
+  actual are independent - two hours recorded against a one-hour goal - and
+  the subtraction would otherwise put a negative number in End. Taking
+  `max(planned x laps, actual)` keeps the invariant and spends the goal
+  rather than the fact. No timed row is ever in this case.
+- **A run that went to term writes `0:00:00`, not a blank.** The sheet left
+  those nineteen cells empty in 2023 and has written the zero ever since; the
+  importer reads both the same way.
+
+**Block is the project name with no ordinal.** The sheet says `HW 1`,
+`College Apps 3`; the ordinal is recorded here as carrying no meaning, the
+importer strips it and nothing stores it, so writing one back would mean
+inventing a sequence. Unlabelled sessions leave Block empty.
+
+**Cells are typed, so Excel can compute with them.** Dates are dates,
+durations are a fraction of a day under `[h]:mm:ss` - elapsed time, because
+plain `h:mm:ss` would show a loop past 24 hours as the remainder after
+midnight - and hours are numbers under `0.00`. Work Done and Efficiency stay
+text, because the sheet bakes the unit into both and splitting them would be
+a different sheet from the one that was asked for.
+
+**Two things the sheet does that are not obvious:**
+
+- **It rounds a half up.** 0.215 displays as `0.22`, 0.0375 as `0.038`.
+  `toFixed` rounds the binary double, and neither half is exactly
+  representable, so it gives `0.21` and `0.037`. Measured against the real
+  sheet that disagreed on 36 Total Time cells and 5 Efficiency cells.
+  `roundHalfUp` is used by the exporter and by the check, so they cannot
+  drift.
+- **The unit's plural is not "add an s".** `normalizeUnit` stores
+  `question`, `cad model`, `questions reviewed`. A unit that already contains
+  a plural is left alone (`questions revieweds` otherwise), one ending in a
+  past participle pluralises its first word (`applications submitted`), and
+  anything else pluralises its last (`cad models`). Singular only at exactly
+  1 - the sheet writes `0 questions` and `0.25 slides`.
+
+**No row per calendar day.** The sheet has one for every day since March
+2023 with `N/A` where the user rested; the app has no rest days, and those
+marks existed only to satisfy conditional formatting. Writing them would mean
+inventing a distinction the data does not carry, for every day before the
+first session included. `test` rows are left out, as everywhere else.
+
+`scripts/excel-check.ts` runs two ways. With no arguments it builds a
+fixture - a run stopped early, one that went to term, a three-lap loop, an
+unquantifiable session, an unlabelled one, a hand-entered row that overran
+its goal, a fractional quantity, two multi-word units and a `test` row - and
+reads the workbook back, checking each cell's *type* as well as its text.
+With `--db <copy> --csv <the sheet's export>` it exports the real history and
+matches every imported row against the line it came from: 2,474 of 2,474, with
+Block, Tasks, End and Work Done exact. Two allowances are counted and printed
+rather than skipped, both places where the sheet disagrees with itself - seven
+Total Time cells written to three decimals on two days in August 2024, and
+three Efficiency cells naming a shorter unit than their own Work Done
+(`1 videos + 1 question` became `0.167 videos/minute`, the formula stopping at
+the separator).
+
+Two things that cost a run each: **ExcelJS reads any `h:mm:ss`-shaped cell
+back as a `Date`**, near the 1900 epoch, so a duration written correctly as a
+number reads as nonsense unless the guess is undone - the file is right and
+the reader is guessing. And **a database copy taken weeks ago is behind on
+migrations**; opened read-only it stays that way, and this one predated
+`laps`, so the export's own query failed with `no such column`. The check now
+copies it into the profile and lets the runner migrate it, which is what
+happens to a real database anyway.
+
+**`exceljs` 4.4.0 is the dependency this adds**, chosen because it both
+writes and reads - the check needs to read the workbook back, and a
+write-only library would have meant a second one for that. Its only advisory
+is a transitive `uuid` bounds check on v3/v5/v6 with a caller-supplied
+buffer, which nothing here reaches. `package.json`'s `allowScripts` is
+unaffected: it is pure JavaScript with no install scripts.
+
+### Confirming in place
+
+Every rule the dialogs carried is kept, as steps of the strip rather than as
+separate windows:
+
+- **An imported row is still asked twice.** The first Delete on one opens the
+  second step instead of deleting; its button says `Delete…` rather than
+  `Delete`, so the two are told apart before either is pressed. App-recorded
+  and manual rows keep the single step - a second question on every delete
+  trains the reflex that makes both meaningless.
+- **A first import is not confirmed**, a replace is. A replace deletes every
+  imported row before writing, which is the largest destructive action in the
+  app and the only one behind a button labelled as an import.
+- **Restore states what comes in against what goes out**, and that a backup of
+  what is being discarded is written first.
+
+**The CSS had to move to the end of `main.css`.** The rules lost to `.action`
+and to `.grid tbody tr:hover td`, both declared later and at least as
+specific, so the strip computed as `rgba(255,255,255,0.03)` - the ordinary
+hovered-row tint - and its action button as plain white. The hover rule is
+the one that bites, because the pointer is always on the strip: it appears
+under the button that was just clicked. The red is `--danger`, named once
+from the `#e5484d` this file already wrote literally in `notice--bad`.
+
+`scripts/confirm-check.ts` drives all four with real CDP clicks and reads the
+result out of the database, because a confirmation has exactly two jobs and
+neither is visible in the markup: **Cancel must leave the row alone** and
+**Delete must remove the one it asked about**. A strip that renders
+beautifully and deletes the wrong row looks identical in a screenshot. It
+also counts `dialog.showMessageBox` calls - zero - which matters because
+`showMessageBox` blocks the main process, so a surviving call would hang the
+run rather than fail it, and a hang reads as a broken harness.
+
+Two things that run needed. The computed background and button colour are
+compared against a real row rather than against a colour written down in the
+check, since what is being asserted is "this does not look like another row".
+And the canned import preview missed `totalHours`, which the tab reads as
+`preview.totalHours.toFixed(1)` - the renderer threw, unmounted the tree, and
+from outside that looked like the Import tab failing to open rather than a
+typo in the harness. It now prints the page's console errors.
+
+`--db <copy> --shots <dir>` photographs all four against the real-size
+history; the behavioural assertions stay on the fixture, where task names are
+unique and a count means something.
 
 ### Committed is not the same as safe: checkpoint after writing
 
@@ -2092,14 +2591,30 @@ the loss above survivable rather than merely detectable.
 - **It replaces, never merges.** A backup is a whole-history snapshot; half of
   one grafted onto a different half is worse than either.
 - **It takes a backup of what it is about to discard, first.** Restoring the
-  wrong file is then an inconvenience rather than a second loss.
+  wrong file is then an inconvenience rather than a second loss. **That
+  backup is forced**, and if it cannot be written nothing is restored. Until
+  11/16/2026 it went through the ordinary guard, which refuses a snapshot
+  smaller than the largest backup kept - so after deleting a few sessions a
+  restore discarded the current data with no copy, and the preview round
+  trip showed `safetyBackup: null`. The guard is not needed here: pruning
+  never evicts the largest backup. The one exception is an empty database,
+  which has nothing to lose and must stay restorable.
 - **It keeps the original ids**, so a restored database is the same database
   rather than a renumbered copy.
 - **It validates the header before touching anything** and names the missing
   columns, so pointing it at the *source spreadsheet* by mistake is refused
   rather than half-applied.
 - **Projects and tags are rebuilt from their names**, which is why the backup
-  writes names rather than ids.
+  writes names rather than ids. A backup with a `#projects` section is
+  restored with names exactly as written. One without - anything older than
+  11/16/2026 - is still run through the import's clean-up (ordinal stripped,
+  spreadsheet aliases merged), which is right for a backup that predates the
+  9/23 consolidation and the reason that clean-up was there at all.
+- **Free text comes back exactly**: task, notes, unit, project, tag and the
+  stop-reason note are not trimmed. Blank still reads as null.
+- **Undo and Redo are cleared** after a restore and after an import, and open
+  windows are told the project list changed. The steps describe rows in a
+  database that has just been replaced.
 
 ### Where labels are asked for, and why there
 
@@ -2136,9 +2651,11 @@ got through until you are done.
   literal prefixes, cannot be ranked, and cannot show which entry Enter will
   take. The menu floats over the dial rather than pushing it, because at 136px
   there is nowhere to grow, and it shows at most four.
-- **Typing a new name is still how projects come into existence** - there is no
-  "manage projects" screen, because a step between deciding to work and
-  starting is a reason not to label.
+- **Typing a new name is still how projects come into existence**, because a
+  step between deciding to work and starting is a reason not to label. There
+  is now a **Projects section in Settings** to tidy the list afterwards (see
+  below) - creating stays free, and that is the other half of the bargain.
+  Nothing about the timer changed.
 - **A new window defaults to the last session's project.** Work comes in
   runs - several HW sessions, then several on the essay - so the previous
   answer is nearly always this one. Kept deliberately when finishing began
@@ -2146,14 +2663,18 @@ got through until you are done.
   user said keep the defaults (11/07/2026).
 - **Finishing a session clears the task, duration and project.** The user's
   rule, 11/07/2026: *"when i finish a session you should clear whatever i put
-  in the 'what are you working on', time, and project name fields"*. Every
-  finish path sends `completed` after the row is written, and the window
-  clears on it (main's copy too, since main records the next stop); a lap of
-  a loop does not. The empty clock shows a dim `0:00` placeholder rather
-  than a blank dial. **Undo puts them back** from the snapshot main kept.
-  **A run that could not be written keeps them**: `recordFailed` arrives
-  first, and the fields are then the only record of what the session was.
-  `scripts/clear-fields-check.ts` (14) drives all three with a real engine.
+  in the 'what are you working on', time, and project name fields"*, refined
+  11/11/2026 to *"when I click one of the 3 buttons ... not the moment I hit
+  'stop'"*. A stop from the window's own button sets `awaitingReason`, and
+  the fields (main's copy too, since main records the next stop) clear when
+  a reason is stored. Every other finish - expiry without loop, auto-end, the
+  global stop shortcut - has no strip to answer, so it clears on `completed`
+  as before; a lap of a loop does not. The empty clock shows a dim `0:00`
+  placeholder rather than a blank dial. **Undo puts them back** from the
+  snapshot main kept. **A run that could not be written keeps them**:
+  `recordFailed` arrives first, and the fields are then the only record of
+  what the session was. `scripts/clear-fields-check.ts` (29) drives all of
+  it, plus the Tab loop, with a real engine and real key events.
 - **It lives under the clock, inside the dial, where the status word was.**
   `ready` / `running` restated what the digits already showed; what belongs
   there - and on camera - is what the session is for. It borrows the clock's
@@ -2171,9 +2692,17 @@ got through until you are done.
   rewrites itself into canonical form on Enter and on leaving the field, so
   `30 min` visibly becomes `30:00` in the field itself, and a grey second copy
   underneath sat where the useful answer belongs.
-- **Tab runs task to duration to project.** Tab out of the clock focuses the
-  project rather than the window buttons, because labelling a session and
-  setting its length is one sequence and that is the order it happens in.
+- **Tab runs task to duration to project to start, and Shift+Tab runs it
+  back.** Tab out of the clock focuses the project rather than the window
+  buttons, because labelling a session and setting its length is one
+  sequence and that is the order it happens in. The loop closes on itself:
+  Tab off start returns to the task and Shift+Tab off the task goes to start.
+  It has to be wired by hand at both ends, because the dial is declared
+  before the header for drag-region reasons, so the browser's reverse order
+  from the clock wrapped round to the window icons - *"shift+tab doesn't
+  bring me in the reverse order. it cycles through all the icons"*
+  (11/11/2026). In the project field Tab takes the highlighted suggestion only
+  if something was typed, then moves on; Shift+Tab never picks.
 - **The name, not the id, rides on the snapshot**, resolved to a row only when
   the session is written. That keeps the engine ignorant of the database and
   survives a project being created after the timer started.
@@ -2182,6 +2711,89 @@ got through until you are done.
 - **`projectId: -1` is the Unlabelled sentinel** in `querySessions`. A real id
   cannot be negative, and it keeps the filter one control - unlabelled is a
   choice of project, not a separate axis.
+
+### Curating the project list
+
+*"i should be able to manually adjust what projects the app recognizes"*
+(11/09/2026). A **Projects** section in Settings lists every project the app
+knows about, most-used first, with its session count, hours and last use, and
+a search box. `main/db/projectAdmin.ts` holds the four operations; the timer
+is untouched.
+
+What prompted it was a project called `Entre` with no sessions sitting in the
+timer's suggestions, left by the bug fixed in de53a3e where picking a
+suggestion kept the typed text. A row could be created by a typo and there
+was nowhere to remove it.
+
+Why these four and not a general editor - each is one of the ways the drift
+this app exists to prevent gets repaired:
+
+- **Rename fixes history**, because sessions point at the row rather than
+  carrying the string. **Renaming onto a name that already exists is not an
+  error, it is a merge to offer**: that *is* the drift being repaired, and
+  failing on `UNIQUE` would leave the user to work out what happened. The
+  clash is found case-insensitively although `UNIQUE` is not, because `hw`
+  beside `HW` is exactly the mess being undone - SQLite would accept the pair
+  and the user would have made the drift by hand. Changing only the
+  capitalisation of a project's own name is a rename, not a conflict with
+  itself.
+- **Merge moves every session and tag to the target and deletes the source**,
+  in one transaction - a half-merged project is a state nobody could describe.
+  This is how `College Apps` / `College Applications` gets fixed by hand. A
+  tag whose name is already on the target is dropped rather than moved, since
+  `tags` is `UNIQUE (name, project_id)` and two tags of one name on one
+  project would be the same tag.
+- **Hiding keeps the sessions.** `archived` has been in the schema since
+  migration 1 and unused until now. A finished project - Sprocket, after
+  leaving high school - stops being suggested while every analytic still
+  counts its history.
+- **Delete is refused while anything points at it.** `sessions.project_id` is
+  `ON DELETE SET NULL`, so deleting a project in use would not fail: it would
+  quietly unlabel every session that belonged to it, which is the one outcome
+  this screen must not make easy. The refusal names the counts and points at
+  merge and hide, because "cannot delete" without them is a dead end.
+
+**What a hidden project does to matching, which is two different answers.**
+`allProjectNames` and the snapping list both skip hidden projects, so `Scio`
+will not be pulled into a `Scioly` the suggestions deny exists. But
+`findOrCreateProject` looks the exact name up across **all** rows including
+hidden ones, and unarchives what it finds. Inserting instead would throw on
+`UNIQUE`, and a second row with the same name is precisely the drift the
+function exists to prevent. So **typing a hidden project's name exactly
+brings it back** - the user is working on it again, which is the only thing
+hiding was ever about.
+
+**Confirmations happen in the row**, not in a Windows dialog - see "The app
+speaks for itself". A merge and a delete each open a strip under the project
+they are about to change, stating what moves or goes with its counts. That
+also keeps the thing being confirmed on screen while the question is asked,
+which a modal cannot.
+
+**Every write checkpoints.** A merge takes `checkpoint()` - one decisive write
+rewriting hundreds of session rows, which is the shape the immediate form
+exists for; rename, hide and delete take `checkpointSoon()`.
+
+**Open timer windows are told.** A timer reads its suggestions once when the
+window opens, so a name renamed, merged away or hidden would go on being
+offered by every timer already on screen until it was closed and reopened -
+and making a name stop appearing is the whole point of the screen. Main sends
+`projects:changed` after every successful write; the timer, the Data tab's
+add/edit form and the Data table all re-read on it. The Data tab's project
+filter still lists hidden projects, because their sessions are there to be
+found.
+
+`scripts/projects-check.ts` drives all four on a fixture shaped like the real
+history - two spellings of one project, one with no sessions, one with tags
+that collide on merge: 40 checks covering rename, the rename-onto-existing
+conflict, what a merge moves and drops, hiding leaving the suggestions while
+snapping forgets it, the exact name bringing it back, and delete refused
+while sessions or tags point at it. With `--db <copy> --shot <path>` it
+photographs the section against the real-size history instead, which is the
+only way to see that a list that reads well at five projects still does at
+thirty-six. Two things that run needed: `capturePage` fails with
+`UnknownVizError` unless the occlusion switches are set, and Settings scrolls
+inside `.dashboard__body`, so `scrollIntoView` on a heading moves nothing -
+the pane's `scrollTop` is what to set.
 
 ### Labeling must be fast
 
@@ -2255,6 +2867,28 @@ Three things learned by getting them wrong here, not general advice:
 added/removed line counter in the desktop app — it measures a branch against its
 base, and on `main` there is no base to measure against. Branch before starting
 a piece of work.
+
+**A branch lives for one feature, and it goes to `main` when that feature is
+stable.** The opposite failure happened next: `followups` ran from 11/05 to
+12/04 carrying the constellation, insights, backups and Wrapped, and nothing
+was merged, so GitHub's `main` sat a month stale and the contribution graph
+missed 300 commits. The user, 12/04/2026: *"once the feature is stable, we
+should just push it to main."* So:
+
+- **Stable means**: typecheck, lint, build and the feature's check scripts
+  pass, and the user has tested it (in the preview or the installed app) without
+  reporting a problem. For multi-task plans, the final whole-branch review too.
+- **Then ask, every time, before merging into `main`.** The user, same day:
+  *"I want you to ask me every single time... maybe you think it's a stable
+  feature, but in reality there are problems."* Only the user knows whether it
+  works in daily use. Ask once the bar above is met - name the branch, what
+  goes in, and anything known to be rough - and merge and push `main` only on
+  their yes. Not asking is how `main` went stale; merging unasked is how a
+  broken feature would reach it. Start the next feature on a fresh branch from
+  `main` rather than stacking it on the old one.
+- **Never let a branch outlive its feature.** If work on a branch has gone past
+  a week with a stable piece in it, ask to merge that piece rather than waiting
+  for everything on the branch to finish.
 
 **`npm run dist` does not update the installed app.** The copy under
 `AppData\Local\Programs\deep-work-tracker` is a snapshot taken at build time
@@ -2330,10 +2964,33 @@ than no spec.
   `setBackupDirectory` and its `app_settings` key work; no picker calls them.
   The automatic default is what matters and it is correct, so this is a
   convenience, not a hole.
-- **Destructive confirmations are still Windows dialogs.** Delete, the
-  second confirm for an imported row, restore and replace-import go through
-  `ui:confirm`. "The app speaks for itself" says information belongs in the
-  app; whether a yes/no question counts has not been put to the user.
+- **Three night slides ground at (1,1,1), not (11,12,16).** `week`, `output`
+  and `timer`, at every window size; the other six night slides are correct.
+  (1,1,1) is night's own *linear* value, so something in those three scenes
+  reaches the screen having been sRGB-converted twice. `SLIDE_LOOK` gives all
+  nine the same `ground: 'night'`, so it is scene-local, and removing
+  `output.ts`'s `scene.background = new Color(...)` does **not** fix it -
+  ruled out by capture. Both shades read as black, so nothing on screen shows
+  it; it is recorded because it is the same colour-management class as the
+  clear that turned every night slide flat grey, and that one was visible.
+  `wrapped-story-check` reports it as GROUND on every run, so it cannot be
+  forgotten - and that is the only thing standing between the story check and
+  a clean pass.
+- **`wrapped-story-check` reports LEAK on every run, and no GL object leaks.**
+  Over 20 Back/Next trips the JS heap rises about 1.5-2 MB while buffers,
+  textures and programs are identical before and after: 18.0 -> 19.5 MB on the
+  run that first landed the check, 18.2 -> 20.0 MB after the 12/04 fixes, with
+  8 buffers, 11 textures and 3 programs both times. Every reading is taken
+  settled and after two forced collections, so it is not a reading of a
+  different moment. The budget it breaks is `within()`'s 5%, which on an 18 MB
+  baseline is 0.9 MB - tight for a heap that grows as 14 lazily loaded chunks
+  warm up their inline caches. It is recorded rather than chased because the
+  thing a leak would show first, GL objects, is flat; if it is ever chased, the
+  question is whether 90 KB a trip is retention or V8 settling, and the answer
+  needs a heap snapshot diff, not a bigger budget.
+- **Fullscreen is still unexercised.** `wrapped-story-check` runs 1150x700,
+  1900x1000 and 2560x1440; true OS fullscreen would seize the screen for
+  minutes, so the largest viewport stands in for it and is reported as that.
 - **`presets` is still an unused table.** Named in the schema for the settings
   toggle that would bring preset durations back. Nothing writes it.
 

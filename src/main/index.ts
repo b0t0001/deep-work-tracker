@@ -31,7 +31,15 @@ import {
 } from './db/sessions'
 import { importRows, importedSessionCount } from './db/import'
 import { analytics } from './db/analytics'
-import { createSession, historyState, redo, removeSession, undo, updateSession } from './db/history'
+import {
+  clearHistory,
+  createSession,
+  historyState,
+  redo,
+  removeSession,
+  undo,
+  updateSession
+} from './db/history'
 import type { FormPatch, SessionQuery } from './db/sessions'
 
 import { readImportRows, summarize } from './import/csv'
@@ -42,6 +50,15 @@ import {
   runBackup,
   startBackupSchedule
 } from './backup'
+import {
+  deleteProject,
+  listProjectsForAdmin,
+  mergeProjects,
+  planMerge,
+  renameProject,
+  setProjectArchived
+} from './db/projectAdmin'
+import { suggestedName, writeExcel } from './excel'
 import { previewRestore, restoreFromCsv } from './restore'
 import { readLayout, writeLayout } from './db/layout'
 import { defaultLayout, type Layout } from '../shared/layout'
@@ -431,7 +448,14 @@ function createTimerWindow(): BrowserWindow {
     send(instance, 'timer:expired', snapshot)
     // Flashing the taskbar button is the only cue that lands when the window is
     // behind a full-screen document.
-    if (!window.isDestroyed() && !window.isFocused()) window.flashFrame(true)
+    if (!window.isDestroyed() && !window.isFocused()) {
+      window.flashFrame(true)
+      // Windows keeps the button lit orange until the window is focused; Hourglass
+      // flashes a few times and stops, so this stops it too.
+      setTimeout(() => {
+        if (!window.isDestroyed()) window.flashFrame(false)
+      }, 3000)
+    }
   })
 
   window.on('ready-to-show', () => {
@@ -692,6 +716,47 @@ function registerIpc(): void {
   ipcMain.handle('sessions:query', (_event, query: SessionQuery) => querySessions(query))
   ipcMain.handle('sessions:projects', () => listProjects())
 
+  /*
+   * Curating the project list. See `main/db/projectAdmin.ts` for why these
+   * four and not a general editor.
+   *
+   * Every one of them ends with `projectsChanged()`, because the timer reads
+   * its suggestions once when the window opens. A name renamed, merged away
+   * or hidden would otherwise keep being offered by every timer already on
+   * screen until it was closed and reopened - and the whole point of the
+   * screen is to make a name stop appearing.
+   */
+  const projectsChanged = (): void => {
+    for (const open of BrowserWindow.getAllWindows()) {
+      if (!open.isDestroyed()) open.webContents.send('projects:changed')
+    }
+  }
+
+  ipcMain.handle('projects:list', () => safely(() => listProjectsForAdmin(), []))
+  ipcMain.handle('projects:rename', (_event, id: number, name: string) => {
+    const result = renameProject(id, name)
+    if (result.ok) projectsChanged()
+    return result
+  })
+  ipcMain.handle('projects:planMerge', (_event, from: number, into: number) =>
+    planMerge(from, into)
+  )
+  ipcMain.handle('projects:merge', (_event, from: number, into: number) => {
+    const result = mergeProjects(from, into)
+    if (result.ok) projectsChanged()
+    return result
+  })
+  ipcMain.handle('projects:setArchived', (_event, id: number, archived: boolean) => {
+    const result = setProjectArchived(id, archived)
+    if (result.ok) projectsChanged()
+    return result
+  })
+  ipcMain.handle('projects:delete', (_event, id: number) => {
+    const result = deleteProject(id)
+    if (result.ok) projectsChanged()
+    return result
+  })
+
   // Edits from the Data tab go through the history module rather than the
   // repository, so every one of them is undoable by construction.
   // The form already refuses an incomplete session; this refuses one that
@@ -751,28 +816,6 @@ function registerIpc(): void {
     instance.minimum = next
   })
 
-  /** A real modal, attached to the window that asked, so it cannot be missed. */
-  ipcMain.handle(
-    'ui:confirm',
-    async (
-      event,
-      options: { title: string; message: string; detail?: string; confirmLabel: string }
-    ) => {
-      const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined
-      const result = await dialog.showMessageBox(parent!, {
-        type: 'warning',
-        buttons: [options.confirmLabel, 'Cancel'],
-        defaultId: 1,
-        cancelId: 1,
-        title: options.title,
-        message: options.message,
-        detail: options.detail,
-        noLink: true
-      })
-      return result.response === 0
-    }
-  )
-
   ipcMain.handle('import:pickFile', async () => {
     const result = await dialog.showOpenDialog({
       title: 'Choose the spreadsheet export',
@@ -786,7 +829,11 @@ function registerIpc(): void {
   )
   ipcMain.handle('import:commit', (_event, filePath: string) => {
     const { rows } = readImportRows(readFileSync(filePath, 'utf8'))
-    return importRows(rows)
+    const result = importRows(rows)
+    // The imported rows were replaced, so undo steps about them are stale.
+    clearHistory()
+    projectsChanged()
+    return result
   })
   ipcMain.handle('import:existingCount', () => importedSessionCount())
 
@@ -851,6 +898,32 @@ function registerIpc(): void {
     return result.canceled ? null : result.filePaths[0]
   })
 
+  /**
+   * The sheet, written wherever the user says.
+   *
+   * A save dialog rather than the backup folder: this is a copy to keep or
+   * send, not one of the eight the schedule prunes, and putting it among
+   * those would make it look like one. Failures come back as a reason for the
+   * tab to print beside the button - never a message box, see "The app speaks
+   * for itself" - so the one case the user cannot see from here, a file open
+   * in Excel, says so instead of doing nothing.
+   */
+  ipcMain.handle('backup:exportExcel', async () => {
+    const result = await dialog.showSaveDialog({
+      title: 'Export to Excel',
+      defaultPath: join(app.getPath('documents'), suggestedName()),
+      filters: [{ name: 'Excel workbook', extensions: ['xlsx'] }]
+    })
+    if (result.canceled || !result.filePath) return { ok: false }
+    try {
+      const rows = await writeExcel(result.filePath)
+      return { ok: true, path: result.filePath, rows }
+    } catch (error) {
+      console.error('[excel] export failed', error)
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
   ipcMain.handle('backup:previewRestore', (_event, filePath: string) =>
     previewRestore(readFileSync(filePath, 'utf8'))
   )
@@ -861,8 +934,28 @@ function registerIpc(): void {
    */
   ipcMain.handle('backup:restore', async (_event, filePath: string) => {
     const csv = readFileSync(filePath, 'utf8')
-    const safety = await runBackup()
+    // Forced. The ordinary guard refuses a snapshot smaller than the largest
+    // backup kept, so after deleting a few sessions a restore used to discard
+    // the current data with no copy at all - found 11/16/2026 by the preview
+    // round trip, where the safety backup came back null. The guard exists so
+    // a small snapshot cannot push real history out of the eight slots, and
+    // that is already covered: pruning never evicts the largest backup. What
+    // a restore throws away must always be written first.
+    const safety = await runBackup({ force: true })
+    // The one refusal a forced backup still gives is an empty database, and
+    // there is nothing to lose then - restoring onto an empty file after a
+    // loss is the case restore exists for. Anything else that stops the copy
+    // stops the restore.
+    if (!safety.written && !safety.empty) {
+      throw new Error(
+        `Nothing was restored: the current data could not be backed up first (${safety.reason}).`
+      )
+    }
     const result = restoreFromCsv(csv)
+    // Every row was replaced: undo steps describe a database that is gone, and
+    // open timers are offering the old project list.
+    clearHistory()
+    projectsChanged()
     return { ...result, safetyBackup: safety.written ? safety.file : null }
   })
 }

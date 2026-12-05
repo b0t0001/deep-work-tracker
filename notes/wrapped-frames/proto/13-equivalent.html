@@ -1,0 +1,308 @@
+<!doctype html><html><head><meta charset="utf-8">
+<!--
+  Wrapped slide 13, `equivalent`: a tesseract of workdays.
+  Reference matched: the Interstellar tesseract set (refs/interstellar-tesseract-set-1.jpg, -5.jpg,
+  photos of the physical set via thisiscolossal.com). What was taken from it:
+  - the lattice: a node at every grid point where three beams cross (in the film, a bookshelf at the
+    junction), with black void between the beams;
+  - the beams are bundles of parallel strands, each strand one moment of the node stretched along an
+    axis - here each strand starts on a point of the cell's timer ring, so the beams are countdowns;
+  - warm, mostly single-hue strands with a few bright white-hot ones, receding into darkness.
+  The beams of the lattice carry stacks of timer rings, dense in some regions and absent in others
+  (a smooth noise field), each ring at its own point of its countdown with its lit arc stretched
+  into strands. The camera flies through it forever in long straight runs with gentle turns. The
+  lattice is periodic and wrapped round the camera in the vertex shader, so nothing ever ends.
+  Press R to replay. ?t=<seconds> freezes the clock (used for the captures).
+-->
+<link rel="stylesheet" href="../../../src/renderer/src/assets/base.css">
+<link rel="stylesheet" href="../../../src/renderer/src/assets/main.css">
+<style>
+html,body{margin:0;width:1600px;height:900px;overflow:hidden;background:#0b0c10}
+.wrapped{background:var(--ground) !important;color:var(--fg) !important;position:absolute !important;inset:auto !important;top:0 !important;left:0 !important;width:1600px !important;height:900px !important}
+.wrapped__headline,.wrapped__caption,.wrapped__detail{text-shadow:none !important}
+#art{position:absolute;inset:0;width:1600px;height:900px;display:block}
+.wrapped__bars,.wrapped__advance,.wrapped__foot,.wrapped__close{position:relative;z-index:1}
+.wrapped__close{position:absolute}
+.wrapped__bar.is-done{opacity:1}
+</style></head><body>
+<div class="wrapped" style="--ground:#0b0c10;--fg:#f2f4f7">
+<canvas id="art"></canvas>
+<div class="wrapped__bars"><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar is-done"></span><span class="wrapped__bar"></span></div>
+<button class="wrapped__advance" type="button"><div class="wrapped__slide">
+<p class="wrapped__headline" style="color:#ff8a1f !important">127.1</p>
+<p class="wrapped__caption">eight-hour workdays of focus</p>
+<p class="wrapped__detail">1,017 h in all, at 8 h a day</p>
+</div></button>
+<div class="wrapped__foot"><button class="wrapped__step">&lsaquo; Back</button><span class="wrapped__count">13 / 14</span><button class="wrapped__step">Next &rsaquo;</button></div>
+<button class="wrapped__close">Close</button>
+</div>
+<script type="importmap">{"imports":{"three":"../source/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three'
+
+const W = 1600, H = 900, DPR = Math.min(devicePixelRatio || 1, 1.5)
+const frozen = new URLSearchParams(location.search).get('t')
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('art'), antialias: false, powerPreference: 'high-performance' })
+renderer.setPixelRatio(DPR); renderer.setSize(W, H, false); renderer.setClearColor(0x0b0c10, 1)
+const scene = new THREE.Scene()
+const camera = new THREE.PerspectiveCamera(58, W / H, 0.03, 60)
+
+// ---- lattice -------------------------------------------------------------------------------
+// One period of an endless lattice, nodes 1 unit apart. Every beam carries a few faint strands; how
+// many timer rings it carries is set by a smooth periodic 3D noise field, so the flight passes
+// through rich zones of long dense stacks, sparse scatterings, and calm stretches of bare strands.
+// Each ring sits at its own point of its countdown, its lit arc stretched along the beam into
+// strands. The vertex shaders wrap every node into the box of this size centred on the camera; the
+// fog reaches zero before the wrap, so nothing pops and nothing ends.
+const P = [20, 12, 20], R = 0.2, STRANDS = 6
+const rng = (() => { let s = 11; return () => (s = (s * 16807) % 2147483647) / 2147483647 })()
+// periodic value noise: random values on a coarse grid that tiles the period, smoothly interpolated
+const G = [5, 3, 5], gv = Array.from({ length: G[0] * G[1] * G[2] }, rng)
+const gval = (i, j, k) => gv[((i % G[0]) * G[1] + (j % G[1])) * G[2] + (k % G[2])]
+const sm = t => t * t * (3 - 2 * t)
+function noise(x, y, z) {
+  const fx = x / P[0] * G[0], fy = y / P[1] * G[1], fz = z / P[2] * G[2]
+  const i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz), u = sm(fx - i), v = sm(fy - j), w = sm(fz - k)
+  let r = 0
+  for (const [a, b, c] of [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]])
+    r += (a ? u : 1 - u) * (b ? v : 1 - v) * (c ? w : 1 - w) * gval(i + a, j + b, k + c)
+  return r
+}
+const fN = [], fA = [], fB = [], fD = [], fE = []
+const rN = [], rO = [], rD = [], rE = []
+const fibre = (n, a, b, theta, order, kind, p0, rate, gain) => { fN.push(...n); fA.push(...a); fB.push(...b); fD.push(theta, order, rng(), kind); fE.push(p0, rate, rng(), gain) }
+const axisVec = (ax, u, v, w) => ax === 2 ? [u, v, w] : ax === 0 ? [w, v, u] : [u, w, v] // (u, v) across the ring, w along its beam
+let ringCount = 0
+for (let x = 0; x < P[0]; x++) for (let y = 0; y < P[1]; y++) for (let z = 0; z < P[2]; z++) {
+  const n = [x, y, z]
+  for (let ax = 0; ax < 3; ax++) {
+    // bare strands on every beam, meeting end to end
+    for (let i = 0; i < 4; i++) {
+      const ang = rng() * Math.PI * 2, rr = R * (0.8 + rng() * 0.5), u = Math.sin(ang) * rr, v = Math.cos(ang) * rr
+      fibre(n, axisVec(ax, u, v, 0.5), axisVec(ax, u, v, -0.5), 0, -1, 0, 0, 0, 0)
+    }
+    // ring density for this beam: the field, sharpened so most beams are bare and some are packed;
+    // a second, per-axis offset keeps the three beams through one node from always agreeing
+    const d = noise(x + ax * 0.37, y + ax * 0.21, z + ax * 0.53) * 0.8 + rng() * 0.2
+    const perCell = d < 0.5 ? 0 : d < 0.62 ? (rng() < 0.35 ? 1 : 0) : Math.round(1 + (d - 0.62) / 0.38 * 5)
+    for (let k = 0; k < perCell; k++) {
+      const w = (k + 0.2 + rng() * 0.6) / perCell - 0.5, p0 = rng(), rate = 1 / (25 + rng() * 70)
+      const gain = 0.3 + rng() ** 2 * 0.7, order = rng() * 127 // order: when it lights in the intro
+      rN.push(...n); rO.push(...axisVec(ax, 0, 0, w)); rD.push(order, 1, p0, rate); rE.push(ax, gain, 0, 0); ringCount++
+      for (let i = 0; i < STRANDS; i++) {
+        // strands start on the lit arc, so the beam reads as countdowns stretched along time
+        const th = rng() * p0, ang = th * Math.PI * 2, rr = R * (0.94 + rng() * 0.12)
+        const u = Math.sin(ang) * rr, v = Math.cos(ang) * rr, len = 0.3 + rng() * 0.9
+        fibre(n, axisVec(ax, u, v, w + len), axisVec(ax, u, v, w - len), th, order, 1, p0, rate, gain)
+      }
+    }
+  }
+}
+
+const common = /* glsl */`
+  uniform float uTime, uLight; uniform vec3 uP;
+  float arcP(float kind, float p0, float rate) { return kind > 1.5 ? 0.1 : fract(p0 - uTime * rate); }
+  float litAmt(float order) { return clamp((uLight - order) / 4.0, 0.0, 1.0); }
+  // the node nearest the camera among all copies of this one
+  vec3 wrapNode(vec3 n) { return n - uP * floor((n - cameraPosition) / uP + 0.5); }
+  // fog that reaches zero before the wrap boundary on every axis, and a general depth fade
+  float wrapFade(vec3 p) { vec3 d = abs(p - cameraPosition) - (uP * 0.5 - 0.6); vec3 f = smoothstep(vec3(0.0), uP * 0.25, -d); return f.x * f.y * f.z; }
+`
+const U = { uTime: { value: 0 }, uLight: { value: 0 }, uP: { value: new THREE.Vector3(...P) }, uRes: { value: new THREE.Vector2(W * DPR, H * DPR) }, uPx: { value: DPR } }
+
+// fibres: instanced screen-space ribbons
+const quad = new THREE.InstancedBufferGeometry()
+quad.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3))
+quad.setIndex([0, 1, 2, 0, 2, 3])
+for (const [k, a, n] of [['iN', fN, 3], ['iA', fA, 3], ['iB', fB, 3], ['iD', fD, 4], ['iE', fE, 4]]) quad.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(a), n))
+quad.instanceCount = fN.length / 3
+const fibreMat = new THREE.ShaderMaterial({
+  uniforms: U, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: common + /* glsl */`
+    uniform vec2 uRes; uniform float uPx;
+    attribute vec3 iN, iA, iB; attribute vec4 iD, iE;
+    varying float vAcross, vAlong, vSeed, vFade; varying vec3 vCol;
+    void main() {
+      vec3 node = wrapNode(iN);
+      vec3 wa = node + iA, wb = node + iB;
+      vec4 va = viewMatrix * vec4(wa, 1.0), vb = viewMatrix * vec4(wb, 1.0);
+      float nz = -0.04;
+      if (va.z > nz && vb.z > nz) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+      float ta = 0.0, tb = 1.0;
+      if (va.z > nz) { ta = (va.z - nz) / (va.z - vb.z); va = mix(va, vb, ta); }
+      if (vb.z > nz) { tb = (va.z - nz) / (va.z - vb.z); vb = mix(va, vb, tb); }
+      vec4 ca = projectionMatrix * va, cb = projectionMatrix * vb;
+      vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5;
+      vec2 d = sb - sa; float L = length(d); d = L > 1e-4 ? d / L : vec2(1.0, 0.0);
+      vec2 nrm = vec2(-d.y, d.x);
+      vec4 c = mix(ca, cb, position.x);
+      c.xy += nrm * position.y * 3.2 * uPx * 2.0 / uRes * c.w;
+      gl_Position = c;
+      vAcross = position.y * 3.2; vAlong = mix(ta, tb, position.x); vSeed = iE.z; vFade = iE.w;
+
+      float theta = iD.x, order = iD.y, seed = iD.z, kind = iD.w;
+      float p = arcP(kind, iE.x, iE.y);
+      float inArc = smoothstep(0.004, -0.004, theta - p);
+      float head = exp(-pow((p - theta) * 28.0, 2.0)) + exp(-pow((p - theta - 1.0) * 28.0, 2.0));
+      vec3 orange = vec3(1.0, 0.54, 0.12), yellow = vec3(1.0, 0.82, 0.25);
+      vec3 col = mix(orange, yellow, seed);
+      float I;
+      if (kind < 0.5) { I = 0.13; col = mix(vec3(0.55, 0.28, 0.08), orange, 0.45); }
+      else if (kind < 1.5) {
+        float l = litAmt(order), flash = l * (1.0 - l) * 4.0;
+        I = iE.w * (l * (0.08 + 0.6 * inArc + 1.6 * head) + flash * 0.9 * inArc);
+        col = mix(col, vec3(1.0, 0.95, 0.85), clamp(head * 0.8 + flash * 0.4, 0.0, 1.0));
+      } else {
+        float k = clamp(uLight - 130.0, 0.0, 1.0);
+        float ember = 0.75 + 0.5 * sin(uTime * 2.1); // a slow ember breath over a fast flicker
+        float fl = ember * (0.8 + 0.2 * sin(uTime * 7.3 + seed * 9.0) * sin(uTime * 3.1));
+        I = k * fl * (0.3 + 1.6 * inArc + 2.0 * head);
+        col = mix(vec3(1.0, 0.38, 0.06), orange, 0.4);
+      }
+      float depth = -mix(va.z, vb.z, position.x);
+      I *= wrapFade(mix(wa, wb, position.x)) * exp(-depth * 0.16) * smoothstep(0.35, 1.6, depth);
+      vCol = col * I;
+    }`,
+  fragmentShader: common + /* glsl */`
+    varying float vAcross, vAlong, vSeed, vFade; varying vec3 vCol;
+    void main() {
+      float a = vAcross;
+      float prof = exp(-a * a * 1.6) + 0.18 * exp(-a * a * 0.25);
+      // dark beams meet end to end (no gap planes to read as seams); a ring's strands fade both ways
+      // a ring's strands fade both ways; bare beam strands (gain 0) meet end to end, so no seam planes
+      float ends = vFade > 0.0 ? smoothstep(0.0, 0.5, vAlong) * smoothstep(1.0, 0.5, vAlong) : 1.0;
+      // moments stretched into strands: slow streaks travelling along the strand
+      float s = 0.62 + 0.25 * sin(vAlong * 23.0 + vSeed * 40.0 - uTime * 0.9) + 0.13 * sin(vAlong * 71.0 + vSeed * 90.0 + uTime * 0.4);
+      gl_FragColor = vec4(vCol * prof * ends * s, 1.0);
+    }`,
+})
+scene.add(Object.assign(new THREE.Mesh(quad, fibreMat), { frustumCulled: false }))
+
+// rings: one quad per ring, in the plane across its section's axis
+const rq = new THREE.InstancedBufferGeometry()
+rq.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3))
+rq.setIndex([0, 1, 2, 0, 2, 3])
+for (const [k, a, n] of [['iN', rN, 3], ['iO', rO, 3], ['iD', rD, 4], ['iE', rE, 4]]) rq.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(a), n))
+rq.instanceCount = rN.length / 3
+const ringMat = new THREE.ShaderMaterial({
+  uniforms: U, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: common + /* glsl */`
+    attribute vec3 iN, iO; attribute vec4 iD, iE;
+    varying vec2 vUv; varying float vI, vP, vKind, vFlash;
+    void main() {
+      float kind = iD.y, ax = iE.x;
+      float sc = kind > 1.5 ? 4.0 : 1.5; // the kindling ring's quad is larger, to hold its ember glow
+      vec2 q = position.xy * ${R.toFixed(3)} * sc;
+      vec3 off = ax > 1.5 ? vec3(q, 0.0) : ax > 0.5 ? vec3(q.x, 0.0, q.y) : vec3(0.0, q.y, q.x);
+      vec3 wp = wrapNode(iN) + iO;
+      vec4 v = viewMatrix * vec4(wp + off, 1.0);
+      gl_Position = projectionMatrix * v;
+      vUv = position.xy * sc;
+      vKind = kind; vP = arcP(kind, iD.z, iD.w);
+      float l = kind < 0.5 ? 0.0 : kind < 1.5 ? litAmt(iD.x) : clamp(uLight - 130.0, 0.0, 1.0);
+      vFlash = l * (1.0 - l) * 4.0;
+      // fades read at the ring's centre: per-vertex depth on a ring crossing the camera smeared a straight-edged gradient across it
+      float cz = -(viewMatrix * vec4(wp, 1.0)).z;
+      vI = (kind < 0.5 ? 0.09 : l * iE.y) * wrapFade(wp) * exp(-max(cz, 0.0) * 0.16) * smoothstep(0.35, 1.6, cz);
+    }`,
+  fragmentShader: common + /* glsl */`
+    varying vec2 vUv; varying float vI, vP, vKind, vFlash;
+    void main() {
+      float r = length(vUv);
+      float w = max(0.035, fwidth(r) * 1.2);
+      float band = exp(-pow((r - 1.0) / w, 2.0));
+      float halo = exp(-pow((r - 1.0) / 0.22, 2.0));
+      float th = fract(atan(vUv.x, vUv.y) / 6.2831853);
+      float inArc = smoothstep(0.004, -0.004, th - vP);
+      float dh = min(abs(th - vP), 1.0 - abs(th - vP));
+      float head = exp(-pow(dh * 6.2831853 / 0.09, 2.0)) * exp(-pow((r - 1.0) / 0.09, 2.0));
+      vec3 orange = vec3(1.0, 0.54, 0.12), yellow = vec3(1.0, 0.82, 0.25);
+      vec3 c;
+      if (vKind < 0.5) c = vec3(0.5, 0.26, 0.08) * band * 0.9;
+      else {
+        float fl = vKind > 1.5 ? (0.75 + 0.5 * sin(uTime * 2.1)) * (0.85 + 0.15 * sin(uTime * 7.3) * sin(uTime * 2.3)) : 1.0;
+        c = (yellow * band * (0.15 + 1.4 * inArc) + orange * halo * 0.35 * inArc) * fl
+          + vec3(1.0, 0.97, 0.9) * head * 2.2 * fl
+          + (vKind > 1.5 ? vec3(1.0, 0.38, 0.06) * (exp(-r * r / 3.0) * 0.9 + exp(-pow((r - 1.0) / 0.35, 2.0)) * 0.9) * fl : vec3(0.0))
+          + orange * vFlash * 0.5 * exp(-r * r);
+      }
+      gl_FragColor = vec4(c * vI, 1.0);
+    }`,
+})
+scene.add(Object.assign(new THREE.Mesh(rq, ringMat), { frustumCulled: false }))
+
+// ---- the flight ----------------------------------------------------------------------------
+// Corridor lines are where two coordinates are half-integers: no ring reaches them. The route runs
+// along them in long straight runs (8-15 cells; vertical ones shorter), turning gently and rarely at
+// a junction onto a perpendicular line. Steady speed, eased turns, a slow roll; nothing sudden.
+// Generated lazily and deterministically, so it never ends and ?t= always gives the same frame.
+const pathRng = (() => { let s = 5; return () => (s = (s * 48271) % 2147483647) / 2147483647 })()
+const pts = [new THREE.Vector3(0.5, 0.5, 4.5), new THREE.Vector3(0.5, 0.5, -8.5)]
+let axis = 2
+function grow() {
+  const last = pts[pts.length - 1]
+  const opts = [0, 1, 2].filter(a => a !== axis)
+  axis = opts.includes(1) && pathRng() < 0.7 ? opts.find(a => a !== 1) : opts[Math.floor(pathRng() * opts.length)]
+  const sign = pathRng() < 0.5 ? -1 : 1
+  const n = axis === 1 ? 3 + Math.floor(pathRng() * 4) : 8 + Math.floor(pathRng() * 8)
+  const p = last.clone(); p.setComponent(axis, p.getComponent(axis) + sign * n); pts.push(p)
+}
+const cum = [0]
+const ensure = s => { while (cum.length < pts.length || cum[cum.length - 1] < s + 20) { if (cum.length >= pts.length) grow(); const i = cum.length; cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1])) } }
+let seg = 1
+// a run is straight; within 1.2 cells of a junction the path eases round a quarter-circle-like
+// corner (quadratic Bezier through the junction), so turns are gentle and never overshoot
+const CORNER = 1.2
+const at = (s, out) => {
+  ensure(s + CORNER)
+  while (seg > 1 && cum[seg - 1] > s) seg--
+  while (cum[seg] < s) seg++
+  const i = seg, a = pts[i - 1], b = pts[i]
+  const toEnd = cum[i] - s, fromStart = s - cum[i - 1]
+  if (toEnd < CORNER && i + 1 < pts.length) { // entering the corner at b
+    const c = pts[i + 1], t = (CORNER - toEnd) / (2 * CORNER)
+    const p0 = tmpA.copy(b).lerp(a, CORNER / a.distanceTo(b)), p2 = tmpB.copy(b).lerp(c, CORNER / b.distanceTo(c))
+    return bez(p0, b, p2, t, out)
+  }
+  if (fromStart < CORNER && i > 1) { // leaving the corner at a
+    const z = pts[i - 2], t = 0.5 + fromStart / (2 * CORNER)
+    const p0 = tmpA.copy(a).lerp(z, CORNER / z.distanceTo(a)), p2 = tmpB.copy(a).lerp(b, CORNER / a.distanceTo(b))
+    return bez(p0, a, p2, t, out)
+  }
+  return out.copy(a).lerp(b, fromStart / (cum[i] - cum[i - 1]))
+}
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3()
+const bez = (p0, p1, p2, t, out) => out.set(0, 0, 0).addScaledVector(p0, (1 - t) ** 2).addScaledVector(p1, 2 * (1 - t) * t).addScaledVector(p2, t * t)
+const ease = t => t * t * (3 - 2 * t)
+const SPEED = 1.6 // cells a second, 1.4x the first flight
+const st = { t: 0, d: new THREE.Vector3(0, 0, -1), up: new THREE.Vector3(0, 1, 0) }
+const pos = new THREE.Vector3(), ahead = new THREE.Vector3(), want = new THREE.Vector3()
+function step(t, dt) {
+  at(SPEED * t, pos); at(SPEED * t + 1.6, ahead)
+  want.subVectors(ahead, pos).normalize()
+  st.d.lerp(want, Math.min(1, dt * 3)).normalize() // the gaze follows the way ahead with a soft lag, never past it
+  st.up.addScaledVector(st.d, -st.up.dot(st.d)).normalize() // carried with the gaze, so a vertical run never flips the view
+}
+function place(t) {
+  if (t < st.t) { st.t = 0; st.d.set(0, 0, -1); st.up.set(0, 1, 0); seg = 1 }
+  const dt = 1 / 60
+  while (st.t + dt <= t) { st.t += dt; step(st.t, dt) }
+  at(SPEED * t, camera.position)
+  const roll = Math.sin(t * 0.21) * 0.16 + Math.sin(t * 0.083) * 0.08 // a slow roll that never settles
+  camera.up.copy(st.up).applyAxisAngle(st.d, roll)
+  camera.lookAt(ahead.copy(camera.position).add(st.d))
+}
+
+let t0 = performance.now()
+addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') t0 = performance.now() })
+function frame(now) {
+  const t = frozen !== null ? parseFloat(frozen) : (now - t0) / 1000
+  U.uTime.value = t + 30 // countdowns already running when we arrive
+  U.uLight.value = 131 * ease(THREE.MathUtils.clamp((t - 0.1) / 2.6, 0, 1)) // the rings light at random over the first seconds
+  place(t)
+  renderer.render(scene, camera)
+  if (frozen === null) requestAnimationFrame(frame)
+  else document.title = 'done'
+}
+requestAnimationFrame(frame)
+</script><script src="nav.js"></script></body></html>

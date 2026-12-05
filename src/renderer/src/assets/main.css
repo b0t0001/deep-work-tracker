@@ -3,6 +3,9 @@
 :root {
   /* Accent is a single variable so the settings colour picker has one thing to set. */
   --accent: #5eead4;
+  /* Text on a solid accent fill: white or near-black, whichever reads on the
+     current accent. Set beside --accent by useAccentSync; see onAccent. */
+  --on-accent: #0b0d10;
   --surface: #14161a;
   --surface-raised: #23262d;
   --border: #ffffff14;
@@ -144,7 +147,7 @@ input {
 /* The highlighted row is the one Enter takes, so it has to be unmistakable. */
 .project-menu button.is-active {
   background: var(--accent);
-  color: #0b0d10;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -321,7 +324,7 @@ input {
 }
 
 .chip.is-active {
-  color: var(--surface);
+  color: var(--on-accent);
   background: var(--accent);
   border-color: var(--accent);
   font-weight: 600;
@@ -350,7 +353,7 @@ input {
   border: none;
   border-radius: 9px;
   background: var(--accent);
-  color: var(--surface);
+  color: var(--on-accent);
   font-size: var(--control);
   font-weight: 600;
   cursor: pointer;
@@ -1457,7 +1460,7 @@ input {
    selected label is dark against it rather than taking --text. */
 .segmented button.is-active {
   background: var(--accent);
-  color: #0b0d10;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -1508,6 +1511,147 @@ input {
   font-size: 12px;
 }
 
+/* ---------- the projects list ---------- */
+
+/* One row a project, its actions on the right, and any confirmation opening
+   underneath it rather than over the page. Keeping the thing being changed on
+   screen while the question is asked is the part a dialog cannot do - and
+   "The app speaks for itself" rules the dialog out anyway. */
+.proj-search {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+
+.proj-search:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--border));
+}
+
+.proj-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  /* Long enough to scroll on 37 projects rather than pushing Backups and the
+     error log off the end of a tab that is already scrolled through. */
+  max-height: 460px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.proj {
+  border-bottom: 1px solid var(--border);
+}
+
+.proj:last-child {
+  border-bottom: none;
+}
+
+.proj__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+}
+
+.proj__name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+/* A hidden project is still listed - this is where it is brought back - but
+   it reads as set aside rather than as one of the live ones. */
+.proj.is-hidden .proj__name {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.proj__badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.proj__count {
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.proj__tools {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.proj__tools .action {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.proj-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, var(--border));
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+
+.proj-rename:focus {
+  outline: none;
+}
+
+/* The confirmation, in the row. */
+.proj__strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px 12px;
+  border-top: 1px dashed var(--border);
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.proj__strip strong {
+  color: var(--text);
+}
+
+/* Something is about to move or go. Tinted, not shouted: the words say what
+   happens and the buttons are a click away from it. */
+.proj__strip--warn {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+
+.proj__strip select {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
 .backup-path {
   display: flex;
   align-items: center;
@@ -1548,7 +1692,7 @@ input {
 .action--primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #0b0d10;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -1695,37 +1839,65 @@ input {
 /* ---------- stop prompt ---------- */
 
 /* Offered after a stop, never blocking: it overlays rather than displacing the
-   layout, and clears itself after 30 seconds. Roughly three quarters of
-   sessions end early, so a prompt that demanded an answer would fire almost
-   every time and the logging would simply stop happening. */
-/* Sits directly above the reason row, sharing its treatment. Both overlay the
-   card and both are declared after the dial, which is what keeps the card
-   draggable - see CLAUDE.md on drag regions. */
-.stop-output {
+   layout, and starting again is always possible. It stays until a reason is
+   picked - only done, tired and cut off end a session (the user, 11/11/2026),
+   so it no longer dismisses itself.
+
+   Its type is the dial's, not a caption's. "i swear the font isn't the same":
+   it was the same face, Archivo, at 11px and the default weight beside a
+   clock and project drawn light and tightly tracked at two and three times
+   the size - which reads as a different font. And it takes the accent
+   ("instead of being just plain white on black"): the strips are tinted with
+   it and the reasons are drawn in it, so the strip belongs to the window it
+   sits in rather than floating over it as a black slab.
+
+   Both strips overlay the card and are declared after the dial, which is what
+   keeps the card draggable - see CLAUDE.md on drag regions. */
+.stop-output,
+.stop-prompt {
   position: absolute;
   right: var(--pad);
-  bottom: calc(var(--pad) + 36px);
   left: var(--pad);
   z-index: 3;
   display: flex;
-  gap: 4px;
   align-items: center;
-  padding: 4px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
   backdrop-filter: blur(8px);
+  font-weight: 300;
+  letter-spacing: -0.01em;
   -webkit-app-region: no-drag;
+}
+
+.stop-output {
+  bottom: calc(var(--pad) + clamp(26px, 14.5vmin, 58px));
+  gap: 4px;
+}
+
+.stop-prompt {
+  bottom: var(--pad);
+  gap: 4px;
+  justify-content: space-between;
 }
 
 .stop-output input {
   min-width: 0;
-  padding: 3px 6px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-raised);
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--text);
   font-family: inherit;
-  font-size: clamp(9px, 5vmin, 15px);
+  font-size: clamp(10px, 5.4vmin, 20px);
+  font-weight: 300;
+  letter-spacing: -0.01em;
+  transition: border-color 120ms ease;
+}
+
+.stop-output input::placeholder {
+  color: color-mix(in srgb, var(--text-dim) 70%, transparent);
 }
 
 .stop-output input:focus {
@@ -1743,72 +1915,63 @@ input {
   flex: 1 1 auto;
 }
 
-.stop-prompt {
-  position: absolute;
-  right: var(--pad);
-  bottom: var(--pad);
-  left: var(--pad);
-  z-index: 3;
-  display: flex;
-  gap: 3px;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-app-region: no-drag;
-}
-
+/* The three reasons are what end a session, so they are solid accent with
+   --on-accent text, the start button's treatment. They were accent text on an
+   accent tint, which on Ruby is red on red: "i don't want red text on a red
+   background... this needs to generalize for all the accent colors and still
+   be readable." --on-accent is white or near-black per accent, held to 4.5:1
+   on every one by accents-check. Hover lifts them; keyboard focus, which is
+   where Enter from the unit field lands, rings them in the text colour. */
 .stop-prompt button {
-  padding: 4px 7px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: clamp(2px, 1.2vmin, 9px) 2px;
   border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: clamp(9px, 5vmin, 15px);
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: inherit;
+  font-size: clamp(10px, 5.4vmin, 20px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: filter 120ms ease;
 }
 
 .stop-prompt button:hover {
+  filter: brightness(1.12);
+}
+
+.stop-prompt button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+/* Undo is the way back, not an answer, so it is the quiet one: plain text,
+   no fill, sized to its word rather than sharing the row equally. */
+.stop-prompt .stop-prompt__undo {
+  flex: 0 0 auto;
+  padding-inline: clamp(4px, 2vmin, 10px);
+  background: transparent;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.stop-prompt .stop-prompt__undo:hover,
+.stop-prompt .stop-prompt__undo:focus-visible {
+  background: transparent;
   color: var(--text);
+  filter: none;
 }
 
-.stop-prompt__undo {
-  color: var(--accent) !important;
-  font-weight: 600;
-}
-
-/* Secondary, deliberately.
-
-   This control has now been wrong in both directions. It began at
-   `opacity: 0.6`, inherited from when it was a dismiss nobody should notice,
-   which made the thing confirming the save the faintest pixel in the window.
-   I then overcorrected to the accent at a size up, which made it outrank the
-   reason buttons.
-
-   The reasons ARE the confirm - the user finishes on "done", "tired" or "cut
-   off", and this is the path for when none of them fits. So it takes the
-   reasons' own colour and close to their size; being a glyph among words it
-   reads a little quieter than they do without being told to. Hover brings it
-   up, the way everything else in this window announces itself.
-
-   No opacity. Dimming is what made it invisible, and "quieter than the
-   reasons" is a different instruction from "faded". */
-.stop-prompt__confirm {
-  margin-left: 2px;
-  font-size: clamp(10px, 5.4vmin, 16px);
-  line-height: 1;
-}
-
-.stop-prompt__confirm:hover:not(:disabled) {
+/* The "Saved · 340 words" note that replaces the reasons for a beat. */
+.stop-prompt--saved {
+  justify-content: center;
+  padding: clamp(2px, 1.2vmin, 9px) 8px;
   color: var(--accent);
-}
-
-.stop-prompt__confirm:disabled {
-  opacity: 0.45;
-  cursor: default;
+  font-size: clamp(10px, 5.4vmin, 20px);
+  font-weight: 500;
 }
 
 .field {
@@ -3236,5 +3399,468 @@ select:focus-visible {
   .an-slot,
   .an-section {
     transition: none !important;
+  }
+}
+
+/* ---------- confirming in place ---------- */
+
+/* **At the end of the file on purpose.** These rules lost to `.action` and to
+   the grid's own row background, both of which are declared later and at the
+   same specificity, so the strip computed as `rgba(255,255,255,0.03)` - the
+   ordinary row tint - and its action button as plain white. Measured, not
+   guessed: `confirm-check.ts` reads the computed background and colour, since
+   a confirmation that looks like another table row is exactly the thing this
+   change exists to avoid, and it is invisible in the markup.
+
+/* The red this file already uses, named once. It was written as the literal
+   `#e5484d` in `notice--bad` and nowhere else; three new rules wanting it is
+   the point at which a second copy becomes a thing that drifts. */
+.dashboard {
+  --danger: #e5484d;
+}
+
+/* *"deleting sessions still has a windows popup. this should be an in-app
+   popup"* (11/11/2026). Every yes/no in the dashboard is now a strip under
+   the thing it is about, which is the part a modal cannot do: the row being
+   deleted, with its date and hours, stays on screen while the question is
+   asked, so the answer is read off the table rather than off a sentence. */
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+
+.confirm strong {
+  color: var(--text);
+}
+
+/* In a panel rather than in a table cell, where the padding is the row's. */
+.confirm--block {
+  margin: 12px 0 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+/* The row under the row. It carries the tint rather than the cell, so the
+   colour runs the full width of the table instead of stopping at a column.
+   Written with the table in the selector to beat `.grid tbody tr:hover td`,
+   which is more specific than a bare `.confirm-row > td` and was repainting
+   the strip as an ordinary hovered row - and the pointer is always on it,
+   because it appears under the button that was just clicked. */
+.grid tbody tr.confirm-row td,
+.grid tbody tr.confirm-row:hover td {
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+  border-top: 1px dashed color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+/* The button that does the thing, told apart from Cancel by more than
+   position - this is the one that cannot be taken back by clicking again. */
+.action--danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--danger);
+}
+
+.action--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: var(--danger);
+}
+
+/* ---------- the year in review ---------- */
+
+/*
+ * At the end of the file on purpose: the confirmation strips above had to
+ * move here for the same reason, and a later rule of equal specificity wins.
+ *
+ * Colour is set inline, per slide, from the accent and its complement - see
+ * Wrapped.tsx. Nothing here names a colour except the shapes, which use
+ * `currentColor` and so can never disagree with the text above them.
+ */
+
+.wrapped-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  margin: 0 0 18px;
+  padding: 18px 22px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--accent);
+  /* Declared after the shorthand, which would otherwise reset it. The sheen
+     peaks in the empty top-right corner, away from the text. */
+  background-image: radial-gradient(
+    120% 190% at 100% 0%,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0) 62%
+  );
+  color: var(--on-accent);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wrapped-card__kicker {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.wrapped-card__title {
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.wrapped-card__go {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.wrapped {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #14161a;
+  color: #f2f4f7;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.wrapped__bars {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  padding: 14px 18px 0;
+}
+
+.wrapped__bar {
+  flex: 1 1 0;
+  height: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.28;
+}
+
+.wrapped__bar.is-done {
+  opacity: 1;
+}
+
+/* The whole stage is the Next button, so a click anywhere advances. The close
+   control is declared after it and so stays clickable. */
+.wrapped__advance {
+  /* Static, so the stage inside it is placed against the whole window and the
+     art runs under the progress bars and the footer, as the prototypes do. */
+  position: static;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 0 clamp(28px, 6vw, 120px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* The whole slide is this button, so its focus ring was a line across the
+   window. Keyboard users have the arrow keys and the footer's own buttons. */
+.wrapped__advance:focus,
+.wrapped__advance:focus-visible {
+  outline: none;
+}
+
+/*
+ * `width: 100%` is load-bearing, not tidiness: the slide is a flex item of
+ * `.wrapped__advance`, so without it the box is shrink-to-fit and every chart
+ * inside gets its *intrinsic* width rather than the slide's. That is what drew
+ * the calendar 440px wide in an 1100px slide and collapsed the project grid's
+ * `1fr` column onto its cells - text and figures looked right throughout,
+ * because their own width is what they want anyway.
+ */
+/*
+ * The 3D stage: one canvas behind the slide, filling it.
+ *
+ * **Hidden until a scene says it has something to draw.** `has-scene` is set by
+ * the stage once a slide's module has loaded; without it the canvas is not
+ * shown and the slide's CSS field is the picture, which is what a slide nobody
+ * has built a scene for still looks like. `visibility`, not `display`, because
+ * a display-none stage reports a zero size to its ResizeObserver and the
+ * renderer would size itself to nothing.
+ *
+ * **A live scene stands the colour field down**, through the sibling selector
+ * rather than a second class on `.wrapped`: the stage is declared before the
+ * arcs, so `~` reaches them, and the component needs no state for something
+ * only the loader knows. A scene's ground is `HAZE` and its own colour is in
+ * it; arcs over that are two colour fields fighting.
+ */
+.wrapped__stage {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wrapped__stage.has-scene {
+  visibility: visible;
+}
+
+.wrapped__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * A scene replaces its slide's flat chart rather than sitting behind it. The
+ * Sun Stone is the twelve months, the Golden Record is the fifty-two weeks and
+ * the flyby is the heatmap - drawing the flat version as well would be the
+ * same figures twice, once in three dimensions and once in two.
+ *
+ * Keyed on the live scene rather than on a list of slide ids, so it needs no
+ * registry: a slide whose scene nobody has built yet keeps its chart.
+ */
+.wrapped__stage.has-scene ~ .wrapped__slide .wrapped__chart,
+.wrapped__stage.has-scene ~ .wrapped__slide .wrapped__rows {
+  display: none;
+}
+
+.wrapped__slide {
+  position: relative;
+  width: 100%;
+  max-width: 1100px;
+  animation: wrapped-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Stepping back has to look like stepping back, or Back reads as another
+   Next. Same curve, opposite side. */
+.wrapped__slide.is-back {
+  animation-name: wrapped-in-back;
+}
+
+/* A task name as the headline: words, not a figure, so they wrap at a size that stays on screen. */
+.wrapped__headline.is-long {
+  font-size: clamp(40px, 6vw, 104px);
+  line-height: 0.95;
+}
+.wrapped__headline {
+  margin: 0;
+  font-size: clamp(56px, 10.5vw, 184px);
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  line-height: 0.88;
+  /* Tabular figures, because the headline counts up: proportional digits
+     change width as it climbs and the whole line jitters. */
+  font-variant-numeric: tabular-nums;
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped__caption {
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+  margin: 10px 0 0;
+  font-size: clamp(19px, 2.3vw, 40px);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.15;
+}
+
+.wrapped__detail {
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 210ms both;
+  margin: 18px 0 0;
+  font-size: clamp(13px, 1.1vw, 18px);
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.wrapped__rows {
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+  max-width: 620px;
+}
+
+/* The delay is set inline, per row, since it counts up with the index. */
+.wrapped__rows li {
+  animation: wrapped-rise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 12px;
+  margin-bottom: 5px;
+  font-size: clamp(14px, 1.3vw, 21px);
+  font-weight: 600;
+}
+
+.wrapped__rowbar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 7px;
+  background: currentColor;
+  opacity: 0.18;
+  /* Grown with a transform rather than by animating the inline width, which
+     would be a layout pass per frame for every row at once. */
+  transform-origin: left center;
+  animation: wrapped-grow 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wrapped__rowlabel,
+.wrapped__rowvalue {
+  position: relative;
+}
+
+.wrapped__rowvalue {
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Back and Next are real buttons in a row of their own, not halves of the
+ * stage. Invisible tap zones are the control nobody knows exists, which is the
+ * rule the pace window's close button was fixed for; and the stage click still
+ * advances, so the fast way round is unchanged.
+ *
+ * Declared after `.wrapped__advance` in the markup as well as here, since the
+ * stage covers the window and a sibling before it would be under it.
+ */
+.wrapped__foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 clamp(20px, 4vw, 48px) clamp(16px, 3vh, 32px);
+}
+
+.wrapped__step {
+  padding: 9px 18px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.wrapped__step:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* Disabled rather than missing on the first slide: a control that disappears
+   moves the two beside it. */
+.wrapped__step:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.wrapped__close {
+  position: absolute;
+  top: 26px;
+  right: 18px;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.wrapped__close:hover {
+  opacity: 1;
+}
+
+.wrapped__count {
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sideways, so forward and back are told apart. */
+/* ----------------------------------------------------------------------- *
+ * Wrapped's charts
+ *
+ * Sized in viewport units with a floor and a ceiling, so they grow and shrink
+ * with the slide rather than needing a breakpoint of their own.
+ *
+ * **A chart is as wide as the slide**, not capped narrower. Capped at 760px
+ * inside an 1100px slide the month bars read as a thumbnail under a 184px
+ * headline, with half the slide empty beneath them - and the calendar, capped
+ * at 680, was a smudge nobody could pick a day out of.
+ * ----------------------------------------------------------------------- */
+
+.wrapped__chart {
+  margin: 26px 0 0;
+  animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+@keyframes wrapped-grow-y {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes wrapped-in {
+  from {
+    opacity: 0;
+    transform: translate3d(46px, 0, 0);
+  }
+}
+
+@keyframes wrapped-in-back {
+  from {
+    opacity: 0;
+    transform: translate3d(-46px, 0, 0);
+  }
+}
+
+@keyframes wrapped-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+}
+
+@keyframes wrapped-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/*
+ * The motion is the only thing that goes; the layout, the colour and the grain
+ * stay. The counting headline is turned off in the hook rather than here - a
+ * `none` would stop the tween and still leave the number starting at zero.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .wrapped__slide,
+  .wrapped__headline,
+  .wrapped__caption,
+  .wrapped__detail,
+  .wrapped__rows li,
+  .wrapped__rowbar,
+  .wrapped__chart {
+    animation: none;
   }
 }

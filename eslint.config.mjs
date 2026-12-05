@@ -8,7 +8,9 @@ import eslintPluginReactRefresh from 'eslint-plugin-react-refresh'
 export default defineConfig(
   // .claude/ holds other agents' git worktrees: their work in progress is not
   // this checkout's code, and linting it reported 57 problems that were not here.
-  { ignores: ['**/node_modules', '**/dist', '**/out', '.claude/**'] },
+  {
+    ignores: ['**/node_modules', '**/dist', '**/out', '.claude/**', 'notes/**', '.superpowers/**']
+  },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,
   eslintPluginReact.configs.flat['jsx-runtime'],

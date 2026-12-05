@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react'
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useState } from 'react'
 import { ACCENTS, ACCENT_KEY, DEFAULT_ACCENT, isKnownAccent } from '@shared/accents'
 import { acceleratorFromEvent, describeAccelerator } from '@shared/accelerator'
 import { formatDurationInput, parseDurationMs } from '@shared/duration'
@@ -49,6 +49,8 @@ import { PreviewBanner } from './components/PreviewBanner'
 import { RangePicker } from './components/RangePicker'
 import { CompareBox } from './components/CompareBox'
 import { INSIGHT_KEY, InsightCard } from './components/InsightCard'
+import { WrappedCard, WrappedStory } from './components/Wrapped'
+import { buildWrapped, wrappedYear } from '@shared/wrapped'
 
 /*
  * The Constellation panel is its own chunk. Every window loads this bundle,
@@ -322,6 +324,10 @@ function SettingsTab(): React.JSX.Element {
           grid at all, and then the two spare tracks collapse and the three
           groups take a third each. */}
       <div className="set-group set-group--wide">
+        <h2>Projects</h2>
+        <Projects />
+      </div>
+      <div className="set-group set-group--wide">
         <h2>Backups</h2>
         <Backups />
       </div>
@@ -404,10 +410,356 @@ function size(bytes: number): string {
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+interface ProjectAdminRow {
+  id: number
+  name: string
+  archived: boolean
+  sessions: number
+  hours: number
+  tags: number
+  lastUsed: string | null
+}
+
+type ProjectResult =
+  | { ok: true }
+  | { ok: false; conflict: { id: number; name: string; sessions: number } }
+  | { ok: false; reason: string }
+
+/** Which row, if any, has opened one of its actions. Only ever one at a time. */
+type Open =
+  | { kind: 'rename'; id: number; text: string }
+  | { kind: 'merge'; id: number; into: number | null }
+  | { kind: 'mergeConfirm'; id: number; into: number; sessions: number; tags: number }
+  | { kind: 'delete'; id: number }
+  | null
+
+/**
+ * Curating the projects the app recognises.
+ *
+ * *"i should be able to manually adjust what projects the app recognizes"*
+ * (11/09/2026). Typing a new name in the timer is still how a project comes
+ * into existence - CLAUDE.md gives the reason, and it has not changed - but a
+ * name created by a typo had nowhere to be removed from. This is that place,
+ * in Settings rather than anywhere near the timer.
+ *
+ * **Every confirmation happens in the row**, not in a Windows dialog: see
+ * "The app speaks for itself". A merge and a delete each open a strip under
+ * the project they are about to change, stating what will move or go, with
+ * the action and Cancel beside it. That also keeps the thing being confirmed
+ * on screen while the question is asked, which a modal cannot.
+ */
+function Projects(): React.JSX.Element {
+  const [rows, setRows] = useState<ProjectAdminRow[] | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<Open>(null)
+  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null)
+
+  const load = useCallback(() => {
+    void (window.api.projects.list() as Promise<ProjectAdminRow[]>)
+      .then((list) => {
+        setRows(list)
+        setFailed(null)
+      })
+      .catch((error: unknown) => setFailed(String(error)))
+  }, [])
+
+  useEffect(() => load(), [load])
+
+  /** Whatever it was, say what happened and show the list as it now is. */
+  const after = (result: ProjectResult, done: string): void => {
+    if (result.ok) {
+      setOpen(null)
+      setNotice({ text: done, bad: false })
+      load()
+      return
+    }
+    if ('reason' in result) setNotice({ text: result.reason, bad: true })
+  }
+
+  const rename = (row: ProjectAdminRow, text: string): void => {
+    void (window.api.projects.rename(row.id, text) as Promise<ProjectResult>)
+      .then((result) => {
+        // A name that already belongs to another project is not an error to
+        // report - it is the drift this screen exists to repair, so the
+        // answer is the merge it implies, offered with its counts.
+        if (!result.ok && 'conflict' in result) {
+          setNotice(null)
+          setOpen({
+            kind: 'mergeConfirm',
+            id: row.id,
+            into: result.conflict.id,
+            sessions: row.sessions,
+            tags: row.tags
+          })
+          return
+        }
+        after(result, `Renamed to ${text.trim()}.`)
+      })
+      .catch((error: unknown) => setNotice({ text: String(error), bad: true }))
+  }
+
+  const merge = (fromId: number, intoId: number, intoName: string): void => {
+    void (window.api.projects.merge(fromId, intoId) as Promise<ProjectResult>)
+      .then((result) => after(result, `Merged into ${intoName}.`))
+      .catch((error: unknown) => setNotice({ text: String(error), bad: true }))
+  }
+
+  const hide = (row: ProjectAdminRow): void => {
+    void (window.api.projects.setArchived(row.id, !row.archived) as Promise<ProjectResult>)
+      .then((result) =>
+        after(
+          result,
+          row.archived
+            ? `${row.name} is suggested again.`
+            : `${row.name} is hidden from suggestions. Its ${row.sessions.toLocaleString()} sessions are untouched.`
+        )
+      )
+      .catch((error: unknown) => setNotice({ text: String(error), bad: true }))
+  }
+
+  const remove = (row: ProjectAdminRow): void => {
+    void (window.api.projects.remove(row.id) as Promise<ProjectResult>)
+      .then((result) => after(result, `Deleted ${row.name}.`))
+      .catch((error: unknown) => setNotice({ text: String(error), bad: true }))
+  }
+
+  if (rows === null && failed !== null) {
+    return (
+      <p className="muted">
+        The projects could not be read: {failed}. The details are in the error log below.{' '}
+        <button className="action" onClick={load}>
+          Try again
+        </button>
+      </p>
+    )
+  }
+  if (rows === null) return <p className="muted">Loading…</p>
+
+  const needle = query.trim().toLowerCase()
+  const shown = needle === '' ? rows : rows.filter((row) => row.name.toLowerCase().includes(needle))
+  const hidden = rows.filter((row) => row.archived).length
+
+  return (
+    <>
+      <p className="muted">
+        Every project the app knows about. Typing a new name in the timer still creates one — this
+        is where the list gets tidied afterwards. <strong>Renaming</strong> fixes history, because
+        sessions point at the project rather than carrying its name. <strong>Merging</strong> moves
+        every session and tag to another project and removes this one, which is how two spellings of
+        the same thing become one. <strong>Hiding</strong> stops a name being suggested in the timer
+        without touching its sessions — a finished project keeps all of its history in the
+        analytics. <strong>Deleting</strong> is only offered for a project nothing points at.
+      </p>
+
+      <div className="row">
+        <input
+          className="proj-search"
+          type="text"
+          value={query}
+          placeholder="Search projects"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <span className="muted">
+          {rows.length.toLocaleString()} projects
+          {hidden > 0 && `, ${hidden} hidden`}
+          {needle !== '' && ` · ${shown.length.toLocaleString()} matching`}
+        </span>
+      </div>
+
+      {notice && <p className={`notice notice--${notice.bad ? 'bad' : 'good'}`}>{notice.text}</p>}
+
+      <ul className="proj-list">
+        {shown.map((row) => {
+          const mine = open !== null && open.id === row.id
+          return (
+            <li key={row.id} className={`proj${row.archived ? ' is-hidden' : ''}`}>
+              <div className="proj__head">
+                <span className="proj__name">
+                  {mine && open.kind === 'rename' ? (
+                    <input
+                      className="proj-rename"
+                      type="text"
+                      autoFocus
+                      value={open.text}
+                      onChange={(event) => setOpen({ ...open, text: event.target.value })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') rename(row, open.text)
+                        if (event.key === 'Escape') setOpen(null)
+                      }}
+                    />
+                  ) : (
+                    row.name
+                  )}
+                  {row.archived && <span className="proj__badge">hidden</span>}
+                </span>
+                <span className="proj__count">
+                  {row.sessions.toLocaleString()} session{row.sessions === 1 ? '' : 's'} ·{' '}
+                  {row.hours.toFixed(1)} h{row.lastUsed !== null && ` · last ${row.lastUsed}`}
+                </span>
+                <span className="proj__tools">
+                  {mine && open.kind === 'rename' ? (
+                    <>
+                      <button
+                        className="action action--primary"
+                        onClick={() => rename(row, open.text)}
+                      >
+                        Save
+                      </button>
+                      <button className="action" onClick={() => setOpen(null)}>
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        className="action"
+                        onClick={() => {
+                          setNotice(null)
+                          setOpen({ kind: 'rename', id: row.id, text: row.name })
+                        }}
+                      >
+                        Rename
+                      </button>
+                      <button
+                        className="action"
+                        onClick={() => {
+                          setNotice(null)
+                          setOpen({ kind: 'merge', id: row.id, into: null })
+                        }}
+                      >
+                        Merge…
+                      </button>
+                      <button className="action" onClick={() => hide(row)}>
+                        {row.archived ? 'Suggest again' : 'Hide'}
+                      </button>
+                      <button
+                        className="action"
+                        onClick={() => {
+                          setNotice(null)
+                          if (row.sessions > 0 || row.tags > 0) remove(row)
+                          else setOpen({ kind: 'delete', id: row.id })
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              {mine && open.kind === 'merge' && (
+                <div className="proj__strip">
+                  <span>Move {row.sessions.toLocaleString()} sessions into</span>
+                  <select
+                    value={open.into === null ? '' : String(open.into)}
+                    onChange={(event) =>
+                      setOpen({
+                        ...open,
+                        into: event.target.value === '' ? null : Number(event.target.value)
+                      })
+                    }
+                  >
+                    <option value="">choose a project</option>
+                    {rows
+                      .filter((other) => other.id !== row.id)
+                      .map((other) => (
+                        <option key={other.id} value={String(other.id)}>
+                          {other.name}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    className="action action--primary"
+                    disabled={open.into === null}
+                    onClick={() => {
+                      if (open.into === null) return
+                      setOpen({
+                        kind: 'mergeConfirm',
+                        id: row.id,
+                        into: open.into,
+                        sessions: row.sessions,
+                        tags: row.tags
+                      })
+                    }}
+                  >
+                    Continue
+                  </button>
+                  <button className="action" onClick={() => setOpen(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {mine && open.kind === 'mergeConfirm' && (
+                <div className="proj__strip proj__strip--warn">
+                  <span>
+                    {open.sessions.toLocaleString()} session{open.sessions === 1 ? '' : 's'}
+                    {open.tags > 0 && ` and ${open.tags} tag${open.tags === 1 ? '' : 's'}`} move to{' '}
+                    <strong>{rows.find((other) => other.id === open.into)?.name}</strong>, and{' '}
+                    <strong>{row.name}</strong> is removed. The sessions are kept.
+                  </span>
+                  <button
+                    className="action action--primary"
+                    onClick={() =>
+                      merge(
+                        row.id,
+                        open.into,
+                        rows.find((other) => other.id === open.into)?.name ?? ''
+                      )
+                    }
+                  >
+                    Merge
+                  </button>
+                  <button className="action" onClick={() => setOpen(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {mine && open.kind === 'delete' && (
+                <div className="proj__strip proj__strip--warn">
+                  <span>
+                    Delete <strong>{row.name}</strong>? Nothing points at it, so nothing else
+                    changes.
+                  </span>
+                  <button className="action action--primary" onClick={() => remove(row)}>
+                    Delete
+                  </button>
+                  <button className="action" onClick={() => setOpen(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {shown.length === 0 && <p className="muted">No project matches “{query.trim()}”.</p>}
+    </>
+  )
+}
+
 function Backups(): React.JSX.Element {
   const [status, setStatus] = useState<BackupStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<string | null>(null)
+  /*
+   * The restore waiting to be confirmed, with everything the question needs
+   * to state. Null the rest of the time, which is also what Cancel sets.
+   */
+  const [pending, setPending] = useState<{
+    file: string
+    rows: number
+    hours: number
+    firstDate: string
+    lastDate: string
+    projects: number
+    replaces: number
+  } | null>(null)
+  /* Which colour the line takes. Every outcome used to be green, including
+     "Backup failed", which is the one case the colour is for. */
+  const [failed, setFailed] = useState(false)
 
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -449,20 +801,17 @@ function Backups(): React.JSX.Element {
       return
     }
 
-    const confirmed = await window.api.ui.confirm({
-      title: 'Restore from a backup',
-      message:
-        `Replace everything with ${preview.rows.toLocaleString()} sessions ` +
-        `(${preview.hours.toFixed(1)} h, ${preview.projects} projects)?`,
-      detail:
-        `The backup covers ${formatDateRange(preview.firstDate, preview.lastDate)}.\n\n` +
-        (preview.replaces > 0
-          ? `${preview.replaces.toLocaleString()} sessions currently in the app will be replaced. A backup of them is written first, so this is reversible.`
-          : 'There is nothing in the app to replace.'),
-      confirmLabel: 'Restore'
-    })
-    if (!confirmed) return
+    // Asked in the panel, under the button that was pressed, with the numbers
+    // in hand - how many rows are coming in against how many are going out -
+    // rather than a Windows dialog carrying a generic warning nobody reads.
+    setPending({ file, ...preview })
+  }
 
+  async function doRestore(): Promise<void> {
+    const ready = pending
+    if (ready === null) return
+    const file = ready.file
+    setPending(null)
     setBusy(true)
     try {
       const done = (await window.api.backups.restore(file)) as {
@@ -478,6 +827,7 @@ function Backups(): React.JSX.Element {
       )
       load()
     } catch (error) {
+      setFailed(true)
       setResult(`Restore failed, nothing was changed. ${String(error)}`)
     } finally {
       setBusy(false)
@@ -493,6 +843,7 @@ function Backups(): React.JSX.Element {
         rows?: number
         reason?: string
       }
+      setFailed(!outcome.written)
       setResult(
         outcome.written
           ? `Backed up ${outcome.rows?.toLocaleString()} sessions.`
@@ -500,7 +851,41 @@ function Backups(): React.JSX.Element {
       )
       load()
     } catch (error) {
+      setFailed(true)
       setResult(`Backup failed. ${String(error)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * The sheet, to wherever the user picks.
+   *
+   * A cancelled dialog says nothing: the user closed it, so they know what
+   * happened, and a line reporting it would be the app narrating their own
+   * click back at them. Everything else - written, or a reason it was not -
+   * is said here rather than in a Windows dialog.
+   */
+  async function exportExcel(): Promise<void> {
+    setBusy(true)
+    setResult(null)
+    try {
+      const outcome = (await window.api.backups.exportExcel()) as {
+        ok: boolean
+        path?: string
+        rows?: number
+        reason?: string
+      }
+      if (outcome.ok) {
+        setFailed(false)
+        setResult(`Wrote ${outcome.rows?.toLocaleString()} sessions to ${outcome.path}.`)
+      } else if (outcome.reason) {
+        setFailed(true)
+        setResult(`The spreadsheet could not be written. ${outcome.reason}`)
+      }
+    } catch (error) {
+      setFailed(true)
+      setResult(`The spreadsheet could not be written. ${String(error)}`)
     } finally {
       setBusy(false)
     }
@@ -538,9 +923,20 @@ function Backups(): React.JSX.Element {
         deleted outright, so a mistake in the retention rule is recoverable for 30 days.
       </p>
 
+      <p className="muted">
+        <strong>Export to Excel</strong> writes the same history as an .xlsx laid out like the
+        spreadsheet this app replaced — one row a session, Date, Block, Tasks, Start, End, Total
+        Time, Work Done and Efficiency, with Start and End as countdown readings so Start minus End
+        is the time worked. Dates, durations and hours are real numbers there, so Excel can chart
+        them. It is a copy to read and keep, not one of the backups above: restoring reads the CSV.
+      </p>
+
       <div className="row">
         <button className="action action--primary" disabled={busy} onClick={() => void backupNow()}>
           {busy ? 'Working…' : 'Back up now'}
+        </button>
+        <button className="action" disabled={busy} onClick={() => void exportExcel()}>
+          Export to Excel…
         </button>
         <button className="action" disabled={busy} onClick={() => void restore()}>
           Restore from a backup…
@@ -555,7 +951,26 @@ function Backups(): React.JSX.Element {
         </span>
       </div>
 
-      {result && <p className="notice notice--good">{result}</p>}
+      {pending !== null && (
+        <div className="confirm confirm--block">
+          <span>
+            Replace everything with <strong>{pending.rows.toLocaleString()} sessions</strong> (
+            {pending.hours.toFixed(1)} h, {pending.projects} projects) covering{' '}
+            {formatDateRange(pending.firstDate, pending.lastDate)}?{' '}
+            {pending.replaces > 0
+              ? `${pending.replaces.toLocaleString()} sessions currently in the app will be replaced — a backup of them is written first, so this is reversible.`
+              : 'There is nothing in the app to replace.'}
+          </span>
+          <button className="action action--danger" autoFocus onClick={() => void doRestore()}>
+            Restore
+          </button>
+          <button className="action" onClick={() => setPending(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {result && <p className={`notice notice--${failed ? 'bad' : 'good'}`}>{result}</p>}
 
       {status.backups.length > 0 && (
         <table className="grid">
@@ -1116,6 +1531,7 @@ function AnalyticsTab(): React.JSX.Element {
   const accent = useAccentSync()
   const { layout, persists, update, reset } = useLayout()
   const [editing, setEditing] = useState(false)
+  const [story, setStory] = useState(false)
   /*
    * One commit point for both kinds of drag.
    *
@@ -1260,6 +1676,16 @@ function AnalyticsTab(): React.JSX.Element {
   }
 
   const today = localToday()
+
+  /*
+   * The year in review, in December only - `wrappedYear` holds that rule.
+   *
+   * Built from the rows the insights card already gets rather than a query of
+   * its own, and left out entirely when the year has too little in it to say
+   * anything, so a card that opens on nothing cannot exist.
+   */
+  const year = wrappedYear(today)
+  const slides = year === null ? [] : buildWrapped(data.sessionRows, year)
 
   /*
    * What is left of the figure row's own arithmetic.
@@ -1407,6 +1833,18 @@ function AnalyticsTab(): React.JSX.Element {
         />
       </header>
 
+      {year !== null && slides.length > 0 && (
+        <WrappedCard year={year} onOpen={() => setStory(true)} />
+      )}
+      {story && slides.length > 0 && (
+        <WrappedStory
+          slides={slides}
+          year={year ?? new Date().getFullYear()}
+          sessionRows={data.sessionRows}
+          onClose={() => setStory(false)}
+        />
+      )}
+
       {/*
        * The stat row, with a range on each tile that has one.
        *
@@ -1496,25 +1934,38 @@ function AnalyticsTab(): React.JSX.Element {
                     layout={layout}
                     onChange={update}
                   >
-                    <PanelContent
-                      id={id as PanelId}
-                      data={data}
-                      accent={accent}
-                      today={today}
-                      range={rangeFor(layout, id as PanelId)}
-                      customText={customTextFor(layout, id as PanelId)}
-                      onRange={setRange}
-                      onCustom={setCustom}
-                      {...(id === 'constellation'
-                        ? {
-                            hiddenProjects:
-                              layout.constellationHidden === undefined
-                                ? null
-                                : JSON.stringify(layout.constellationHidden),
-                            onHiddenProjects: setHiddenProjects
-                          }
-                        : {})}
-                    />
+                    {/*
+                     * While the story is open its opening slide carries a
+                     * cloud of its own, and this one is behind a full-window
+                     * overlay - on screen as far as the IntersectionObserver
+                     * is concerned, so it would go on drawing unseen. Dropping
+                     * it leaves one cloud drawing and releases this context
+                     * through the panel's own `forceContextLoss` cleanup; the
+                     * placeholder holds the height, so nothing below moves.
+                     */}
+                    {id === 'constellation' && story ? (
+                      <div className="an-panel" style={{ minHeight: 520 }} />
+                    ) : (
+                      <PanelContent
+                        id={id as PanelId}
+                        data={data}
+                        accent={accent}
+                        today={today}
+                        range={rangeFor(layout, id as PanelId)}
+                        customText={customTextFor(layout, id as PanelId)}
+                        onRange={setRange}
+                        onCustom={setCustom}
+                        {...(id === 'constellation'
+                          ? {
+                              hiddenProjects:
+                                layout.constellationHidden === undefined
+                                  ? null
+                                  : JSON.stringify(layout.constellationHidden),
+                              onHiddenProjects: setHiddenProjects
+                            }
+                          : {})}
+                      />
+                    )}
                   </Slot>
                 ))}
                 <DropBox style={arrange.dropStyle(sectionId)} />
@@ -1654,10 +2105,17 @@ function SessionForm({
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    window.api.timer
-      .projectNames()
-      .then(setProjectNames)
-      .catch(() => setProjectNames([]))
+    const names = (): void => {
+      window.api.timer
+        .projectNames()
+        .then(setProjectNames)
+        .catch(() => setProjectNames([]))
+    }
+    names()
+    // The same list the timer suggests from, so the same rule applies: a
+    // project curated away in Settings must stop being offered here too,
+    // without the tab being reopened.
+    return window.api.projects.changed(names)
   }, [])
 
   const plannedMs = parseDurationMs(form.planned)
@@ -2016,6 +2474,11 @@ function DataTab(): React.JSX.Element {
   const [projects, setProjects] = useState<ProjectOption[]>([])
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY)
   const [editing, setEditing] = useState<SessionRow | 'new' | null>(null)
+  /*
+   * Which row is asking, and how far through. `step` is 2 only for an
+   * imported row, which is asked twice - see `remove`.
+   */
+  const [confirming, setConfirming] = useState<{ id: number; step: 1 | 2 } | null>(null)
 
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -2105,6 +2568,16 @@ function DataTab(): React.JSX.Element {
     }
   }, [from, to, search, source, projectId, limit, offset])
 
+  /*
+   * And again whenever the Projects section changes one.
+   *
+   * A rename shows in the Project column and in the filter; a merge changes
+   * which rows carry which name. Both happen on another tab of this same
+   * window, which stays mounted, so without this the table would keep showing
+   * a project that no longer exists until something else forced a query.
+   */
+  useEffect(() => window.api.projects.changed(() => void refresh()))
+
   // Any change to what is being shown returns to the first page. Staying on
   // page 14 of a filter that now has three pages shows nothing at all.
   function setRange(nextFrom: string, nextTo: string): void {
@@ -2145,35 +2618,30 @@ function DataTab(): React.JSX.Element {
     return null
   }
 
+  /**
+   * Delete, confirmed in the table rather than in a Windows dialog.
+   *
+   * *"deleting sessions still has a windows popup. this should be an in-app
+   * popup"* (11/11/2026), which settles the question CLAUDE.md had left open
+   * about whether a yes/no counts as information the app should speak for
+   * itself. It does.
+   *
+   * The confirmation is a row under the row, so the session being deleted is
+   * still on screen - with its date, project, task and hours - while the
+   * question is asked. A modal covers the table and makes the user trust a
+   * sentence instead of reading the row.
+   *
+   * **An imported row is still asked about twice**, now as two steps of the
+   * same strip rather than two dialogs. They are 3.5 years of history the app
+   * did not record and cannot reconstruct, sitting in the same table as a
+   * session from ten minutes ago with the same Delete button beside them: the
+   * one place where a misclick costs something that did not come from this
+   * app. App-recorded and manual rows keep the single step, because a second
+   * question on every delete trains the reflex that makes both meaningless.
+   */
   async function remove(row: SessionRow): Promise<void> {
-    const confirmed = await window.api.ui.confirm({
-      title: 'Delete session',
-      message: `Delete ${row.task ?? 'this unlabeled session'}?`,
-      detail: `${formatDate(row.session_date) || 'no date'} · ${hours(row.running_duration_s)} recorded.
-
-This can be undone.`,
-      confirmLabel: 'Delete'
-    })
-    if (!confirmed) return
-
-    // Imported rows are asked about twice. They are 3.5 years of history the
-    // app did not record and cannot reconstruct, sitting in the same table as
-    // a session from ten minutes ago with the same Delete button beside them.
-    // It is the one place where a misclick costs something that did not come
-    // from this app.
-    if (row.source === 'import') {
-      const again = await window.api.ui.confirm({
-        title: 'This row came from the spreadsheet',
-        message: 'Delete imported history?',
-        detail: `${formatDate(row.session_date) || 'no date'} · ${row.task ?? 'unlabeled'}
-
-Undo brings it back, and so does re-importing the CSV — but re-importing replaces every imported row, so it would discard any edits made to the others.`,
-        confirmLabel: 'Delete imported row'
-      })
-      if (!again) return
-    }
-
     const id = row.id
+    setConfirming(null)
     await window.api.sessions.remove(id)
     if (editing !== 'new' && editing?.id === id) setEditing(null)
     await refresh()
@@ -2412,70 +2880,120 @@ Undo brings it back, and so does re-importing the CSV — but re-importing repla
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr
-                key={row.id}
-                className={editing !== 'new' && editing?.id === row.id ? 'is-editing-row' : ''}
-              >
-                <td className="nowrap">{formatDate(row.session_date) || '—'}</td>
-                {/* Named, not dashed. A session with no project is a specific
+              <Fragment key={row.id}>
+                <tr className={editing !== 'new' && editing?.id === row.id ? 'is-editing-row' : ''}>
+                  <td className="nowrap">{formatDate(row.session_date) || '—'}</td>
+                  {/* Named, not dashed. A session with no project is a specific
                     thing the user can act on - the project filter has an
                     Unlabelled option and the whole point of it is that a week
                     of missed labels is one filter and a few edits rather than
                     archaeology. A bare em dash reads as "nothing here" and
                     does not connect the row to the filter that finds it.
                     Muted, because it is an absence rather than a value. */}
-                <td>{row.project_name ?? <span className="muted">Unlabeled</span>}</td>
-                <td>{row.task ?? <span className="muted">unlabeled</span>}</td>
-                {/* Planned is what the timer was set to - the goal, which
+                  <td>{row.project_name ?? <span className="muted">Unlabeled</span>}</td>
+                  <td>{row.task ?? <span className="muted">unlabeled</span>}</td>
+                  {/* Planned is what the timer was set to - the goal, which
                     for these timers is deliberately a little less than the
                     work seems to need. Laps and the total it makes sit
                     beside it rather than inside one figure, so the goal can
                     be read on its own against what it actually took. */}
-                <td className="num">{hours(row.planned_duration_s)}</td>
-                <td className="num">
-                  {row.laps > 1 ? row.laps : <span className="muted">1</span>}
-                </td>
-                <td className="num">
-                  {row.laps > 1 ? (
-                    hours(row.planned_duration_s * row.laps)
-                  ) : (
-                    <span className="muted">{hours(row.planned_duration_s)}</span>
-                  )}
-                </td>
-                <td className="num">{hours(row.running_duration_s)}</td>
-                <td className="num">
-                  {row.work_quantity == null ? '—' : `${row.work_quantity} ${row.work_unit ?? ''}`}
-                </td>
-                <td>
-                  <span className={`badge badge--${row.source}`}>
-                    {/* Shouted, in orange: the one source that means "this
+                  <td className="num">{hours(row.planned_duration_s)}</td>
+                  <td className="num">
+                    {row.laps > 1 ? row.laps : <span className="muted">1</span>}
+                  </td>
+                  <td className="num">
+                    {row.laps > 1 ? (
+                      hours(row.planned_duration_s * row.laps)
+                    ) : (
+                      <span className="muted">{hours(row.planned_duration_s)}</span>
+                    )}
+                  </td>
+                  <td className="num">{hours(row.running_duration_s)}</td>
+                  <td className="num">
+                    {row.work_quantity == null
+                      ? '—'
+                      : `${row.work_quantity} ${row.work_unit ?? ''}`}
+                  </td>
+                  <td>
+                    <span className={`badge badge--${row.source}`}>
+                      {/* Shouted, in orange: the one source that means "this
                         is not real history", and the user asked for it to
                         be impossible to miss. */}
-                    {row.source === 'test' ? 'TEST' : row.source}
-                  </span>
-                </td>
-                <td className="row-actions">
-                  {/* The words are gone but the accessible name is not: this
+                      {row.source === 'test' ? 'TEST' : row.source}
+                    </span>
+                  </td>
+                  <td className="row-actions">
+                    {/* The words are gone but the accessible name is not: this
                       column is how a mislabelled session gets fixed, and it is
                       the only place in the app that can lose a row. */}
-                  <button
-                    className="row-action"
-                    onClick={() => setEditing(row)}
-                    title="Edit"
-                    aria-label={`Edit the session on ${formatDate(row.session_date) || 'no date'}`}
-                  >
-                    <Icon name="edit" />
-                  </button>
-                  <button
-                    className="row-action row-action--danger"
-                    onClick={() => void remove(row)}
-                    title="Delete — undoable"
-                    aria-label={`Delete the session on ${formatDate(row.session_date) || 'no date'}`}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                </td>
-              </tr>
+                    <button
+                      className="row-action"
+                      onClick={() => setEditing(row)}
+                      title="Edit"
+                      aria-label={`Edit the session on ${formatDate(row.session_date) || 'no date'}`}
+                    >
+                      <Icon name="edit" />
+                    </button>
+                    <button
+                      className="row-action row-action--danger"
+                      onClick={() => setConfirming({ id: row.id, step: 1 })}
+                      title="Delete — undoable"
+                      aria-label={`Delete the session on ${formatDate(row.session_date) || 'no date'}`}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  </td>
+                </tr>
+                {confirming?.id === row.id && (
+                  <tr className="confirm-row">
+                    <td colSpan={10}>
+                      <div className="confirm">
+                        {confirming.step === 1 ? (
+                          <>
+                            <span>
+                              Delete <strong>{row.task ?? 'this unlabeled session'}</strong> —{' '}
+                              {formatDate(row.session_date) || 'no date'} ·{' '}
+                              {hours(row.running_duration_s)} recorded. This can be undone.
+                            </span>
+                            <button
+                              className="action action--danger"
+                              autoFocus
+                              onClick={() =>
+                                row.source === 'import'
+                                  ? setConfirming({ id: row.id, step: 2 })
+                                  : void remove(row)
+                              }
+                            >
+                              {row.source === 'import' ? 'Delete…' : 'Delete'}
+                            </button>
+                            <button className="action" onClick={() => setConfirming(null)}>
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span>
+                              <strong>This row came from the spreadsheet.</strong> Undo brings it
+                              back, and so does re-importing the CSV — but re-importing replaces
+                              every imported row, so it would discard any edits made to the others.
+                            </span>
+                            <button
+                              className="action action--danger"
+                              autoFocus
+                              onClick={() => void remove(row)}
+                            >
+                              Delete imported row
+                            </button>
+                            <button className="action" onClick={() => setConfirming(null)}>
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -2491,6 +3009,8 @@ function ImportTab(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  /* True while the replace is waiting to be confirmed, under its own button. */
+  const [asking, setAsking] = useState(false)
 
   useEffect(() => {
     void window.api.importer.existingCount().then(setExisting)
@@ -2518,21 +3038,18 @@ function ImportTab(): React.JSX.Element {
     // Only when there is something to lose. A first import adds rows and can
     // be undone by importing again; a replace deletes every imported row
     // first, which is the largest destructive action in the app and the only
-    // one that happens behind a button labelled as an import.
+    // one that happens behind a button labelled as an import. It is asked in
+    // the tab, beside the button, not in a Windows dialog.
     if (existing > 0) {
-      const confirmed = await window.api.ui.confirm({
-        title: 'Replace the imported history',
-        message:
-          `Delete ${existing.toLocaleString()} imported sessions and write ` +
-          `${preview?.importable.toLocaleString() ?? 'the'} from this file?`,
-        detail:
-          'Sessions recorded by the timer and entered by hand are not touched.\n\n' +
-          'Any edits made to imported rows are discarded \u2014 the file replaces them as it stands.',
-        confirmLabel: 'Replace'
-      })
-      if (!confirmed) return
+      setAsking(true)
+      return
     }
+    await write()
+  }
 
+  async function write(): Promise<void> {
+    if (!file) return
+    setAsking(false)
     setBusy(true)
     setFailed(null)
     try {
@@ -2608,11 +3125,28 @@ function ImportTab(): React.JSX.Element {
             <button
               className="action action--primary"
               onClick={() => void commit()}
-              disabled={busy}
+              disabled={busy || asking}
             >
               {existing > 0 ? 'Replace import' : 'Import'}
             </button>
           </div>
+
+          {asking && (
+            <div className="confirm confirm--block">
+              <span>
+                Delete <strong>{existing.toLocaleString()} imported sessions</strong> and write{' '}
+                {preview.importable.toLocaleString()} from this file? Sessions recorded by the timer
+                and entered by hand are not touched. Any edits made to imported rows are discarded
+                &mdash; the file replaces them as it stands.
+              </span>
+              <button className="action action--danger" autoFocus onClick={() => void write()}>
+                Replace
+              </button>
+              <button className="action" onClick={() => setAsking(false)}>
+                Cancel
+              </button>
+            </div>
+          )}
 
           <h3>Projects</h3>
           <table className="grid">
