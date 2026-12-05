@@ -395,7 +395,22 @@ void range(float top, float slope, float bulk, float base, float dark, float fal
   float soft = px * (1.6 + 13.0 * (1.0 - broken));
   float edge = smoothstep(-px, soft, depth + wob);
   float D = dark * foot * laid * edge;
-  lay(uInk, D * (0.58 * wash + 1.85 * strokes + 0.8 * ridgeLine));
+  /*
+    * Depth in this idiom is tonal and nothing else: near is dark and sharply
+    * marked, far is pale and dissolving. Every mass is the same ink on the same
+    * paper, so if the near headland sits at the far ranges' value the picture
+    * is one grey haze from the horizon forward - which it did, and against the
+    * black pines it read as washed rather than as ink.
+    *
+    * The weight goes into the MARKS, never into the wash. A near mass is black
+    * strokes on bare paper; a grey panel with strokes on it is the flat fill
+    * this scene is built against. So the stroke term answers to dark harder
+    * than linearly - past the far ranges' range it climbs to a multiple of it,
+    * which drives the darkest strokes to solid black and leaves the paper
+    * between them alone - while the wash and the ridge line stay linear in it.
+    */
+  float near = 1.0 + 2.0 * smoothstep(0.24, 0.46, dark);
+  lay(uInk, D * (0.58 * wash + 1.85 * near * strokes + 0.8 * ridgeLine));
 }
 
 void main() {
