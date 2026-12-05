@@ -1,19 +1,18 @@
 /**
  * `years`: the endless fall.
  *
- * You are falling down a shaft whose walls are the boundary of a self-similar
- * set. The same structure keeps arriving from below, larger each time; it does
- * not end, and the slide finishes mid-fall. *"inevitable, awe-inspiring,
- * monumental - especially the years one"* (12/04/2026), replacing a tree-ring
- * chart that read as a dartboard.
+ * You are falling down a shaft whose walls are a fractal. The same structure
+ * keeps arriving from below, larger each time; it does not end, and the slide
+ * finishes mid-fall. *"inevitable, awe-inspiring, monumental - especially the
+ * years one"* (12/04/2026), replacing a tree-ring chart that read as a
+ * dartboard.
  *
- * **The picture carries no ranking, and that is the unlock.** The caption
- * already says it - "229 h in 2023, 546 in 2024, 1,070 in 2025, 1,007 this
- * year" - so the art stopped drawing the figures and became a place. The one
- * data channel left is honest and checkable: **each year is a band of the
- * fall, and how long you spend in it is that year's hours**, straight from
- * `yearShares` over `yearlyHours`, the same figures the sentence is built
- * from. 2023 goes by quickly; 2025 is the long one.
+ * **The picture carries no ranking.** The caption already says "229 h in
+ * 2023, 546 in 2024, 1,070 in 2025, 1,007 this year", so the art stopped
+ * drawing the figures and became a place. The one data channel left is honest
+ * and checkable: **each year is a band of the fall, and how long you spend in
+ * it is that year's hours**, from `yearShares` over `yearlyHours` - the same
+ * figures the sentence is built from.
  *
  * **The zoom rate is not a data channel.** Do not try to make the
  * magnification literally the headline's ratio: that number is in the caption,
@@ -21,60 +20,60 @@
  *
  * ### The set, and why this one
  *
- * The load-bearing trick is that **in log space a zoom is a translation**. The
- * shader works in `u = log r`, `v = angle` about a vanishing point, and the
- * fall translates `u`. A literal deep zoom hits float32's limit within seconds
- * and dissolves into blocks, so the coordinate is **wrapped modulo the set's
- * self-similarity period** and never grows at all.
+ * In log space a zoom is a translation, so the shader works in `u = log r`,
+ * `v = angle` about a vanishing point and the fall translates `u`. A literal
+ * deep zoom runs out of float32 within seconds, so the translation is
+ * **wrapped modulo the wall's period** and never grows. That period must be
+ * exact or the wrap shows a seam, which rules out deep-zooming a Mandelbrot or
+ * Julia set directly: their self-similarity is only asymptotic.
  *
- * That makes the period the thing to get exactly right, which rules out the
- * obvious choices: a Mandelbrot or Julia set is self-similar only
- * asymptotically, around a Misiurewicz or a repelling fixed point, so its
- * period is a limit rather than a number and a wrap would show a seam. So the
- * set is **built to have the period instead of being mined for one**: a
- * zero-mean fractal sum, in `(u, v)`, of value noise on lattices that close on
- * themselves - `CELLS_V * 2^k` cells round the turn and `CELLS_U * 2^k` over
- * `PERIOD_U` of `u`, `OCTAVES` of them. Every octave is exactly periodic in
- * `u` with period `PERIOD_U` and in `v` with `TAU / CELLS_V`, so the sum is
- * too, and the wrap is arithmetically invisible rather than nearly invisible.
+ * So the wall is a **log-polar lattice of Julia sets**: `CELLS` cells round
+ * the shaft, square in `(u, v)`, each
+ * holding the Julia set of `JULIA_C`, sheared half a cell a row into a
+ * spiral. The lattice repeats exactly every two rows, which is `PERIOD_U`. Log-polar is conformal, so every cell is the
+ * same Julia set - leaned a little by the shear, otherwise undistorted - just
+ * larger the nearer it is - each ring of them
+ * a copy of the ring inside it, and each one spirals within spirals. That is
+ * the visible self-similarity the user asked for (*"some sort of fractal
+ * pattern"*): the same shape recurring at smaller scale inside itself, at two
+ * levels at once.
  *
- * Mapped back to the plane that sum is a logarithmic spiral lattice carrying a
- * hierarchy of half-scale copies of itself - a genuine self-affine fractal,
- * and the **zero set of it is what is drawn**: `abs(f) / fwidth(f)` is a
- * screen-space distance estimate, so the boundary comes out as filaments of
- * even width at every scale rather than as filled escape bands. A flat patch
- * of colour would break the story's rule that light is dots or strands, and
- * the distance estimate looks better besides.
+ * c = -0.7269 + 0.1889i is chosen for that: its boundary is spiral arms that
+ * carry smaller spiral arms. It is drawn by the **distance estimate**, so it
+ * comes out as thin strands rather than filled escape bands.
  *
- * Octaves fade out as their cells shrink toward a pixel, which is both the
- * anti-aliasing and the best thing in the scene: detail **emerges** as it
- * grows outward, so structure is always arriving from the vanishing point
- * rather than scrolling past.
+ * ### A shaft, not a burst
  *
- * ### Depth
+ * The first build was rejected as a bullseye: its densest, brightest structure
+ * sat at the centre and radiated outward. So the structure now lives on the
+ * **walls**. A cell's size on screen is its distance from the vanishing point
+ * times the cell's angle, so the near walls at the edges of the view are huge
+ * and detailed, and the cells shrink toward the far end. Depth fog takes the
+ * light away as they do, and a cell too small to draw is not drawn: **the far
+ * end is the deep dark at the vanishing point.** The vanishing point sits right
+ * of the text column, so the left wall runs behind the words and the cap below
+ * dims it there.
  *
- * Three shells at different `u` offsets, fainter and softer behind, each
- * turning and falling at its own rate. A `u` offset alone is *not* parallax -
- * the lattice is scale-invariant, so a radial scaling is the same translation
- * and the features come out the same size on screen - which is why the rates
- * differ: the near shell rushes past, the far ones creep, and that is the
- * depth cue. It is also what lets a three-second glance work: the shells carry
- * the band above and the band below at once, so the composition does the work
- * a compressed timeline would otherwise have to.
+ * ### Strands, not glow
  *
- * ### Colour
+ * Each strand is a sharp core about a device pixel wide with a tight falloff
+ * of its own colour - the constellation's LiDAR look, not its Galaxy look. The
+ * first build had a wide bloom on every filament, which is the flat glow patch
+ * the story's rules forbid, and most of why it read as a music visualizer.
  *
- * A band is a colour, cobalt - pink - orange - yellow in year order, the step
- * landing on a band boundary. The deeper shells are coloured a little ahead in
- * time, so the next year rises out of the vanishing point before you reach it.
+ * ### Colour lives in depth
+ *
+ * A band is a colour, cobalt - pink - orange - yellow in year order. Colour is
+ * a function of **depth**, not of the frame: a wall is coloured by the moment
+ * in the fall it belongs to, so the near walls passing out of view are the
+ * year just gone and the deep end is the year to come. Both are in frame at
+ * once, which is what lets a three-second glance show history above and more
+ * of it below. Because the colour is attached to depth, a band boundary is a
+ * ring on the wall that travels outward with it.
  *
  * **The last band never closes.** Past the final year the fall carries on in
- * that year's colour and its filaments fray at the rim into the dark, because
- * the year is not over. There is no loop: a loop would say the years repeat.
- *
- * The centre is dark and stays unresolved. A glow there would be a flat patch
- * of light, which the story forbids, and falling toward nothing is the more
- * inevitable of the two readings anyway.
+ * that year's colour and the near walls fray into the dark, because the year
+ * is not over. There is no loop: a loop would say the years repeat.
  */
 import {
   Color,
@@ -92,59 +91,74 @@ import { yearlyHours } from '@shared/wrapped'
 import { fallPhase, yearShares } from '@shared/wrappedScenes/years'
 import type { SceneContext, WrappedScene } from '../scene'
 
-/** Nearly still on a single filament, then the fall accelerates to cruise. */
+/** Nearly still on a single smooth outline, then the fall accelerates to cruise. */
 const INTRO_MS = 2400
 /** A skipped intro eases the rest of the fall in over this, rather than cutting. */
 const SKIP_MS = 350
 /** All the years go by in this, after the intro: `fallPhase`'s `traverseMs`. */
 const TRAVERSE_MS = 7000
-/** One self-similarity period of the fall: `fallPhase`'s `periodMs`. */
-const PERIOD_MS = 2800
-/** How long the rim takes to fray once the last year is open-ended. */
+/** One wrap of the wall - two rows of cells - passes in this: `fallPhase`'s `periodMs`. */
+const PERIOD_MS = 2200
+/** How long the near walls take to fray once the last year is open-ended. */
 const FRAY_MS = 4000
-/** The clock the still is drawn at: in the third band, well into the fall. */
-const STILL_AT = INTRO_MS + 4200
+/** The clock the still is drawn at: in the long 2025 band. */
+const STILL_AT = INTRO_MS + 3200
 
-/** The self-similarity period, in `u = log r`. One period is e^this of zoom. */
-const PERIOD_U = 2.2
-/** Octave-0 lattice: cells over one period of `u`, and cells round the turn. */
-const CELLS_U = 2
-const CELLS_V = 12
-/** How many halvings of the lattice the sum carries. */
-const OCTAVES = 5
-/** Each octave's share of the one before it. */
-const GAIN = 0.55
-/** Angular cells the lattice twists through per period: the spiral. */
-const TWIST_CELLS = 2
-/** How many shells, and how fast, how bright and how soft each one is. */
-const SHELLS = 3
-/** Where in the cycle each shell sits: a different point of it, not a different scale. */
-const SHELL_U = [0, 1.21, 2.63]
-const RATE = [1, 0.74, 0.54]
-const AMP = [1, 0.5, 0.26]
-const WIDTH = [1.3, 2.2, 3.6]
 /**
- * How far along the fall each shell is coloured, in ms: the near one a little
- * behind, the far ones ahead, so a boundary is crossed shell by shell and the
- * band above and the band below are in frame at once. Deliberately a fraction
- * of a band and not a whole one - at a full band apart the brightest shell's
- * own year was swamped by the two coming up behind it, and the slide read as
- * one wrong colour.
+ * Cells round the shaft. Each is square in (u, v), so its side is a twelfth of
+ * a turn and each ring is 1.69x the one inside it. Six made each ring 2.85x
+ * and left three rings on screen, which read as a mandala of stamped rosettes
+ * rather than a lined shaft.
  */
-const LEAD = [-500, 350, 900]
+const CELLS = 12
+const CELL = (2 * Math.PI) / CELLS
+/**
+ * The wrap: two rows, because the lattice is sheared half a cell a row - a
+ * logarithmic spiral - and so lines up with itself again every second row.
+ */
+const PERIOD_U = 2 * CELL
+const SHEAR = 0.5
+/** The Julia set on every cell, and how much of the complex plane a cell spans. */
+const JULIA_C = [-0.7269, 0.1889]
+const SPAN = 2.8
+/** Iterations at the open, and at cruise: the spirals emerge as these rise. */
+const ITER_OPEN = 5
+const ITER = 44
+/**
+ * The two layers: the wall, and a fainter, finer one half a cell behind it
+ * falling a little slower, which is what makes it a shaft and not a decal.
+ */
+const LAYERS = 2
+const RATE = [1, 0.82]
+const AMP = [1, 0.34]
+const WIDTH = [0.95, 0.7]
+/** Where in the cell lattice the second layer sits, in cells. */
+const OFFSET = [
+  [0, 0],
+  [0.5, 0.43]
+]
+/** Each layer's turn, in radians a second: different, for parallax. */
+const SPIN = [0.018, 0.032]
+/**
+ * Depth is measured in cells, down the shaft from one unit of radius. A wall
+ * `d` cells deep is coloured by the moment `d - NOW_DEPTH` cells of fall from
+ * now. The now ring sits on the near walls, where the light is, so the year
+ * being fallen through is the one that fills the frame; the walls at the very
+ * edges are the year just gone and the depths are the year to come. At 2.8
+ * the now ring was down in the fog, and mid-2025 was mostly 2024 on screen.
+ */
+const NOW_DEPTH = 1.2
+/** Colour samples down the shaft, one a cell from one cell outside the near wall. */
+const DEPTH_SAMPLES = 12
 /** The last share of a band spent crossing into the next year's colour. */
 const CROSS = 0.14
 /**
  * How far under `capFor`'s own cap this scene holds its light behind a line.
- *
- * Every other scene places its art clear of the words and caps as a safety
- * net; a shaft fills the frame, so here the cap is the only thing holding the
- * contrast and it is reached on real pixels rather than never. Capped exactly
- * at `capFor` the story check read 4.36:1 on 0.9% of the headline's glyphs -
- * the shader's single power-law scale is a touch optimistic for a saturated
- * filament, whose blue channel falls into sRGB's linear toe and so darkens
- * less than the scale says. A margin is cheaper than modelling the toe, and
- * it only darkens what is already behind a letter.
+ * A shaft fills the frame, so the cap is reached on real pixels rather than
+ * never, and capped exactly at `capFor` the story check read 4.36:1 on 0.9% of
+ * the headline's glyphs: the shader's single power-law scale is a touch
+ * optimistic for a saturated colour, whose weak channel falls into sRGB's
+ * linear toe and darkens less than the scale says.
  */
 const CAP_MARGIN = 0.72
 
@@ -164,6 +178,8 @@ function blend(a: string, b: string, t: number): Color {
 
 const clampTo = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
+const f4 = (x: number): string => x.toFixed(5)
+
 const VERT = /* glsl */ `
 void main() {
   gl_Position = vec4(position.xy, 0.0, 1.0);
@@ -177,133 +193,111 @@ uniform float uPR;
 /** The vanishing point, in device pixels, and device pixels per unit radius. */
 uniform vec2 uCenter;
 uniform float uUnit;
-/** Each shell's own wrapped fall, in u, its own turn, and where in the cycle it sits. */
-uniform float uFall[${SHELLS}];
-uniform float uSpin[${SHELLS}];
-uniform float uShell[${SHELLS}];
-/** How bright and how soft each shell is: the near one sharp, the far ones blurred. */
-uniform float uAmp[${SHELLS}];
-uniform float uWide[${SHELLS}];
-/** How many octaves are live: 1 at the open, all of them by the end of the intro. */
-uniform float uOct;
-/** 0 until the last year runs out, then 1: the rim frays. */
+/** Each layer's own wrapped fall in u, and its own turn. */
+uniform float uFall[${LAYERS}];
+uniform float uSpin[${LAYERS}];
+uniform vec2 uOffset[${LAYERS}];
+uniform float uAmp[${LAYERS}];
+uniform float uWide[${LAYERS}];
+/** Live iterations: few at the open, so the set is one smooth outline. */
+uniform float uIter;
+/** 0 until the last year runs out, then 1: the near walls fray. */
 uniform float uFray;
-uniform vec3 cShell[${SHELLS}];
+/** The year's colour down the shaft, one sample a cell of depth. */
+uniform vec3 cDepth[${DEPTH_SAMPLES}];
 uniform vec4 uRects[3];
 uniform float uCaps[3];
 uniform vec3 cNight;
 
-const float TAU = 6.2831853;
-const float PU = ${PERIOD_U.toFixed(4)};
-const float CU = ${CELLS_U.toFixed(1)};
-const float CV = ${CELLS_V.toFixed(1)};
-/*
- * The spiral. A whole number of angular cells per period of u, so shifting u
- * by one period shifts v by a whole number of its own periods and the field is
- * still exactly periodic - which is the only reason the wrap is seamless.
- */
-const float TWIST = ${TWIST_CELLS.toFixed(1)} * (TAU / ${CELLS_V.toFixed(1)}) / ${PERIOD_U.toFixed(4)};
-
-float h21(vec2 p) {
-  vec3 q = fract(vec3(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
+const float CELL = ${f4(CELL)};
+const float SPAN = ${f4(SPAN)};
+const vec2 JC = vec2(${f4(JULIA_C[0])}, ${f4(JULIA_C[1])});
 
 /*
- * Zero-mean value noise on a lattice that closes on itself: m cells on each
- * axis, so the field is exactly periodic and the fall can be wrapped. Zero
- * mean matters as much as the period - an octave fading out must not shift the
- * level the filaments are drawn at, or they would crawl as the detail
- * emerges.
- */
-float pnoise(vec2 p, vec2 m, float seed) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 w = f * f * (3.0 - 2.0 * f);
-  vec2 a = mod(i, m) + seed;
-  vec2 b = mod(i + 1.0, m) + seed;
-  float n00 = h21(a);
-  float n10 = h21(vec2(b.x, a.y));
-  float n01 = h21(vec2(a.x, b.y));
-  float n11 = h21(b);
-  return mix(mix(n00, n10, w.x), mix(n01, n11, w.x), w.y) * 2.0 - 1.0;
-}
-
-/*
- * The fractal sum at one point of one shell.
+ * Distance from z to the Julia set, in units of the complex plane; a large
+ * number for a point that never escapes, so the inside stays dark and only
+ * the boundary is drawn.
  *
- * A loop, never one block per octave: GLSL has no call - the compiler inlines
- * every one - and a scene on this project went from a 4,091 ms compile to
- * 310 ms by looping alone.
- *
- * foot is u-units per device pixel. An octave whose cells are approaching a
- * pixel across is faded out, which is the anti-aliasing and also what makes
- * detail emerge as it grows rather than appear all at once.
+ * A loop with a uniform bound, never unrolled: GLSL inlines every call, and a
+ * scene on this project went from a 4,091 ms compile to 310 ms by looping.
  */
-float field(float u, float v, float foot, float seed) {
-  float f = 0.0;
-  float amp = 1.0;
-  float m = 1.0;
-  for (int k = 0; k < ${OCTAVES}; k++) {
-    float cell = min(PU / (CU * m), TAU / (CV * m));
-    float live = clamp(uOct - float(k), 0.0, 1.0) * (1.0 - smoothstep(0.18, 0.46, foot / cell));
-    f += amp * live * pnoise(
-      vec2(v * (CV * m) / TAU, u * (CU * m) / PU),
-      vec2(CV * m, CU * m),
-      seed + float(k) * 37.0
-    );
-    amp *= ${GAIN.toFixed(3)};
-    m *= 2.0;
+float juliaDist(vec2 z) {
+  vec2 dz = vec2(1.0, 0.0);
+  float m2 = dot(z, z);
+  for (int i = 0; i < ${ITER}; i++) {
+    if (float(i) >= uIter || m2 > 1.0e4) break;
+    dz = 2.0 * vec2(z.x * dz.x - z.y * dz.y, z.x * dz.y + z.y * dz.x);
+    z = vec2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + JC;
+    m2 = dot(z, z);
   }
-  return f;
+  if (m2 <= 1.0e4) return 1.0e3;
+  float m = sqrt(m2);
+  return 0.5 * m * log(m) / max(length(dz), 1.0e-6);
+}
+
+/* The colour at a depth in cells, interpolated down the samples. */
+vec3 depthColour(float d) {
+  float x = clamp(d + 1.0, 0.0, ${(DEPTH_SAMPLES - 1).toFixed(1)});
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < ${DEPTH_SAMPLES}; i++) {
+    c += cDepth[i] * max(0.0, 1.0 - abs(x - float(i)));
+  }
+  return c;
 }
 
 void main() {
   vec2 px = gl_FragCoord.xy;
-  vec2 d = px - uCenter;
-  float rpx = max(length(d), 0.5);
+  vec2 dv = px - uCenter;
+  float rpx = max(length(dv), 0.5);
   float rUnit = rpx / uUnit;
   float lr = log(rUnit);
-  float ang = atan(d.y, d.x);
-  /* u and v are both radians-of-arc over radius here, so one device pixel is
-     the same step in either: the metric of log-polar space. */
-  float foot = 1.0 / rpx;
+  float ang = atan(dv.y, dv.x);
+  /* One cell on screen, in device pixels: its angle times its radius. */
+  float cellPx = CELL * rpx;
+  float depth = -lr / CELL;
 
-  /* The filaments stop short of the vanishing point - there is no detail left
-     to draw there - and fray out past the rim, further in once the last year
-     has run out. */
-  float inner = smoothstep(0.030, 0.155, rUnit);
-  float rim = mix(1.50, 1.08, uFray);
-  float outer = 1.0 - smoothstep(rim, rim + 1.5, rUnit);
-  float vis = inner * outer;
+  /*
+   * Light lives on the near walls. Fog takes it away down the shaft, and a
+   * cell too small to draw is not drawn, so the far end is the deep dark.
+   * Once the last year is open-ended the nearest walls fray into the dark too.
+   */
+  float fog = 0.12 + 0.88 * smoothstep(0.05, 1.15, rUnit);
+  float aa = smoothstep(16.0 * uPR, 70.0 * uPR, cellPx);
+  float rim = mix(2.6, 1.25, uFray);
+  float fray = 1.0 - smoothstep(rim, rim + 1.1, rUnit);
+  float vis = fog * aa * fray;
 
   vec3 col = cNight;
-  /* Nothing to draw out past the rim. The early return leaves fwidth below in
-     non-uniform flow, which is undefined - but only for a quad straddling this
-     edge, where vis is about zero and multiplies the garbage away. */
   if (vis <= 0.002) {
     gl_FragColor = vec4(col, 1.0);
     return;
   }
-  for (int s = 0; s < ${SHELLS}; s++) {
-    float u = lr + uShell[s] - uFall[s];
-    float v = ang + uSpin[s] + TWIST * u;
-    float f = field(u, v, foot, float(s) * 131.0);
-    // abs(f)/|grad f| in pixels: the distance estimate, so a filament is the
-    // same width at every scale.
-    float q = abs(f) / max(fwidth(f), 1e-6);
-    float w = uWide[s] * uPR;
-    float core = exp(-(q * q) / (w * w));
-    float halo = 1.0 / (1.0 + (q * q) / (9.0 * w * w));
-    col += cShell[s] * (core + 0.27 * halo) * uAmp[s] * vis;
+  vec3 hue = depthColour(depth);
+  float light = 0.0;
+  for (int l = 0; l < ${LAYERS}; l++) {
+    /* Cell coordinates: x round the shaft, y down it. One cell is CELL of
+       either, which is what keeps every Julia set square and undistorted. */
+    vec2 p = vec2(ang + uSpin[l], lr - uFall[l]) / CELL + uOffset[l];
+    // The spiral: rows slide round by half a cell each, so the wall winds
+    // down the shaft instead of standing in rings.
+    p.x += ${SHEAR.toFixed(2)} * p.y;
+    /* The set's long axis runs down the shaft, not round it. Lying round it,
+       each row closed into a ring and the wall read as a fractal bullseye;
+       standing along it, the sheared columns join into spiral strands that
+       converge on the vanishing point, which is what walls in perspective do. */
+    vec2 z = (fract(p).yx - 0.5) * SPAN;
+    float dPx = juliaDist(z) * cellPx / SPAN;
+    float w = uWide[l] * uPR;
+    float core = 1.0 - smoothstep(0.35 * w, 1.15 * w, dPx);
+    float glint = 0.24 * exp(-dPx / (1.4 * uPR));
+    light += (core + glint) * uAmp[l];
   }
+  col += hue * light * vis;
 
   /*
    * The safety net under the type: only this scene's own light, only right
-   * under the words, never a plate. A shaft fills the frame by definition, so
-   * unlike the scenes that place their art clear of the lines this one really
-   * does need it - a filament dims as it passes behind a letter.
+   * under the words, never a plate. The left wall runs behind the text, so
+   * here a strand dims as it passes behind a letter.
    */
   vec3 lsp = mix(col / 12.92, pow((col + 0.055) / 1.055, vec3(2.4)), step(0.04045, col));
   float L = dot(lsp, vec3(0.2126, 0.7152, 0.0722));
@@ -329,7 +323,7 @@ export default function years(ctx: SceneContext): WrappedScene {
   const pr = (): number => renderer.getPixelRatio()
 
   /*
-   * The band widths come from the same helper the slide's own sentence is
+   * The band lengths come from the same helper the slide's own sentence is
    * built from, so the picture cannot drift out of step with the figures
    * printed beside it. `scripts/wrapped-years-check.ts` holds the arithmetic.
    */
@@ -339,9 +333,8 @@ export default function years(ctx: SceneContext): WrappedScene {
 
   /*
    * Four stops over however many years there are - with four, exactly one
-   * each, which is the case the story was written for. Cobalt alone is dark
-   * enough on night that the first year's filaments would barely show, so it
-   * is lifted a little toward the light before the ramp starts.
+   * each. Cobalt alone is dark enough on night that the first year's strands
+   * would barely show, so it is lifted a little toward the light.
    */
   const STOPS = [
     blend(P.cobalt, P.light, 0.38),
@@ -355,7 +348,7 @@ export default function years(ctx: SceneContext): WrappedScene {
     return tint(STOPS[a], STOPS[Math.min(STOPS.length - 1, a + 1)], x - a)
   }
 
-  /** The colour of the stretch of shaft at `tf`, crossing on a band boundary. */
+  /** The colour of the stretch of shaft at fall time `tf`, crossing on a band boundary. */
   const bandColour = (tf: number): Color => {
     const { band, bandT } = fallPhase(tf, shares, TRAVERSE_MS, PERIOD_MS)
     const x = Math.max(0, (bandT - 1 + CROSS) / CROSS)
@@ -366,14 +359,14 @@ export default function years(ctx: SceneContext): WrappedScene {
     uPR: { value: 1 },
     uCenter: { value: new Vector2() },
     uUnit: { value: 1 },
-    uFall: { value: new Array<number>(SHELLS).fill(0) },
-    uSpin: { value: new Array<number>(SHELLS).fill(0) },
-    uShell: { value: SHELL_U.slice() },
+    uFall: { value: new Array<number>(LAYERS).fill(0) },
+    uSpin: { value: new Array<number>(LAYERS).fill(0) },
+    uOffset: { value: OFFSET.map(([x, y]) => new Vector2(x, y)) },
     uAmp: { value: AMP.slice() },
     uWide: { value: WIDTH.slice() },
-    uOct: { value: 1 },
+    uIter: { value: ITER_OPEN },
     uFray: { value: 0 },
-    cShell: { value: Array.from({ length: SHELLS }, () => new Color()) },
+    cDepth: { value: Array.from({ length: DEPTH_SAMPLES }, () => new Color()) },
     uRects: { value: TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
     uCaps: {
       value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)].map(
@@ -404,45 +397,40 @@ export default function years(ctx: SceneContext): WrappedScene {
   warmUp(renderer, [[scene, camera]]).then(done, done)
 
   /*
-   * Where the shaft points.
-   *
-   * The vanishing point sits in the open part of the frame rather than dead
-   * centre, so the coarse outer filaments - the brightest of them - are on the
-   * side the text is not, and the rim fade quiets what is left behind the
-   * words. The unit of radius is half the window's height, so the composition
-   * is the same shape at every aspect.
+   * Where the shaft points: right of the text column, so the left wall runs
+   * behind the words and the open side gets the depth. The unit of radius is
+   * half the window's height, so the composition is the same at every aspect.
    */
   const layout = (): void => {
     const ratio = pr()
     uniforms.uPR.value = ratio
-    uniforms.uCenter.value.set(0.63 * width * ratio, 0.5 * height * ratio)
+    uniforms.uCenter.value.set(0.68 * width * ratio, 0.5 * height * ratio)
     uniforms.uUnit.value = 0.5 * height * ratio
   }
   layout()
 
   /** Past this the shader is linked whether the promise has said so or not. */
   const COMPILE_DEADLINE_MS = 700
+  /** One cell of fall, in ms. */
+  const CELL_MS = PERIOD_MS / 2
 
   const draw = (t: number, fall: number): void => {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
     placeRects(renderer, width, height, lineRects(), uniforms.uRects.value)
 
-    /*
-     * The fall clock: `fall` is ms after the intro, negative during it. The
-     * intro eases so the fall starts from rest and is at cruise by the time
-     * the text lands; `fallPhase` wraps the rest.
-     */
-    for (let s = 0; s < SHELLS; s++) {
-      const { phase } = fallPhase(fall * RATE[s], shares, TRAVERSE_MS, PERIOD_MS)
-      uniforms.uFall.value[s] = (phase / PERIOD_MS) * PERIOD_U
-      // Each shell turns at its own rate: the one parallax a scale-invariant
-      // lattice can have, since a u offset is a radial scaling and so shows
-      // the same feature size.
-      uniforms.uSpin.value[s] = (t / 1000) * 0.016 * (s + 1)
-      uniforms.cShell.value[s].copy(bandColour(fall + LEAD[s]))
+    for (let l = 0; l < LAYERS; l++) {
+      const { phase } = fallPhase(fall * RATE[l], shares, TRAVERSE_MS, PERIOD_MS)
+      uniforms.uFall.value[l] = (phase / PERIOD_MS) * PERIOD_U
+      uniforms.uSpin.value[l] = (t / 1000) * SPIN[l]
     }
-    uniforms.uOct.value = 1 + (OCTAVES - 1) * clampTo(0, (fall + INTRO_MS) / INTRO_MS, 1)
+    // Sample i is i - 1 cells deep: the wall there reaches the now ring that
+    // many cells of fall from now, less NOW_DEPTH.
+    for (let i = 0; i < DEPTH_SAMPLES; i++) {
+      uniforms.cDepth.value[i].copy(bandColour(fall + (i - 1 - NOW_DEPTH) * CELL_MS))
+    }
+    const open = clampTo(0, (fall + INTRO_MS) / INTRO_MS, 1)
+    uniforms.uIter.value = ITER_OPEN + (ITER - ITER_OPEN) * open * open
     uniforms.uFray.value = clampTo(0, (fall - TRAVERSE_MS) / FRAY_MS, 1)
     renderer.render(scene, camera)
   }
