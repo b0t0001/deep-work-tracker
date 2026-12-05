@@ -618,7 +618,7 @@ eq(
  * going on"* - jerky is a discontinuity, so the two halves must meet in the
  * same place at the same speed. Sampled at 1 ms, finer than any frame.
  */
-eq('the hero breaks half a second in', CLIMB, 0.5)
+eq('the hero breaks as the 1500 ms transition clears', CLIMB, 1.5)
 const CAM_W = 1600
 const CAM_H = 900
 const cam = (ms: number): [number, number, number] =>

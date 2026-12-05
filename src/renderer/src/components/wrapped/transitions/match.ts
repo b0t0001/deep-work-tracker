@@ -70,13 +70,15 @@
  *
  * ### The duration
  *
- * **500 ms**, against `warp`'s 1100. A cut through one colour is film's
- * fastest join and does not need longer; half of 1100 ms would have been spent
- * on a flat field, which is dead screen. It is also the number `first` is
- * built against: its drone shot breaks the hero shell at 500 ms, so the
- * explosion and the pull-back - the part that must not be under a smear -
- * begin exactly as this ends. The incoming scene is first visible at 225 ms
- * (the handover) and unobstructed from 390 ms.
+ * **1500 ms** (12/05/2026; it was 500): *"the transition between slides
+ * should take longer, more like 1500 milliseconds. i want a slow zoom into a
+ * patch of similar color, and then a zoom out into the new scene. it needs to
+ * look methodical and controlled"*. So both legs ease in and out - the push
+ * settles into the patch rather than accelerating into a cut, and the next
+ * slide opens out and comes to rest - where the 500 ms move accelerated in and
+ * decelerated out like a film cut. The incoming scene is first visible at
+ * 675 ms (the handover) and unobstructed from 1170 ms. `first` is built
+ * against this number: its `CLIMB` is when the transition is off screen.
  *
  * One full-screen quad, one draw call, nothing allocated per frame.
  */
@@ -194,14 +196,14 @@ void main() {
     // Out: the push accelerates into the patch while the frame mixes to the
     // flat colour, reaching it exactly at the handover.
     float a = p / ${HANDOVER};
-    float z = 1.0 + (uZFrom - 1.0) * a * a;
+    float z = 1.0 + (uZFrom - 1.0) * a * a * (3.0 - 2.0 * a);
     float m = a * a * (3.0 - 2.0 * a);
     vec3 c = texture2D(uFrom, uCentre + (vUv - uCentre) / z).rgb;
     gl_FragColor = vec4(mix(c, uFlat, m), 1.0);
   } else {
     // In: the next slide opens out of that colour and decelerates to rest.
     float b = (p - ${HANDOVER}) / ${(1 - HANDOVER).toFixed(2)};
-    float e = 1.0 - pow(1.0 - b, 3.0);
+    float e = b * b * (3.0 - 2.0 * b);
     float z = mix(uZTo, 1.0, e);
     float r = clamp(b / 0.6, 0.0, 1.0);
     r = r * r * (3.0 - 2.0 * r);
@@ -349,10 +351,10 @@ export function moveAt(
 ): { scene: 'from' | 'to'; zoom: number; flat: number } {
   if (p < HANDOVER) {
     const a = p / HANDOVER
-    return { scene: 'from', zoom: 1 + (z.zFrom - 1) * a * a, flat: a * a * (3 - 2 * a) }
+    return { scene: 'from', zoom: 1 + (z.zFrom - 1) * a * a * (3 - 2 * a), flat: a * a * (3 - 2 * a) }
   }
   const b = (p - HANDOVER) / (1 - HANDOVER)
-  const e = 1 - (1 - b) ** 3
+  const e = b * b * (3 - 2 * b)
   const r = Math.min(1, b / 0.6)
   return { scene: 'to', zoom: z.zTo + (1 - z.zTo) * e, flat: 1 - r * r * (3 - 2 * r) }
 }
@@ -467,7 +469,7 @@ const match: TransitionFactory = (ctx) => {
   }
 
   return {
-    durationMs: 500,
+    durationMs: 1500,
     frame(progress, from, to) {
       uniforms.uFrom.value = from
       uniforms.uTo.value = to

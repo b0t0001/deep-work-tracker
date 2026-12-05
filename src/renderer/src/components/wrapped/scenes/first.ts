@@ -58,7 +58,7 @@ const STACK = 4
 const PILE = 1.35
 
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
-const INTRO = 3.0
+const INTRO = 3.5
 /**
  * Seconds the drone rides the rocket, and so also when the hero breaks and the
  * pull-back starts: *"change it to the first 500 ms to just following a
@@ -67,7 +67,7 @@ const INTRO = 3.0
  * by then; if one ever runs longer, raise this single number and the rest of
  * the shot - `PRE`, the handover, the pull-back's length - follows it.
  */
-export const CLIMB = 0.5
+export const CLIMB = 1.5
 /** How far in the break is: the shell fills the frame at this zoom. */
 const ZOOM = 4.2
 /**
