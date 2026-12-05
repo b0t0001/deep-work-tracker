@@ -1,367 +1,883 @@
 /**
- * `month`: a Swiss grid poster on paper, after Josef Muller-Brockmann
- * (`notes/wrapped-frames/refs/muller-brockmann-musica-viva.jpg`).
+ * `month`: a storm front, advancing and never arriving.
  *
- * Twelve cobalt columns stand on thin ink rules, one per month of the year,
- * as tall as its hours. The biggest month's column is pink and towers through
- * a yellow sun. The sun is a halftone dot field, not a fill: a disc of dots
- * that touch, then a corona of dots shrinking away across the top of the
- * poster. The columns are printed solid with a fine screen of paper showing
- * through, so nothing on the page is a flat patch.
+ * The caption carries the figures ("162 h, against 91.6 h in an average
+ * month"), so the picture carries none. It is weather: a low horizon of small
+ * cloud masses, and out of them a colossal front - shelf, tower, anvil - that
+ * looms, engulfs, and is replaced by the next one already coming up behind it.
+ * Nothing resolves.
  *
- * The whole poster is one fullscreen fragment shader in device pixels, so
- * every edge is crisp at the renderer's resolution; the month initials and
- * the one figure are drawn into a canvas the size of the chart at device
- * resolution and read back texel for texel, never stretched.
+ * `lift` from the plan (peak hours over an average month, about 1.77 on the
+ * real history) is the one thing the data decides: the tower's height and the
+ * mass in it are scaled against the storm an average month would raise. The
+ * horizon is scenery - not the eleven other months, not in calendar order, not
+ * sized by anything - so there is no ranking to read off it.
  *
- * Motion: the columns rise left to right while the sun slides down behind the
- * peak, then the figure prints. The hold breathes: a slow ripple runs out
- * through the corona's dots.
+ * How it is drawn, all in one GL context, five draws:
+ *
+ * - **the sky** (one full-screen triangle): night, a faint cobalt lift toward
+ *   the horizon, the distant masses as stipple dots and the ground below. Sky
+ *   and ground are *ground*, so they are smooth shades; everything that is
+ *   light is dots.
+ * - **the mass** (one instanced draw): soft dots, three independently shaped
+ *   masses at thirds of one cycle, so a front is always looming while another
+ *   stands at the horizon. Massed, not sparse: the dots overlap many deep and
+ *   read as one body with torn edges.
+ * - **the rain** (one instanced draw): strands falling from each base, sheared
+ *   downwind, densest under the core.
+ * - **the lightning** (one instanced draw): a fractal channel, branching three
+ *   generations, from high in the tower down through the base to the ground.
+ *   It is the one bright thing here, and its spill is **not** a halo: the
+ *   channel is a hard strand with a two-pixel edge, and the light it throws is
+ *   carried by the mass's own dots brightening around it. No bloom, no glow
+ *   patch.
+ * - **the composite**: the art with the light right under each measured text
+ *   line capped at what 4.5:1 allows, which during a flash is the hardest
+ *   contrast case in the story. A cap, not a plate: a pixel already under it is
+ *   untouched, so there is no rectangle behind the words.
+ *
+ * The advance is a wrap in log depth, the same trick a deep zoom needs: each
+ * mass's depth falls exponentially with time and wraps, so the approach is at a
+ * constant visual rate, goes on forever and never runs out of precision. A mass
+ * that has come close is mostly outside the frame and dissolves - you cannot
+ * see a cloud you are inside - which is also what keeps the fill rate bounded.
  */
 import {
-  CanvasTexture,
-  LinearFilter,
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
   Mesh,
   OrthographicCamera,
-  PlaneGeometry,
   Scene,
   ShaderMaterial,
   Vector2,
   Vector3,
-  Vector4
+  Vector4,
+  WebGLRenderTarget
 } from 'three'
-import { MAX_COLUMNS, monthPlan, riseAt } from '@shared/wrappedScenes/month'
-import type { SceneContext, WrappedScene } from '../scene'
+import { monthPlan } from '@shared/wrappedScenes/month'
+import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
+import { warmUp } from '../sceneKitA'
+import type { SceneFactory } from '../scene'
 
-const STAGGER_MS = 110
-const RISE_MS = 900
-const SUN_FROM_MS = 250
-const SUN_MS = 1700
-const FIGURE_FROM_MS = 2050
-const FIGURE_MS = 350
-const INTRO_MS = 2400
-const STILL_AT = INTRO_MS + 1200
+/** The horizon first, the mass building above it, the text as the front takes the frame. */
+const INTRO_MS = 2000
+/** A skipped intro and the reduced-motion still land here, mid-flash. */
+const SETTLED_MS = 3600
+const SKIP_EASE_MS = 350
+/** Past this the shader is linked whether `warmUp` has said so or not. */
+const COMPILE_DEADLINE_MS = 700
 
-/** A palette hex as the display value a target must hold (the finish copies without encoding). */
-const rgb = (hex: string): Vector3 =>
-  new Vector3(
-    parseInt(hex.slice(1, 3), 16) / 255,
-    parseInt(hex.slice(3, 5), 16) / 255,
-    parseInt(hex.slice(5, 7), 16) / 255
-  )
+/** Three masses at thirds of one cycle: one at the horizon, one looming, one overhead. */
+const LAYERS = 3
+/** How long one front takes to come from the horizon to over your head. */
+const PERIOD_MS = 16000
+/*
+ * The depths the cycle runs between. Three masses a third of a cycle apart are
+ * always in the ratio 1 : 0.56 : 0.32, so one is always at the horizon, one is
+ * always the hero at 13-24 units, and one is always the near flank on its way
+ * out of the top of the frame. The hero is never the one you are inside.
+ */
+const Z_FAR = 42
+const Z_NEAR = 7.5
+/** Time constant of the ease from rest, so the advance is at cruise as the text lands. */
+const SPIN_UP_MS = 900
 
-const VERT = /* glsl */ `
+/** The mass, in world units with the eye on the ground and the horizon at y = 0. */
+const HALF = 12
+const DEPTH = 0.5
+const BASE = 3.2
+/** The tower an *average* month would raise; `lift` multiplies it. */
+const TOP_UNIT = 7.0
+/** Dots per mass at lift 1; `lift` multiplies this too, so the mass says what the height says. */
+/*
+ * Dots per mass at lift 1, and their size. Deliberately few and large: a cloud
+ * reads as cumulus because it is lobed, and a lobe is one soft-edged disc. A
+ * cloud of small Gaussian dots is an airbrush - it has no silhouette, which is
+ * the one feature that says storm. Four or five of these deep is massed.
+ */
+const PUFFS_UNIT = 760
+const PUFFS_MAX = 2000
+const RAIN_PER = 1500
+const BOLT_SEGS = 220
+
+const FIRST_STRIKE_MS = 820
+const GAP_MS = 1380
+const STRIKE_LIFE_MS = 560
+
+/**
+ * How far under `capFor`'s own cap the flash is held behind a line.
+ *
+ * Every other scene keeps its art clear of the words and caps as a safety net;
+ * a storm fills the frame, so here the cap is the only thing holding the
+ * contrast and a flash reaches it on real pixels. The margin covers the sRGB
+ * toe on a saturated channel, which a single scale reads a little optimistically
+ * - the same allowance `years` makes, and it only darkens what is already
+ * behind a letter.
+ */
+const CAP_MARGIN = 0.82
+
+const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
+const smooth = (x: number): number => {
+  const c = clamp01(x)
+  return c * c * (3 - 2 * c)
+}
+const easeOut = (x: number): number => 1 - Math.pow(1 - clamp01(x), 3)
+/** A linear luminance as the sRGB value that carries it: the cap is compared in that space. */
+const encodeSrgb = (x: number): number =>
+  x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055
+
+/** Two palette colours mixed in the display values a render target holds. */
+const blend = (a: string, b: string, t: number): Color => {
+  const x = display(a)
+  const y = display(b)
+  return new Color(x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t)
+}
+
+const hash1 = (n: number): number => {
+  const x = Math.sin(n * 127.1 + 0.37) * 43758.5453
+  return x - Math.floor(x)
+}
+/** Smooth 1D noise, for the torn silhouette and the strike jitter. */
+const noise1 = (x: number): number => {
+  const i = Math.floor(x)
+  const f = x - i
+  return hash1(i) + (hash1(i + 1) - hash1(i)) * (f * f * (3 - 2 * f))
+}
+
+/**
+ * The silhouette: a wide shelf, a tower narrowing above it, an anvil spreading
+ * back out and flattening. Abstract - a shape, not a photograph of one.
+ */
+function profile(yn: number): number {
+  if (yn < 0.18) return 0.86 + 0.72 * yn
+  if (yn < 0.68) return 0.99 - 0.5 * smooth((yn - 0.18) / 0.5)
+  return 0.49 + 0.95 * smooth((yn - 0.68) / 0.32)
+}
+
+const PROJECT = /* glsl */ `
+uniform vec2 uRes;
+uniform float uF, uCx, uHor;
+// World (x right, y up from the horizon plane, z into the frame) to device pixels.
+vec2 project(vec3 p) {
+  float z = max(p.z, 0.25);
+  return vec2(uCx + uF * p.x / z, uHor + uF * p.y / z);
+}
+vec4 clipOf(vec2 px) { return vec4(px / uRes * 2.0 - 1.0, 0.0, 1.0); }
+`
+/** Each layer's depth, fade, world x shift - picked without indexing an array. */
+const LAYER_PICK = /* glsl */ `
+uniform vec3 uZ, uA, uShift;
+attribute float aL;
+vec3 layerSel() {
+  return vec3(step(aL, 0.5), step(0.5, aL) * step(aL, 1.5), step(1.5, aL));
+}
+`
+const OFF_SCREEN = 'gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;'
+
+const CLIP_VERT = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }'
+
+const SKY_FRAG = /* glsl */ `
+precision highp float;
+uniform vec2 uRes;
+uniform float uS, uHor, uLift, uFlash, uFlashX;
+uniform vec3 cNight, cCobalt, cHorizon, cFlash;
+float h21(vec2 p) {
+  uvec2 v = uvec2(ivec2(floor(p)) + 65536);
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  return float(v.x ^ v.y) / 4294967295.0;
+}
+float vn(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
+}
+/*
+ * A dot per small cell whose area carries the brightness, so the far masses and
+ * the light on the ground are dots rather than a patch. Below a quarter the
+ * dots stop shrinking and thin out at random instead.
+ */
+float stip(vec2 p, float cell, float v, float seed) {
+  p = mat2(0.866, 0.5, -0.5, 0.866) * p;
+  vec2 id = floor(p / cell);
+  float vv = clamp(v, 0.0, 1.0);
+  if (h21(id + seed + 3.0) >= vv * 4.0) return 0.0;
+  vec2 j = vec2(h21(id + seed), h21(id + seed + 19.0));
+  vec2 ctr = (id + 0.1 + 0.8 * j) * cell;
+  float r = cell * sqrt(max(vv, 0.25) / 3.1416);
+  return smoothstep(r + 0.55, r - 0.55, length(p - ctr)) * (0.85 + 0.3 * j.y);
+}
 void main() {
-  gl_Position = vec4(position.xy, 0.0, 1.0);
+  vec2 p = gl_FragCoord.xy;
+  float cell = max(1.7, 2.0 * uS);
+  vec3 c = cNight;
+  if (p.y >= uHor) {
+    // The sky is ground: night overhead, the faintest cobalt lift at the horizon.
+    float hy = (p.y - uHor) / max(uRes.y - uHor, 1.0);
+    c = mix(cNight, mix(cNight, cCobalt, 0.35), pow(1.0 - hy, 3.4));
+    /*
+     * The distant masses: scenery. Two octaves of noise give whatever number of
+     * lumps composes well across the frame - never eleven, never in order, never
+     * sized by anything. They are the ground the storm rises out of.
+     */
+    float x = p.x / (210.0 * uS);
+    float top = uHor + uS * (7.0 + 46.0 * pow(vn(vec2(x, 3.3)), 1.7) + 15.0 * vn(vec2(x * 2.9, 8.1)));
+    if (p.y < top) {
+      /*
+       * A smooth shade, not stipple. These are cloud, not light, and the dots
+       * rule covers light only - drawn as halftone at this scale the whole band
+       * read as confetti across the bottom of the frame.
+       */
+      float d = (top - p.y) / max(top - uHor, 1.0);
+      float v = 0.17 * smoothstep(0.0, 0.5, d) * (0.3 + 0.7 * (1.0 - d)) * uLift;
+      float near = exp(-abs(p.x - uFlashX) / (0.5 * uRes.x));
+      vec3 hc = mix(cHorizon, cFlash, 0.7 * uFlash * near);
+      c += hc * (v + 0.28 * uFlash * near * smoothstep(0.0, 0.5, d));
+    }
+  } else {
+    // The ground: a dark shade, with a strike's light on it as dots, never a wash.
+    float d = (uHor - p.y) / max(uHor, 1.0);
+    c = mix(cNight, mix(cNight, cCobalt, 0.22), pow(1.0 - d, 2.6));
+    float near = exp(-abs(p.x - uFlashX) / (0.42 * uRes.x)) * exp(-d * 2.6);
+    c += cFlash * stip(p, cell * 1.3, 0.18 * uFlash * near, 29.0);
+  }
+  c += (h21(p) - 0.5) / 255.0;
+  gl_FragColor = vec4(c, 1.0);
 }
 `
 
-const FRAG = /* glsl */ `
-precision highp float;
-uniform vec2 uRes;
-uniform float uRatio;
-uniform vec4 uChart;
-uniform float uRuleLeft;
-uniform float uN;
-uniform float uH[${MAX_COLUMNS}];
-uniform float uPeak;
-uniform vec3 uSun;
-uniform float uSunK;
-uniform float uPitch;
-uniform float uT;
-uniform vec4 uMask;
-uniform float uSoft;
-uniform sampler2D uLabels;
-uniform vec4 uLabelRect;
-uniform float uFigure;
-uniform vec3 uPaper;
-uniform vec3 uInk;
-uniform vec3 uCobalt;
-uniform vec3 uPink;
-uniform vec3 uYellow;
-
-// Coverage of a shape from its signed distance in CSS px (positive inside),
-// antialiased over one device pixel.
-float hash(vec2 q) {
-  return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453);
-}
-
-float cover(float sd) {
-  return clamp(sd * uRatio + 0.5, 0.0, 1.0);
-}
-
+const CLOUD_VERT = /* glsl */ `
+${PROJECT}
+${LAYER_PICK}
+uniform float uT, uIn, uBase, uTop, uFlash, uFlashK;
+uniform vec3 uBolt, cCloud, cFlash;
+attribute vec4 aPos; // x, y, z within the mass; dot radius
+attribute vec4 aJit; // brightness, boil phase, boil rate, rim
+varying vec2 vUv;
+varying vec3 vCol;
+varying float vSeed;
 void main() {
-  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
-
-  // How far outside the text's margin this pixel is: art fades to paper inside it.
-  vec2 dd = max(uMask.xy - p, p - uMask.zw);
-  float outside = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0);
-  float keep = smoothstep(0.0, uSoft, outside);
-
-  vec3 col = uPaper;
-
-  // ---- the sun: a yellow dot screen at 15 degrees. It may run behind the type:
-  // cobalt on yellow is 4.70:1 and ink on yellow 12:1, so only the columns and
-  // rules, which are dark, keep out of the text's margin. The 4.70 is the
-  // whole margin there is, which is why the paper tooth below stops at the
-  // same margin rather than printing over it.
-  const float C = 0.96593;
-  const float S = 0.25882;
-  vec2 q = mat2(C, S, -S, C) * p / uPitch;
-  vec2 cell = floor(q) + 0.5;
-  vec2 centre = mat2(C, -S, S, C) * cell * uPitch;
-  float d = length(centre - uSun.xy) / uSun.z;
-  float disc = 0.5 * (1.0 - 0.09 * d * d);
-  float ripple = 1.0 + 0.12 * sin(d * 7.0 - uT * 0.9);
-  float corona = max(0.0, 0.31 * exp(-(d - 1.0) * 1.25) * ripple - 0.035);
-  float k = mix(disc, corona, smoothstep(0.985, 1.015, d)) * uSunK;
-  float dotR = k * uPitch;
-  float dotA = cover(dotR - length(p - centre));
-  col = mix(col, uYellow, dotA);
-
-  float x0 = uChart.x;
-  float x1 = uChart.y;
-  float top = uChart.z;
-  float base = uChart.w;
-  float cw = (x1 - x0) / max(uN, 1.0);
-
-  // ---- the grid: a hairline at every column boundary.
-  if (uN > 0.0 && p.y > top && p.y < base) {
-    float j = clamp(floor((p.x - x0) / cw + 0.5), 0.0, uN);
-    float dx = abs(p.x - (x0 + j * cw)) * uRatio;
-    col = mix(col, uInk, 0.26 * clamp(1.0 - dx, 0.0, 1.0) * keep);
+  vec3 sel = layerSel();
+  float Z0 = dot(uZ, sel);
+  float fade = dot(uA, sel);
+  vSeed = aJit.y;
+  // The mass boils as it comes: every dot on its own slow clock.
+  float boil = sin(uT * aJit.z + aJit.y);
+  vec3 w = vec3(
+    aPos.x + dot(uShift, sel) + 0.42 * boil,
+    aPos.y + 0.26 * sin(uT * aJit.z * 0.71 + aJit.y * 1.7),
+    aPos.z + Z0
+  );
+  if (w.z < 0.8 || fade <= 0.001) { ${OFF_SCREEN} }
+  vec2 s = project(w);
+  float rad = uF * aPos.w * (1.0 + 0.17 * boil) / w.z;
+  if (s.x + rad < -4.0 || s.x - rad > uRes.x + 4.0 || s.y + rad < -4.0 || s.y - rad > uRes.y + 4.0) {
+    ${OFF_SCREEN}
   }
+  // Too close to see: you are inside it. This is also what bounds the fill rate.
+  float near = 1.0 - smoothstep(0.1 * uRes.y, 0.26 * uRes.y, rad);
+  float haze = smoothstep(1.0, 0.45, w.z / ${Z_FAR}.0);
+  // Lit from above, and from the far side: the upwind flank - which is the side
+  // the slide's text is on - is the mass's dark one.
+  // Nearly even across the body, so what reads is the silhouette and not a
+  // gradient: a storm is known by its base and its anvil, and both are edges.
+  float lit = (0.74 + 0.26 * smoothstep(uBase, uTop, aPos.y))
+    * (0.72 + 0.28 * smoothstep(-0.95, 0.5, aPos.x / ${HALF}.0));
+  float flash = uFlash * exp(-length(w - uBolt) / uFlashK);
+  vCol = (cCloud * lit * (0.86 + 0.28 * boil) + cFlash * flash)
+    * aJit.x * aJit.w * fade * near * haze * uIn;
+  if (dot(vCol, vec3(1.0)) < 0.0015) { ${OFF_SCREEN} }
+  vUv = position.xy;
+  gl_Position = clipOf(s + position.xy * rad);
+}
+`
+const CLOUD_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+varying vec3 vCol;
+varying float vSeed;
+void main() {
+  // Lobed, not round: a circle this size reads as bokeh, which is the one thing
+  // a cloud must not look like. Three and five lobes on the dot's own seed.
+  float a = atan(vUv.y, vUv.x);
+  float wob = 1.0 + 0.2 * sin(3.0 * a + vSeed) + 0.13 * sin(5.0 * a - vSeed * 1.7);
+  float d = length(vUv) / wob;
+  if (d > 1.0) discard;
+  gl_FragColor = vec4(vCol * smoothstep(1.0, 0.42, d) * (0.72 + 0.28 * (1.0 - d * d)), 1.0);
+}
+`
 
-  // ---- the columns, printed solid with a fine screen of paper in them.
-  float i = floor((p.x - x0) / cw);
-  if (uN > 0.0 && i >= 0.0 && i < uN) {
-    float h = uH[int(i)] * (base - top);
-    float lx = p.x - x0 - i * cw;
-    float inset = cw * 0.085;
-    float sd = min(min(lx - inset, cw - inset - lx), min(p.y - (base - h), base - p.y));
-    float a = cover(sd) * step(0.01, h);
-    // A 45-degree screen of tiny paper holes, so the column is ink on paper, not a fill.
-    vec2 hq = mat2(0.7071, 0.7071, -0.7071, 0.7071) * p / (uPitch * 0.42);
-    float hole = cover(0.13 * uPitch * 0.42 - length(fract(hq) - 0.5) * uPitch * 0.42);
-    a *= 1.0 - 0.75 * hole;
-    // Ink lies a little unevenly in a solid, as it does off a drum.
-    a *= 0.94 + 0.06 * hash(floor(p / (uPitch * 0.6)));
-    a *= keep;
-    col = mix(col, abs(i - uPeak) < 0.5 ? uPink : uCobalt, a);
-  }
+/** Rain and lightning are both strands: a quad between two projected world points. */
+const STRAND = /* glsl */ `
+vec4 strand(vec3 a3, vec3 b3, vec2 corner, float halfPx, out float ok) {
+  vec2 a = project(a3);
+  vec2 b = project(b3);
+  vec2 t = b - a;
+  float len = max(length(t), 1e-3);
+  vec2 n = vec2(-t.y, t.x) / len;
+  vec2 lo = min(a, b) - halfPx;
+  vec2 hi = max(a, b) + halfPx;
+  ok = (hi.x < -4.0 || lo.x > uRes.x + 4.0 || hi.y < -4.0 || lo.y > uRes.y + 4.0) ? 0.0 : 1.0;
+  vec2 at = mix(a, b, corner.y * 0.5 + 0.5) + n * corner.x * halfPx;
+  return clipOf(at);
+}
+`
 
-  // ---- the baseline, run across the whole poster under the text.
-  if (uN > 0.0) {
-    float sdb = min(min(p.y - base, base + 2.0 - p.y), min(p.x - uRuleLeft, x1 - p.x));
-    col = mix(col, uInk, cover(sdb));
-  }
+const RAIN_VERT = /* glsl */ `
+${PROJECT}
+${LAYER_PICK}
+${STRAND}
+uniform float uT, uIn, uBase, uFall, uShear, uFlash, uFlashK;
+uniform vec3 uBolt, cRain, cFlash;
+attribute vec4 rA; // x, z, phase, length
+attribute vec4 rB; // width seed, fall speed, brightness, spare
+varying vec2 vUv;
+varying vec3 vCol;
+void main() {
+  vec3 sel = layerSel();
+  float Z0 = dot(uZ, sel);
+  float fade = dot(uA, sel);
+  float y = uBase - mod(rA.z * uFall + uT * rB.y, uFall);
+  float x = rA.x + dot(uShift, sel) + uShear * (uBase - y);
+  float z = rA.y + Z0;
+  if (z < 0.8 || fade <= 0.001) { ${OFF_SCREEN} }
+  vec3 a3 = vec3(x, y, z);
+  vec3 b3 = vec3(x + uShear * rA.w, y - rA.w, z);
+  float hwT = uF * (0.022 + 0.034 * rB.x) / z;
+  /*
+   * A strand under about 2px wide is invisible however bright its colour: the only
+   * pixel centres it covers sit at the quad's own edge, where 1 - abs(vUv.x) has
+   * already faded it out. So it is never narrower than 1.2px and the coverage it
+   * did not earn comes off its brightness instead.
+   */
+  float hw = max(hwT, 1.9);
+  float cover = clamp(hwT / hw, 0.6, 1.0);
+  float near = 1.0 - 0.75 * smoothstep(0.14 * uRes.y, 0.4 * uRes.y, uF * rA.w / z);
+  float haze = smoothstep(1.0, 0.45, z / ${Z_FAR}.0);
+  float flash = uFlash * exp(-length(a3 - uBolt) / (uFlashK * 0.8));
+  vCol = (cRain * (0.5 + 0.5 * rB.z) + cFlash * flash * 1.3)
+    * rB.z * fade * near * haze * cover * uIn * smoothstep(-0.25, 0.9, y);
+  float ok;
+  vec4 at = strand(a3, b3, position.xy, hw, ok);
+  if (ok < 0.5 || dot(vCol, vec3(1.0)) < 0.0015) { ${OFF_SCREEN} }
+  vUv = position.xy;
+  gl_Position = at;
+}
+`
+const RAIN_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+varying vec3 vCol;
+void main() {
+  float e = smoothstep(1.0, 0.25, abs(vUv.x)) * smoothstep(1.0, 0.5, abs(vUv.y));
+  gl_FragColor = vec4(vCol * e, 1.0);
+}
+`
 
-  // ---- labels: initials in red, the figure in green, read texel for texel.
-  vec2 lu = (gl_FragCoord.xy - uLabelRect.xy) / uLabelRect.zw;
-  if (lu.x >= 0.0 && lu.y >= 0.0 && lu.x <= 1.0 && lu.y <= 1.0) {
-    vec4 l = texture2D(uLabels, lu);
-    float la = l.a * max(l.r, l.g * uFigure) * keep;
-    col = mix(col, uInk, la);
-  }
-
-  // Paper tooth: a fixed speckle per device pixel, so the sheet reads printed,
-  // not flat - everywhere but under the type, where it is the whole of the
-  // contrast failure. Cobalt on the sun's yellow is 4.70:1 with nothing to
-  // spare, and a 3% speckle over the yellow takes it to 4.41:1, which the
-  // story check reads as 1.3% of the headline's glyphs below the floor. It is
-  // suppressed through the same keep margin the columns use, so the only
-  // thing that changes under the words is a speckle of three percent.
-  col *= 1.0 - 0.03 * hash(floor(gl_FragCoord.xy)) * keep;
-  gl_FragColor = vec4(col, 1.0);
+const BOLT_VERT = /* glsl */ `
+${PROJECT}
+${STRAND}
+uniform float uBoltAge, uBoltLight, uBoltZ, uBoltX, uBase;
+uniform vec3 cBolt, cCore;
+attribute vec4 bA; // x0, y0, x1, y1 within the mass
+attribute vec4 bB; // z, width, start time (ms), generation
+varying vec2 vUv;
+varying vec3 vCol;
+void main() {
+  // The leader runs down the channel: a segment is dark until its own moment.
+  float on = smoothstep(0.0, 26.0, uBoltAge - bB.z) * uBoltLight;
+  if (on <= 0.002) { ${OFF_SCREEN} }
+  float z = bB.x + uBoltZ;
+  vec3 a3 = vec3(bA.x + uBoltX, bA.y, z);
+  vec3 b3 = vec3(bA.z + uBoltX, bA.w, z);
+  /*
+   * Inside the cloud the channel is veiled and only the mass's dots show the
+   * light; below the base it is the bright thing on the slide. This is why it is
+   * drawn as a strand and never as a halo.
+   */
+  float out_ = smoothstep(uBase * 2.6, uBase * 0.6, 0.5 * (bA.y + bA.w));
+  float vis = mix(0.46, 1.0, out_);
+  // Never under 2px: see the note on the rain's width. A channel 3px wide drawn
+  // with a soft edge is a channel nobody sees.
+  float hwT = uF * bB.y * 0.05 / max(z, 0.3);
+  float hw = clamp(hwT, 2.0, 13.0);
+  vCol = mix(cBolt, cCore, 0.45 + 0.55 * out_)
+    * on * vis * (2.6 - 0.45 * bB.w) * clamp(hwT / hw, 0.55, 1.0);
+  float ok;
+  vec4 at = strand(a3, b3, position.xy, hw, ok);
+  if (ok < 0.5) { ${OFF_SCREEN} }
+  vUv = position.xy;
+  gl_Position = at;
+}
+`
+const BOLT_FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+varying vec3 vCol;
+void main() {
+  // A hard core with a two-pixel edge. No gradient round it: a halo is forbidden here.
+  float e = smoothstep(1.0, 0.5, abs(vUv.x)) * smoothstep(1.0, 0.86, abs(vUv.y));
+  gl_FragColor = vec4(vCol * e, 1.0);
 }
 `
 
 /*
- * The type's sizes, from main.css (`.wrapped__headline`, `__caption`,
- * `__detail`, and the advance button's padding). Measured, so the columns can
- * start just past the widest line of this year's text instead of a guess:
- * "May" leaves more room than "September".
+ * The composite: the art, with the light right under each line of text capped
+ * at what 4.5:1 allows. A cap, not a mask - a pixel already below it is left
+ * exactly as it was, so the dark between the dots is untouched and nothing has
+ * an edge. The scaling happens on the pixel's luminance *in sRGB*, which is the
+ * space the caps are in: scaling by cap / eL lands a grey pixel on exactly the
+ * capped luminance. (The `pow(cap / L, 1 / 2.4)` form drops sRGB's 0.055 offset
+ * and leaves a fully capped pixel 40% brighter than the cap.)
  */
-const clampPx = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
-
-export default function month(ctx: SceneContext): WrappedScene {
-  const { renderer, palette, slide, textBox } = ctx
-  const P = palette.hues
-  const plan = monthPlan(slide.chart?.kind === 'bars' ? slide.chart.bars : undefined)
-  const n = plan.heights.length
-  let width = ctx.width
-  let height = ctx.height
-  let ratio = renderer.getPixelRatio()
-
-  const labels = document.createElement('canvas')
-  labels.width = labels.height = 1
-  const labelTex = new CanvasTexture(labels)
-  // Linear is exact here: the canvas matches the target texel for texel.
-  labelTex.minFilter = LinearFilter
-  labelTex.magFilter = LinearFilter
-  labelTex.generateMipmaps = false
-
-  const uniforms = {
-    uRes: { value: new Vector2(1, 1) },
-    uRatio: { value: ratio },
-    uChart: { value: new Vector4() },
-    uRuleLeft: { value: 0 },
-    uN: { value: n },
-    uH: { value: new Array<number>(MAX_COLUMNS).fill(0) },
-    uPeak: { value: plan.peak },
-    uSun: { value: new Vector3() },
-    uSunK: { value: 0 },
-    uPitch: { value: 7 },
-    uT: { value: 0 },
-    uMask: { value: new Vector4() },
-    uSoft: { value: 18 },
-    uLabels: { value: labelTex },
-    uLabelRect: { value: new Vector4(0, 0, 1, 1) },
-    uFigure: { value: 0 },
-    uPaper: { value: rgb(P.paper) },
-    uInk: { value: rgb(P.ink) },
-    uCobalt: { value: rgb(P.cobalt) },
-    uPink: { value: rgb(P.pink) },
-    uYellow: { value: rgb(P.yellow) }
+const COMP_FRAG = /* glsl */ `
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uRes;
+uniform vec4 uRects[3];
+uniform float uCaps[3];
+uniform float uPR;
+void main() {
+  vec2 px = gl_FragCoord.xy;
+  vec3 c = texture2D(uTex, px / uRes).rgb;
+  vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+  float L = dot(l, vec3(0.2126, 0.7152, 0.0722));
+  float eL = max(L <= 0.0031308 ? 12.92 * L : 1.055 * pow(L, 1.0 / 2.4) - 0.055, 1e-4);
+  float k = 1.0;
+  for (int i = 0; i < 3; i++) {
+    vec4 r = uRects[i];
+    vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
+    float w = 1.0 - smoothstep(4.0 * uPR, 22.0 * uPR, length(q));
+    k = min(k, mix(1.0, min(1.0, uCaps[i] / eL), w));
   }
-  const material = new ShaderMaterial({
-    uniforms,
-    vertexShader: VERT,
-    fragmentShader: FRAG,
+  gl_FragColor = vec4(c * k, 1.0);
+}
+`
+
+/** One full-screen triangle. */
+function fullScreen(): BufferGeometry {
+  const g = new BufferGeometry()
+  g.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
+  )
+  return g
+}
+
+/** A unit quad for an instanced sprite or strand: x picks the side, y the end. */
+function quadGeometry(count: number): InstancedBufferGeometry {
+  const g = new InstancedBufferGeometry()
+  g.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)
+  )
+  g.setIndex([0, 1, 2, 0, 2, 3])
+  g.instanceCount = count
+  return g
+}
+
+const month: SceneFactory = (ctx) => {
+  const { renderer, palette } = ctx
+  const P = palette.hues
+  let width = Math.max(1, ctx.width)
+  let height = Math.max(1, ctx.height)
+  const pr = (): number => renderer.getPixelRatio()
+
+  /*
+   * The only figure the picture uses, and the only one it may. `lift` of 0 (a
+   * year with no hours) and of 1 (one month of work) both draw a storm - the
+   * one an average month would raise. Above that the tower and the mass in it
+   * grow together, so the shape says what the caption says.
+   */
+  const plan = monthPlan(ctx.slide.chart?.kind === 'bars' ? ctx.slide.chart.bars : undefined)
+  const L = Math.min(2.6, Math.max(1, plan.lift > 0 ? plan.lift : 1))
+  const TOP = BASE + TOP_UNIT * L
+  const PUFFS = Math.min(PUFFS_MAX, Math.round(PUFFS_UNIT * L))
+  /** Downwind lean of the rain, and of the anvil's overhang toward the viewer. */
+  const SHEAR = 0.34
+
+  let seed = 1301
+  const rnd = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+
+  // ---- the three masses: shaped independently, so the procession is not one
+  // shape at three scales (which would read as a zoom, not as weather).
+  const aPos = new Float32Array(LAYERS * PUFFS * 4)
+  const aJit = new Float32Array(LAYERS * PUFFS * 4)
+  const aCloudL = new Float32Array(LAYERS * PUFFS)
+  const rA = new Float32Array(LAYERS * RAIN_PER * 4)
+  const rB = new Float32Array(LAYERS * RAIN_PER * 4)
+  const aRainL = new Float32Array(LAYERS * RAIN_PER)
+  const FALL = BASE + 0.3
+  for (let l = 0; l < LAYERS; l++) {
+    const tear = 37 * (l + 1)
+    for (let i = 0; i < PUFFS; i++) {
+      const k = l * PUFFS + i
+      // A fifth of the mass is held for the anvil, which would otherwise be a wisp.
+      const yn = i % 5 === 0 ? 0.72 + 0.28 * rnd() : Math.pow(rnd(), 1.3) * 0.86
+      const th = rnd() * 6.2832
+      // A torn silhouette rather than an ellipse: the rim wanders with height and angle.
+      const edge = profile(yn) * (0.84 + 0.3 * noise1(tear + th * 2.1 + yn * 4.6))
+      const rad = Math.pow(rnd(), 0.62)
+      const y = BASE + yn * (TOP - BASE)
+      aPos.set(
+        [
+          edge * HALF * rad * Math.cos(th) + 2.4 * yn * yn,
+          y,
+          edge * HALF * DEPTH * rad * Math.sin(th) - 5.2 * yn * yn,
+          (0.26 + 0.6 * Math.pow(rnd(), 1.1)) * (0.75 + 0.5 * yn)
+        ],
+        k * 4
+      )
+      aJit.set(
+        [0.62 + 0.38 * rnd(), rnd() * 6.2832, 0.3 + 0.8 * rnd(), 1 - 0.25 * Math.pow(rad, 3)],
+        k * 4
+      )
+      aCloudL[k] = l
+    }
+    for (let i = 0; i < RAIN_PER; i++) {
+      const k = l * RAIN_PER + i
+      // Triangular toward the middle: the curtain is thickest under the core.
+      const x = ((rnd() + rnd() + rnd()) / 1.5 - 1) * HALF * 0.82
+      rA.set([x, (rnd() * 2 - 1) * HALF * DEPTH * 0.8, rnd(), 0.4 + 1.7 * rnd()], k * 4)
+      rB.set([rnd(), 2.4 + 1.6 * rnd(), 0.18 + 0.82 * Math.pow(rnd(), 1.3), 0], k * 4)
+      aRainL[k] = l
+    }
+  }
+
+  // ---- the lightning: a fractal channel, rebuilt per strike (about once a second).
+  const bA = new Float32Array(BOLT_SEGS * 4)
+  const bB = new Float32Array(BOLT_SEGS * 4)
+  const boltOrigin = new Vector3()
+  let boltX = 0
+  let boltZ = 0
+  let boltLayer = 0
+  let builtStrike = -1
+
+  function buildBolt(k: number): void {
+    seed = (k * 2654435761 + 7) >>> 0
+    bA.fill(0)
+    bB.fill(0)
+    let n = 0
+    // Mostly right of centre, where the slide's text is not.
+    const x0 = HALF * (0.12 + 0.46 * rnd()) * (rnd() < 0.78 ? 1 : -1)
+    const z0 = (rnd() * 2 - 1) * HALF * DEPTH * 0.5
+    interface Branch {
+      x: number
+      y: number
+      vx: number
+      span: number
+      gen: number
+      t0: number
+    }
+    const stack: Branch[] = [{ x: 0, y: 0.62 * TOP, vx: 0, span: 0.62 * TOP, gen: 0, t0: 0 }]
+    while (stack.length > 0 && n < BOLT_SEGS - 8) {
+      const b = stack.pop() as Branch
+      const steps = b.gen === 0 ? 17 : Math.max(2, 7 - 2 * b.gen)
+      const dy = b.span / steps
+      // High in the tower a branch spreads sideways; low down it reaches for the ground.
+      const spread = b.gen === 0 ? 0.26 : 0.55 + 0.5 * b.gen
+      let x = b.x
+      let y = b.y
+      let vx = b.vx
+      for (let s = 0; s < steps && n < BOLT_SEGS - 1; s++) {
+        vx = vx * 0.62 + (rnd() * 2 - 1) * spread
+        const nx = x + vx * dy
+        const ny = y - dy
+        const t = b.t0 + (s / steps) * (b.gen === 0 ? 82 : 46)
+        bA.set([x, y, nx, ny], n * 4)
+        bB.set([z0 + (rnd() * 2 - 1) * 0.5, Math.max(0.3, 1 - 0.28 * b.gen), t, b.gen], n * 4)
+        n++
+        x = nx
+        y = ny
+        if (b.gen < 3 && rnd() < (b.gen === 0 ? 0.42 : 0.3) && s > 0) {
+          stack.push({
+            x,
+            y,
+            vx: vx + (rnd() * 2 - 1) * (1.2 + b.gen),
+            span: (b.span - s * dy) * (0.3 + 0.32 * rnd()),
+            gen: b.gen + 1,
+            t0: t
+          })
+        }
+      }
+    }
+    boltGeo.attributes.bA.needsUpdate = true
+    boltGeo.attributes.bB.needsUpdate = true
+    boltX = x0
+    // The light the mass sees comes from the middle of the channel, where it is.
+    boltOrigin.set(x0, 0.32 * TOP, z0)
+  }
+
+  // ---- uniforms, shared where the shaders agree
+  const shared = {
+    uRes: { value: new Vector2(1, 1) },
+    uF: { value: 1 },
+    uCx: { value: 0 },
+    uHor: { value: 0 },
+    uS: { value: 1 },
+    uT: { value: 0 },
+    uIn: { value: 0 },
+    uLift: { value: 0 },
+    uZ: { value: new Vector3() },
+    uA: { value: new Vector3() },
+    uShift: { value: new Vector3(0, 3.5, -2.5) },
+    uBase: { value: BASE },
+    uTop: { value: TOP },
+    uFall: { value: FALL },
+    uShear: { value: SHEAR },
+    uFlash: { value: 0 },
+    uFlashK: { value: 5.5 },
+    uFlashX: { value: 0 },
+    uBolt: { value: new Vector3() },
+    uBoltAge: { value: 0 },
+    uBoltLight: { value: 0 },
+    uBoltX: { value: 0 },
+    uBoltZ: { value: 20 },
+    cNight: { value: display(P.night) },
+    cCobalt: { value: display(P.cobalt) },
+    cHorizon: { value: blend(P.cobalt, P.light, 0.22) },
+    // The resting mass: cobalt pulled well toward the light, so it is slate and not neon.
+    cCloud: { value: blend(P.cobalt, P.light, 0.52).multiplyScalar(0.125) },
+    cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(1.15) },
+    cFlash: { value: blend(P.yellow, P.light, 0.42).multiplyScalar(0.09) },
+    cBolt: { value: blend(P.yellow, P.light, 0.3) },
+    cCore: { value: display(P.light) }
+  }
+
+  const mat = (vertexShader: string, fragmentShader: string, additive: boolean): ShaderMaterial =>
+    new ShaderMaterial({
+      uniforms: shared,
+      vertexShader,
+      fragmentShader,
+      depthTest: false,
+      depthWrite: false,
+      ...(additive ? { transparent: true, blending: AdditiveBlending } : {})
+    })
+
+  const skyGeo = fullScreen()
+  const skyMat = mat(CLIP_VERT, SKY_FRAG, false)
+  const sky = new Mesh(skyGeo, skyMat)
+  sky.frustumCulled = false
+  sky.renderOrder = 0
+
+  const cloudGeo = quadGeometry(LAYERS * PUFFS)
+  cloudGeo.setAttribute('aPos', new InstancedBufferAttribute(aPos, 4))
+  cloudGeo.setAttribute('aJit', new InstancedBufferAttribute(aJit, 4))
+  cloudGeo.setAttribute('aL', new InstancedBufferAttribute(aCloudL, 1))
+  const cloudMat = mat(CLOUD_VERT, CLOUD_FRAG, true)
+  const cloud = new Mesh(cloudGeo, cloudMat)
+  cloud.frustumCulled = false
+  cloud.renderOrder = 1
+
+  const rainGeo = quadGeometry(LAYERS * RAIN_PER)
+  rainGeo.setAttribute('rA', new InstancedBufferAttribute(rA, 4))
+  rainGeo.setAttribute('rB', new InstancedBufferAttribute(rB, 4))
+  rainGeo.setAttribute('aL', new InstancedBufferAttribute(aRainL, 1))
+  const rainMat = mat(RAIN_VERT, RAIN_FRAG, true)
+  const rain = new Mesh(rainGeo, rainMat)
+  rain.frustumCulled = false
+  rain.renderOrder = 2
+
+  const boltGeo = quadGeometry(BOLT_SEGS)
+  boltGeo.setAttribute('bA', new InstancedBufferAttribute(bA, 4))
+  boltGeo.setAttribute('bB', new InstancedBufferAttribute(bB, 4))
+  const boltMat = mat(BOLT_VERT, BOLT_FRAG, true)
+  const bolt = new Mesh(boltGeo, boltMat)
+  bolt.frustumCulled = false
+  bolt.renderOrder = 3
+
+  const scene = new Scene()
+  scene.add(sky, cloud, rain, bolt)
+  const camera = new OrthographicCamera()
+
+  // ---- the composite, where the flash is held to 4.5:1 under the words
+  const rt = new WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
+  const compGeo = fullScreen()
+  const compMat = new ShaderMaterial({
+    uniforms: {
+      uTex: { value: rt.texture },
+      uRes: { value: new Vector2(1, 1) },
+      uRects: { value: rects },
+      uCaps: {
+        value: [
+          capFor(palette.headline, 1),
+          capFor(palette.text, 1),
+          capFor(palette.text, 0.75)
+        ].map((c) => encodeSrgb(c * CAP_MARGIN))
+      },
+      uPR: { value: 1 }
+    },
+    vertexShader: CLIP_VERT,
+    fragmentShader: COMP_FRAG,
     depthTest: false,
     depthWrite: false
   })
-  const geometry = new PlaneGeometry(2, 2)
-  const scene = new Scene()
-  scene.add(new Mesh(geometry, material))
-  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
-
-  /** Final sun position (CSS px), before the slide-in. */
-  const sun = new Vector3()
-
-  const measure = (): number => {
-    const g = document.createElement('canvas').getContext('2d')
-    if (g === null) return textBox.right * width
-    const lines: [string, number, number, number][] = [
-      [slide.headline, 900, clampPx(56, 0.105 * width, 184), -0.045],
-      [slide.caption, 600, clampPx(19, 0.023 * width, 40), -0.015],
-      [slide.detail ?? '', 500, clampPx(13, 0.011 * width, 18), 0]
-    ]
-    let widest = 0
-    for (const [text, weight, size, track] of lines) {
-      g.font = `${weight} ${size}px Archivo`
-      g.letterSpacing = `${track * size}px`
-      widest = Math.max(widest, g.measureText(text).width)
-    }
-    return clampPx(28, 0.06 * width, 120) + widest
-  }
+  const comp = new Mesh(compGeo, compMat)
+  comp.frustumCulled = false
+  const compScene = new Scene()
+  compScene.add(comp)
 
   const layout = (): void => {
-    ratio = renderer.getPixelRatio()
-    const buf = renderer.getDrawingBufferSize(new Vector2())
-    uniforms.uRes.value.copy(buf)
-    uniforms.uRatio.value = ratio
-
-    const textEnd = measure()
-    const x0 = clampPx(0.5 * width, textEnd + 0.045 * width, 0.62 * width)
-    const x1 = 0.965 * width
-    const top = 0.115 * height
-    const base = 0.855 * height
-    const cw = (x1 - x0) / Math.max(n, 1)
-    uniforms.uChart.value.set(x0, x1, top, base)
-    uniforms.uRuleLeft.value = clampPx(28, 0.06 * width, 120)
-    uniforms.uMask.value.set(
-      -1e4,
-      textBox.top * height,
-      textEnd + 0.012 * width,
-      textBox.bottom * height
-    )
-    uniforms.uSoft.value = Math.max(12, 0.012 * width)
-    uniforms.uPitch.value = Math.max(5, 0.0085 * height)
-
-    const R = 0.215 * height
-    const at = plan.peak >= 0 ? plan.peak : (n - 1) / 2
-    sun.set(x0 + (at + 0.5) * cw, top + R * 0.95, R)
-
-    // The labels' canvas covers the chart, at device resolution, on whole device pixels.
-    const fsMonth = Math.max(11, 0.0155 * height)
-    const fsFigure = Math.max(14, 0.021 * height)
-    const left = Math.floor((x0 - fsFigure * 3) * ratio)
-    const right = Math.ceil((x1 + fsFigure * 3) * ratio)
-    const upper = Math.floor((top - fsFigure * 2.2) * ratio)
-    const lower = Math.ceil((base + fsMonth * 3) * ratio)
-    labels.width = Math.max(1, right - left)
-    labels.height = Math.max(1, lower - upper)
-    uniforms.uLabelRect.value.set(left, buf.y - lower, labels.width, labels.height)
-    const g = labels.getContext('2d')
-    if (g !== null) {
-      g.clearRect(0, 0, labels.width, labels.height)
-      g.setTransform(ratio, 0, 0, ratio, -left, -upper)
-      g.textAlign = 'center'
-      g.textBaseline = 'alphabetic'
-      g.fillStyle = '#ff0000'
-      g.font = `700 ${fsMonth}px Archivo`
-      plan.initials.forEach((ch, i) => g.fillText(ch, x0 + (i + 0.5) * cw, base + fsMonth * 1.9))
-      if (plan.peak >= 0) {
-        g.fillStyle = '#00ff00'
-        g.font = `800 ${fsFigure}px Archivo`
-        const colTop = base - plan.heights[plan.peak] * (base - top)
-        g.fillText(plan.figure, x0 + (plan.peak + 0.5) * cw, colTop - fsFigure * 0.65)
-      }
-    }
-    labelTex.dispose()
-    labelTex.needsUpdate = true
+    const ratio = pr()
+    const w = Math.round(width * ratio)
+    const h = Math.round(height * ratio)
+    rt.setSize(w, h)
+    shared.uRes.value.set(w, h)
+    shared.uS.value = h / 900
+    // A low horizon, so the storm towers over it; the core right of the text.
+    shared.uHor.value = 0.2 * h
+    shared.uF.value = 0.78 * h
+    shared.uCx.value = 0.68 * w
+    compMat.uniforms.uRes.value.set(w, h)
+    compMat.uniforms.uPR.value = ratio
   }
   layout()
 
-  let alive = true
-  document.fonts
-    ?.load('800 18px Archivo')
-    .then(() => {
-      if (alive) layout()
-    })
-    .catch(() => {})
+  let ready = false
+  const done = (): void => {
+    ready = true
+  }
+  warmUp(renderer, [
+    [scene, camera],
+    [compScene, camera]
+  ]).then(done, done)
 
-  const draw = (t: number): void => {
-    for (let i = 0; i < n; i++)
-      uniforms.uH.value[i] = plan.heights[i] * riseAt(i, n, t, STAGGER_MS, RISE_MS)
-    const s = Math.min(1, Math.max(0, (t - SUN_FROM_MS) / SUN_MS))
-    const e = 1 - Math.pow(1 - s, 3)
-    uniforms.uSun.value.set(sun.x, sun.y - (1 - e) * 0.55 * height, sun.z)
-    uniforms.uSunK.value = e
-    const f = Math.min(1, Math.max(0, (t - FIGURE_FROM_MS) / FIGURE_MS))
-    uniforms.uFigure.value = f
-    uniforms.uT.value = t / 1000
-    renderer.render(scene, camera)
+  /** When strike `k` fires, jittered so the rhythm is weather and not a metronome. */
+  const strikeAt = (k: number): number =>
+    FIRST_STRIKE_MS + k * GAP_MS + (noise1(k * 3.7) - 0.5) * 540
+  /** The strike alight at `ms`, if any: the nearest three candidates, so it is exact. */
+  function activeStrike(ms: number): { k: number; age: number } | null {
+    const around = Math.floor((ms - FIRST_STRIKE_MS) / GAP_MS)
+    for (let k = around + 1; k >= around - 1; k--) {
+      if (k < 0) continue
+      const age = ms - strikeAt(k)
+      if (age >= 0 && age <= STRIKE_LIFE_MS) return { k, age }
+    }
+    return null
+  }
+  /**
+   * The return stroke and its re-strikes: a leader, a spike, a decay, two
+   * flickers. Half the strikes are the far, weaker kind.
+   */
+  function strikeLight(k: number, age: number): number {
+    const strength = hash1(k * 11.3 + 2.1) < 0.52 ? 1 : 0.42
+    let v = 0.22 * smooth(age / 55)
+    v += 1.0 * smooth((age - 55) / 45) * Math.exp(-Math.max(0, age - 100) / 105)
+    v += 0.5 * Math.exp(-Math.abs(age - 215) / 38)
+    v += 0.32 * Math.exp(-Math.abs(age - 330) / 46)
+    return Math.min(1.35, v) * strength * smooth((STRIKE_LIFE_MS - age) / 90)
   }
 
-  let skip = false
-  let offset = 0
+  const draw = (ms: number): void => {
+    if (!ready && ms < COMPILE_DEADLINE_MS) return
+    ready = true
+    placeRects(renderer, width, height, lineRects(), rects)
+
+    /*
+     * The advance: each mass's depth falls exponentially and wraps, so the rate
+     * reads constant, the procession never ends and float32 never runs out. The
+     * ease is on the clock, so the front starts from rest and is at cruise as
+     * the text lands.
+     */
+    const adv = ms - SPIN_UP_MS * (1 - Math.exp(-Math.max(0, ms) / SPIN_UP_MS))
+    const ratio = Z_NEAR / Z_FAR
+    for (let l = 0; l < LAYERS; l++) {
+      const u = (((adv / PERIOD_MS + l / LAYERS) % 1) + 1) % 1
+      const z = Z_FAR * Math.pow(ratio, u)
+      shared.uZ.value.setComponent(l, z)
+      /*
+       * A mass is only at full strength while its whole silhouette is in the
+       * frame - roughly 26 to 14 units out. Nearer than that it is already
+       * wider than the window, so it leaves rather than engulfing: what reads
+       * as inevitable is the next one behind it, not being swallowed by this one.
+       */
+      shared.uA.value.setComponent(l, smooth((u - 0.05) / 0.17) * (1 - smooth((u - 0.5) / 0.15)))
+    }
+    shared.uT.value = ms / 1000
+    shared.uIn.value = smooth((ms - 320) / 1500)
+    shared.uLift.value = smooth(ms / 620)
+
+    const strike = activeStrike(ms)
+    if (strike === null) {
+      shared.uFlash.value = 0
+      shared.uBoltLight.value = 0
+    } else {
+      if (strike.k !== builtStrike) {
+        builtStrike = strike.k
+        buildBolt(strike.k)
+        /*
+         * The mass that is dominating the frame takes the strike - the one with
+         * the most presence, never the one nearest some depth. Picking by depth
+         * chose a mass that had already faded out, and its own fade then
+         * multiplied the whole flash by zero: lightning that lit nothing.
+         */
+        boltLayer = 0
+        for (let l = 1; l < LAYERS; l++) {
+          if (shared.uA.value.getComponent(l) > shared.uA.value.getComponent(boltLayer))
+            boltLayer = l
+        }
+      }
+      boltZ = shared.uZ.value.getComponent(boltLayer)
+      const shift = shared.uShift.value.getComponent(boltLayer)
+      const light =
+        strikeLight(strike.k, strike.age) * (0.5 + 0.5 * shared.uA.value.getComponent(boltLayer))
+      shared.uFlash.value = light
+      shared.uBoltLight.value = light
+      shared.uBoltAge.value = strike.age
+      shared.uBoltX.value = boltX + shift
+      // Nearer than the mass it hangs in, so the channel reads at a glance.
+      shared.uBoltZ.value = boltZ * 0.72
+      shared.uBolt.value.set(boltOrigin.x + shift, boltOrigin.y, boltOrigin.z + boltZ)
+      shared.uFlashX.value =
+        shared.uCx.value + (shared.uF.value * (boltX + shift)) / Math.max(boltZ, 1)
+    }
+
+    const prev = renderer.getRenderTarget()
+    renderer.setRenderTarget(rt)
+    renderer.render(scene, camera)
+    renderer.setRenderTarget(prev)
+    renderer.render(compScene, camera)
+  }
+
+  let skipFrom: number | null = null
+  let skipNeed = 0
+  let lastT = 0
+
   return {
     introMs: INTRO_MS,
-    frame(t: number): void {
-      if (skip) {
-        skip = false
-        offset = Math.max(0, INTRO_MS - t)
-      }
+    frame: (t) => {
+      lastT = t
+      // A skip eases the remainder of the intro in rather than cutting to it.
+      const offset = skipFrom === null ? 0 : skipNeed * easeOut((t - skipFrom) / SKIP_EASE_MS)
       draw(t + offset)
     },
-    still(): void {
-      draw(STILL_AT)
+    still: () => draw(SETTLED_MS),
+    skipIntro: () => {
+      if (skipFrom !== null) return
+      skipFrom = lastT
+      skipNeed = Math.max(0, SETTLED_MS - lastT)
     },
-    skipIntro(): void {
-      skip = true
-    },
-    resize(w: number, h: number): void {
-      width = w
-      height = h
+    resize: (w, h) => {
+      width = Math.max(1, w)
+      height = Math.max(1, h)
       layout()
     },
-    dispose(): void {
-      alive = false
-      geometry.dispose()
-      material.dispose()
-      labelTex.dispose()
+    dispose: () => {
+      for (const d of [skyGeo, cloudGeo, rainGeo, boltGeo, compGeo]) d.dispose()
+      for (const m of [skyMat, cloudMat, rainMat, boltMat, compMat]) m.dispose()
+      rt.dispose()
     }
   }
 }
+
+export default month
