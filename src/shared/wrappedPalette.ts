@@ -30,8 +30,8 @@ export const SLIDE_LOOK: Record<string, { ground: Ground; headline: keyof typeof
   projects: { ground: 'night', headline: 'cyan' },
   newprojects: { ground: 'night', headline: 'orange' },
   years: { ground: 'night', headline: 'cyan' },
-  // night: a storm on paper is an ink storm and course owns that; cobalt on night is 2.88:1
-  month: { ground: 'night', headline: 'yellow' },
+  // paper: the pond is white water; cobalt on paper reads 5.9:1
+  month: { ground: 'paper', headline: 'cobalt' },
   week: { ground: 'night', headline: 'cyan' },
   bigday: { ground: 'paper', headline: 'cobalt' },
   streak: { ground: 'night', headline: 'orange' },
