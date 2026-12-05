@@ -9,7 +9,15 @@ export default defineConfig(
   // .claude/ holds other agents' git worktrees: their work in progress is not
   // this checkout's code, and linting it reported 57 problems that were not here.
   {
-    ignores: ['**/node_modules', '**/dist', '**/out', '.claude/**', 'notes/**', '.superpowers/**']
+    ignores: [
+      '**/node_modules',
+      '**/dist',
+      '**/out',
+      '.claude/**',
+      'notes/**',
+      '.superpowers/**',
+      'src/renderer/src/components/wrapped/scenes/shanshui/gen.js'
+    ]
   },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,

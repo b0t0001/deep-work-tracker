@@ -524,7 +524,7 @@ export default function Stage({
         ?.closest('.wrapped')
         ?.classList.toggle(
           'has-paper',
-          state.current !== null && slideLook(slide.id).ground === 'paper'
+          state.current !== null && slideLook(slide.id).ground !== 'night'
         )
       state.startedAt = performance.now()
       state.wake?.()
