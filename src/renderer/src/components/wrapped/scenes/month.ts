@@ -343,7 +343,7 @@ const RAIN_VERT = /* glsl */ `
 ${PROJECT}
 ${LAYER_PICK}
 ${STRAND}
-uniform float uT, uIn, uBase, uFall, uShear, uFlash, uFlashK;
+uniform float uT, uIn, uBase, uShear, uFlash, uFlashK;
 uniform vec3 uBolt, cRain, cFlash;
 attribute vec4 rA; // x, z, phase, length
 attribute vec4 rB; // width seed, fall speed, brightness, spare
@@ -353,12 +353,20 @@ void main() {
   vec3 sel = layerSel();
   float Z0 = dot(uZ, sel);
   float fade = dot(uA, sel);
-  float y = uBase - mod(rA.z * uFall + uT * rB.y, uFall);
+  /*
+   * Each strand leaves the base at its own height and falls its own distance to
+   * the ground, so no two tops line up: a shared top plane drew one straight
+   * horizontal edge, which is the line weather never makes.
+   */
+  float top = uBase + 1.5 * rB.w;
+  float fall = top + 0.4;
+  float y = top - mod(rA.z * fall + uT * rB.y, fall);
   float x = rA.x + dot(uShift, sel) + uShear * (uBase - y);
   float z = rA.y + Z0;
   if (z < 0.8 || fade <= 0.001) { ${OFF_SCREEN} }
   vec3 a3 = vec3(x, y, z);
-  vec3 b3 = vec3(x + uShear * rA.w, y - rA.w, z);
+  float drop = min(rA.w, y + 0.12);
+  vec3 b3 = vec3(x + uShear * drop, y - drop, z);
   float hwT = uF * (0.022 + 0.034 * rB.x) / z;
   /*
    * A strand under about 2px wide is invisible however bright its colour: the only
@@ -368,11 +376,11 @@ void main() {
    */
   float hw = max(hwT, 1.9);
   float cover = clamp(hwT / hw, 0.6, 1.0);
-  float near = 1.0 - 0.75 * smoothstep(0.14 * uRes.y, 0.4 * uRes.y, uF * rA.w / z);
+  float near = 1.0 - 0.75 * smoothstep(0.14 * uRes.y, 0.4 * uRes.y, uF * drop / z);
   float haze = smoothstep(1.0, 0.45, z / ${Z_FAR}.0);
   float flash = uFlash * exp(-length(a3 - uBolt) / (uFlashK * 0.8));
   vCol = (cRain * (0.5 + 0.5 * rB.z) + cFlash * flash * 1.3)
-    * rB.z * fade * near * haze * cover * uIn * smoothstep(-0.25, 0.9, y);
+    * rB.z * fade * near * haze * cover * uIn * smoothstep(-0.12, 0.25, y);
   float ok;
   vec4 at = strand(a3, b3, position.xy, hw, ok);
   if (ok < 0.5 || dot(vCol, vec3(1.0)) < 0.0015) { ${OFF_SCREEN} }
@@ -527,7 +535,6 @@ const month: SceneFactory = (ctx) => {
   const rA = new Float32Array(LAYERS * RAIN_PER * 4)
   const rB = new Float32Array(LAYERS * RAIN_PER * 4)
   const aRainL = new Float32Array(LAYERS * RAIN_PER)
-  const FALL = BASE + 0.3
   for (let l = 0; l < LAYERS; l++) {
     const tear = 37 * (l + 1)
     for (let i = 0; i < PUFFS; i++) {
@@ -559,8 +566,8 @@ const month: SceneFactory = (ctx) => {
       // Gently toward the middle: thickest under the core, but flat enough that the
       // additive pile never clips to white.
       const x = (rnd() + rnd() - 1) * HALF * 0.95
-      rA.set([x, (rnd() * 2 - 1) * HALF * DEPTH * 0.8, rnd(), 0.4 + 1.7 * rnd()], k * 4)
-      rB.set([rnd(), 2.4 + 1.6 * rnd(), 0.18 + 0.82 * Math.pow(rnd(), 1.3), 0], k * 4)
+      rA.set([x, (rnd() * 2 - 1) * HALF * DEPTH * 0.8, rnd(), 0.35 + 2.4 * rnd()], k * 4)
+      rB.set([rnd(), 2.4 + 1.6 * rnd(), 0.18 + 0.82 * Math.pow(rnd(), 1.3), rnd()], k * 4)
       aRainL[k] = l
     }
   }
@@ -606,7 +613,10 @@ const month: SceneFactory = (ctx) => {
         const ny = y - dy
         const t = b.t0 + (s / steps) * (b.gen === 0 ? 82 : 46)
         bA.set([x, y, nx, ny], n * 4)
-        bB.set([z0 + (rnd() * 2 - 1) * 0.5, Math.max(0.3, 1 - 0.28 * b.gen), t, b.gen], n * 4)
+        // One depth for the whole channel. Jittering z per segment moved each
+        // endpoint by uF*y/z, so segments that share a world point landed ~8px
+        // apart on screen - which is what dashed the lower half of the bolt.
+        bB.set([z0, Math.max(0.3, 1 - 0.28 * b.gen), t, b.gen], n * 4)
         n++
         x = nx
         y = ny
@@ -644,7 +654,6 @@ const month: SceneFactory = (ctx) => {
     uShift: { value: new Vector3(0, 3.5, -2.5) },
     uBase: { value: BASE },
     uTop: { value: TOP },
-    uFall: { value: FALL },
     uShear: { value: SHEAR },
     uFlash: { value: 0 },
     uFlashK: { value: 5.5 },
@@ -659,7 +668,7 @@ const month: SceneFactory = (ctx) => {
     cHorizon: { value: blend(P.cobalt, P.light, 0.22) },
     // The resting mass: cobalt pulled well toward the light, so it is slate and not neon.
     cCloud: { value: blend(P.cobalt, P.light, 0.52).multiplyScalar(0.125) },
-    cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(0.42) },
+    cRain: { value: blend(P.cyan, P.light, 0.5).multiplyScalar(0.3) },
     cFlash: { value: blend(P.yellow, P.light, 0.42).multiplyScalar(0.09) },
     cBolt: { value: blend(P.yellow, P.light, 0.3) },
     cCore: { value: display(P.light) }
