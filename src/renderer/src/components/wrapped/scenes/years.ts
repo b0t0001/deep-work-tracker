@@ -1,58 +1,80 @@
 /**
- * `years`: the history as a stem cut across the grain, one growth ring a year.
+ * `years`: the endless fall.
  *
- * The datum and the physical fact are the same fact here, which is why this
- * shape was chosen: a tree really does lay down a wide ring in a good season
- * and a narrow one in a lean one, so nothing is illustrated by analogy. Each
- * ring's **width** is that year's hours, so the ratio the headline states -
- * this year against the first - is read straight off the picture. Width, not
- * area: the outer rings enclose far more of the face only because the
- * circumference is larger, exactly as on a real stem.
+ * You are falling down a shaft whose walls are the boundary of a self-similar
+ * set. The same structure keeps arriving from below, larger each time; it does
+ * not end, and the slide finishes mid-fall. *"inevitable, awe-inspiring,
+ * monumental - especially the years one"* (12/04/2026), replacing a tree-ring
+ * chart that read as a dartboard.
  *
- * A year that fell back is drawn as it is. 2026 is narrower than 2025, and a
- * narrow ring after a broad one is the thing rings are read for.
+ * **The picture carries no ranking, and that is the unlock.** The caption
+ * already says it - "229 h in 2023, 546 in 2024, 1,070 in 2025, 1,007 this
+ * year" - so the art stopped drawing the figures and became a place. The one
+ * data channel left is honest and checkable: **each year is a band of the
+ * fall, and how long you spend in it is that year's hours**, straight from
+ * `yearShares` over `yearlyHours`, the same figures the sentence is built
+ * from. 2023 goes by quickly; 2025 is the long one.
  *
- * **It is a drawing of a cross-section, not a picture of one.** The first
- * build of this scene researched real end grain and reproduced it, and it
- * looked like a photograph of a stump - the one photographic object in a story
- * that is otherwise strands, dots and lines on a flat ground. The user:
- * *"the tree ring looks too much like an actual tree. it should be more
- * abstract."* So the research is kept for what it was actually for, the
- * **structure**:
+ * **The zoom rate is not a data channel.** Do not try to make the
+ * magnification literally the headline's ratio: that number is in the caption,
+ * and at 4.4x total the fall would barely move.
  *
- * - The pith sits **off centre** and the outer rings carry further than the
- *   inner ones, because a real stem is eccentric.
- * - No boundary is a circle. They wander on a slow field over angle *and*
- *   depth, so no two of them share an outline and the face is not a target.
- * - A ring boundary is **sharp**. On a true ring it is sharp the whole way
- *   round; a gradual or broken boundary is what a false ring looks like.
- * - Radial lines run outward across the rings in **generations**: a set starts
- *   where the circumference has opened enough room for it, so new lines appear
- *   part way out rather than every line beginning at the pith.
+ * ### The set, and why this one
  *
- * and the **surface** - earlywood-to-latewood gradients, heartwood, bark,
- * fissures, saw arcs, photographic grain - is gone rather than turned down.
- * What is left is the story's own graphic language: a boundary is a fine drawn
- * line, the wood between them is implied by dense radial strands, and both are
- * flat palette-C colour on night. The same vocabulary as `first`'s firework
- * trails and `week`'s waveforms.
+ * The load-bearing trick is that **in log space a zoom is a translation**. The
+ * shader works in `u = log r`, `v = angle` about a vanishing point, and the
+ * fall translates `u`. A literal deep zoom hits float32's limit within seconds
+ * and dissolves into blocks, so the coordinate is **wrapped modulo the set's
+ * self-similarity period** and never grows at all.
  *
- * Colour carries the year, flatly: the rings step cobalt - pink - yellow from
- * the pith outward, so they are countable at a glance and the step falls
- * exactly on a drawn boundary. Nothing is wood-coloured. Ground **night** and
- * headline **cyan** are unchanged - cyan because it is the one palette hue the
- * drawing itself does not use, and night because `course` is already ink on
- * paper and two paper landscapes in one story is the clash to avoid.
+ * That makes the period the thing to get exactly right, which rules out the
+ * obvious choices: a Mandelbrot or Julia set is self-similar only
+ * asymptotically, around a Misiurewicz or a repelling fixed point, so its
+ * period is a limit rather than a number and a wrap would show a seam. So the
+ * set is **built to have the period instead of being mined for one**: a
+ * zero-mean fractal sum, in `(u, v)`, of value noise on lattices that close on
+ * themselves - `CELLS_V * 2^k` cells round the turn and `CELLS_U * 2^k` over
+ * `PERIOD_U` of `u`, `OCTAVES` of them. Every octave is exactly periodic in
+ * `u` with period `PERIOD_U` and in `v` with `TAU / CELLS_V`, so the sum is
+ * too, and the wrap is arithmetically invisible rather than nearly invisible.
  *
- * Motion: the stem grows. Each year takes the same time and a wide ring is
- * therefore laid faster, which is the honest reading - fast in spring, slowing
- * into the line that closes the season - with the drawing edge riding the
- * growing rim. Then it turns, very slowly.
+ * Mapped back to the plane that sum is a logarithmic spiral lattice carrying a
+ * hierarchy of half-scale copies of itself - a genuine self-affine fractal,
+ * and the **zero set of it is what is drawn**: `abs(f) / fwidth(f)` is a
+ * screen-space distance estimate, so the boundary comes out as filaments of
+ * even width at every scale rather than as filled escape bands. A flat patch
+ * of colour would break the story's rule that light is dots or strands, and
+ * the distance estimate looks better besides.
  *
- * Text: the disc is placed from the measured width of the slide's own three
- * lines, so the art never reaches them. The luminance cap under each line is a
- * safety net for a window shape the placement did not expect, and on the sizes
- * this was built at it does nothing.
+ * Octaves fade out as their cells shrink toward a pixel, which is both the
+ * anti-aliasing and the best thing in the scene: detail **emerges** as it
+ * grows outward, so structure is always arriving from the vanishing point
+ * rather than scrolling past.
+ *
+ * ### Depth
+ *
+ * Three shells at different `u` offsets, fainter and softer behind, each
+ * turning and falling at its own rate. A `u` offset alone is *not* parallax -
+ * the lattice is scale-invariant, so a radial scaling is the same translation
+ * and the features come out the same size on screen - which is why the rates
+ * differ: the near shell rushes past, the far ones creep, and that is the
+ * depth cue. It is also what lets a three-second glance work: the shells carry
+ * the band above and the band below at once, so the composition does the work
+ * a compressed timeline would otherwise have to.
+ *
+ * ### Colour
+ *
+ * A band is a colour, cobalt - pink - orange - yellow in year order, the step
+ * landing on a band boundary. The deeper shells are coloured a little ahead in
+ * time, so the next year rises out of the vanishing point before you reach it.
+ *
+ * **The last band never closes.** Past the final year the fall carries on in
+ * that year's colour and its filaments fray at the rim into the dark, because
+ * the year is not over. There is no loop: a loop would say the years repeat.
+ *
+ * The centre is dark and stays unresolved. A glow there would be a flat patch
+ * of light, which the story forbids, and falling toward nothing is the more
+ * inevitable of the two readings anyway.
  */
 import {
   Color,
@@ -67,19 +89,64 @@ import {
 import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import { yearlyHours } from '@shared/wrapped'
-import { yearShares as ringWidths } from '@shared/wrappedScenes/years'
+import { fallPhase, yearShares } from '@shared/wrappedScenes/years'
 import type { SceneContext, WrappedScene } from '../scene'
 
-/** The stem is grown over this long, and the text waits for it. */
-const INTRO_MS = 3000
-/** A skipped intro eases the rest of the growth in over this, rather than cutting. */
+/** Nearly still on a single filament, then the fall accelerates to cruise. */
+const INTRO_MS = 2400
+/** A skipped intro eases the rest of the fall in over this, rather than cutting. */
 const SKIP_MS = 350
-/** The clock the still frame is drawn at: grown, and a little way into the turn. */
-const STILL_AT = INTRO_MS + 5000
-/** The most rings the shader will draw. The history would have to run to 2038. */
-const MAX_RINGS = 16
-/** How close two strands are allowed to run at the rim, in device pixels. */
-const STRAND_GAP_PX = 6
+/** All the years go by in this, after the intro: `fallPhase`'s `traverseMs`. */
+const TRAVERSE_MS = 7000
+/** One self-similarity period of the fall: `fallPhase`'s `periodMs`. */
+const PERIOD_MS = 2800
+/** How long the rim takes to fray once the last year is open-ended. */
+const FRAY_MS = 4000
+/** The clock the still is drawn at: in the third band, well into the fall. */
+const STILL_AT = INTRO_MS + 4200
+
+/** The self-similarity period, in `u = log r`. One period is e^this of zoom. */
+const PERIOD_U = 2.2
+/** Octave-0 lattice: cells over one period of `u`, and cells round the turn. */
+const CELLS_U = 2
+const CELLS_V = 12
+/** How many halvings of the lattice the sum carries. */
+const OCTAVES = 5
+/** Each octave's share of the one before it. */
+const GAIN = 0.55
+/** Angular cells the lattice twists through per period: the spiral. */
+const TWIST_CELLS = 2
+/** How many shells, and how fast, how bright and how soft each one is. */
+const SHELLS = 3
+/** Where in the cycle each shell sits: a different point of it, not a different scale. */
+const SHELL_U = [0, 1.21, 2.63]
+const RATE = [1, 0.74, 0.54]
+const AMP = [1, 0.5, 0.26]
+const WIDTH = [1.3, 2.2, 3.6]
+/**
+ * How far along the fall each shell is coloured, in ms: the near one a little
+ * behind, the far ones ahead, so a boundary is crossed shell by shell and the
+ * band above and the band below are in frame at once. Deliberately a fraction
+ * of a band and not a whole one - at a full band apart the brightest shell's
+ * own year was swamped by the two coming up behind it, and the slide read as
+ * one wrong colour.
+ */
+const LEAD = [-500, 350, 900]
+/** The last share of a band spent crossing into the next year's colour. */
+const CROSS = 0.14
+/**
+ * How far under `capFor`'s own cap this scene holds its light behind a line.
+ *
+ * Every other scene places its art clear of the words and caps as a safety
+ * net; a shaft fills the frame, so here the cap is the only thing holding the
+ * contrast and it is reached on real pixels rather than never. Capped exactly
+ * at `capFor` the story check read 4.36:1 on 0.9% of the headline's glyphs -
+ * the shader's single power-law scale is a touch optimistic for a saturated
+ * filament, whose blue channel falls into sRGB's linear toe and so darkens
+ * less than the scale says. A margin is cheaper than modelling the toe, and
+ * it only darkens what is already behind a letter.
+ */
+const CAP_MARGIN = 0.72
 
 /**
  * Two colours mixed in the display values a render target holds, which is
@@ -107,206 +174,136 @@ const FRAG = /* glsl */ `
 precision highp float;
 
 uniform float uPR;
-/** The pith, in device pixels. */
+/** The vanishing point, in device pixels, and device pixels per unit radius. */
 uniform vec2 uCenter;
-/** How far the outer rings sit off the pith: a real stem is eccentric. */
-uniform vec2 uDrift;
-/** The finished outer radius, and the pith's own. */
-uniform float uRw;
-uniform float uPith;
-/** Each ring's width in device pixels, innermost first. */
-uniform float uW[${MAX_RINGS}];
-uniform int uCount;
-/** How far out the drawing has got: uRw once it has finished growing. */
-uniform float uGrow;
-uniform float uSpin;
-/** The arc two strands of one generation keep between them, in device pixels. */
-uniform float uGap;
+uniform float uUnit;
+/** Each shell's own wrapped fall, in u, its own turn, and where in the cycle it sits. */
+uniform float uFall[${SHELLS}];
+uniform float uSpin[${SHELLS}];
+uniform float uShell[${SHELLS}];
+/** How bright and how soft each shell is: the near one sharp, the far ones blurred. */
+uniform float uAmp[${SHELLS}];
+uniform float uWide[${SHELLS}];
+/** How many octaves are live: 1 at the open, all of them by the end of the intro. */
+uniform float uOct;
+/** 0 until the last year runs out, then 1: the rim frays. */
+uniform float uFray;
+uniform vec3 cShell[${SHELLS}];
 uniform vec4 uRects[3];
 uniform float uCaps[3];
 uniform vec3 cNight;
-uniform vec3 cIn;
-uniform vec3 cMid;
-uniform vec3 cOut;
-uniform vec3 cLine;
 
 const float TAU = 6.2831853;
+const float PU = ${PERIOD_U.toFixed(4)};
+const float CU = ${CELLS_U.toFixed(1)};
+const float CV = ${CELLS_V.toFixed(1)};
+/*
+ * The spiral. A whole number of angular cells per period of u, so shifting u
+ * by one period shifts v by a whole number of its own periods and the field is
+ * still exactly periodic - which is the only reason the wrap is seamless.
+ */
+const float TWIST = ${TWIST_CELLS.toFixed(1)} * (TAU / ${CELLS_V.toFixed(1)}) / ${PERIOD_U.toFixed(4)};
 
-float hash11(float p) {
-  p = fract(p * 0.1031);
-  p *= p + 33.33;
-  p *= p + p;
-  return fract(p);
-}
-float hash21(vec2 p) {
+float h21(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * 0.1031);
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
-float noise2(vec2 p) {
+
+/*
+ * Zero-mean value noise on a lattice that closes on itself: m cells on each
+ * axis, so the field is exactly periodic and the fall can be wrapped. Zero
+ * mean matters as much as the period - an octave fading out must not shift the
+ * level the filaments are drawn at, or they would crawl as the detail
+ * emerges.
+ */
+float pnoise(vec2 p, vec2 m, float seed) {
   vec2 i = floor(p);
   vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
+  vec2 w = f * f * (3.0 - 2.0 * f);
+  vec2 a = mod(i, m) + seed;
+  vec2 b = mod(i + 1.0, m) + seed;
+  float n00 = h21(a);
+  float n10 = h21(vec2(b.x, a.y));
+  float n01 = h21(vec2(a.x, b.y));
+  float n11 = h21(b);
+  return mix(mix(n00, n10, w.x), mix(n01, n11, w.x), w.y) * 2.0 - 1.0;
 }
 
 /*
- * Noise around the disc, sampled on a circle in the noise field rather than on
- * the angle itself.
+ * The fractal sum at one point of one shell.
  *
- * Reading noise straight from atan's output puts a seam down the picture where
- * the angle wraps at the half turn: the first capture of this scene had a step
- * bitten out of the outline exactly there. A circle of radius f closes on
- * itself, so it cannot. Depth moves the sample, so the field varies with how
- * far out it is and no two boundaries share an outline.
- */
-float ringNoise(float a, float f, float depth) {
-  return noise2(vec2(cos(a), sin(a)) * f + vec2(depth, depth * 0.73) + 17.0);
-}
-
-/*
- * Which ring a depth falls in, or -1 inside the pith and past the rim.
- *
- * A loop, never one block per ring. GLSL has no call - the compiler inlines
+ * A loop, never one block per octave: GLSL has no call - the compiler inlines
  * every one - and a scene on this project went from a 4,091 ms compile to
- * 310 ms by looping alone. The ring count is a uniform, so the same program
- * draws a fourth December and a fourteenth.
- */
-float ringAt(float r) {
-  float inR = uPith;
-  float idx = -1.0;
-  for (int i = 0; i < ${MAX_RINGS}; i++) {
-    if (i >= uCount) break;
-    float w = uW[i];
-    if (r >= inR && r < inR + w) idx = float(i);
-    inR += w;
-  }
-  return idx;
-}
-
-/* The year's own colour, flat across its whole ring: cobalt out to yellow. */
-vec3 hueOf(float idx) {
-  float t = clamp(idx / max(float(uCount - 1), 1.0), 0.0, 1.0);
-  return mix(mix(cIn, cMid, clamp(t * 2.0, 0.0, 1.0)), cOut, clamp(t * 2.0 - 1.0, 0.0, 1.0));
-}
-
-/*
- * The boundaries, as explicit drawn lines.
+ * 310 ms by looping alone.
  *
- * This is the whole difference between a drawing and a photograph of end
- * grain: a boundary is a stroke, not the edge between two tones. It is also
- * what makes the picture exactly as measurable as the number printed beside
- * it - the outermost edge is a line at a known radius rather than a bark
- * fissure that measured 6% under its uniform.
- *
- * The line at uGrow is the drawing edge during the intro and the outermost
- * boundary once it has stopped, so the two are the same stroke and the growth
- * never shows a seam.
+ * foot is u-units per device pixel. An octave whose cells are approaching a
+ * pixel across is faded out, which is the anti-aliasing and also what makes
+ * detail emerge as it grows rather than appear all at once.
  */
-float boundaries(float r, float lw) {
-  float d = (r - uPith) / lw;
-  float m = exp(-d * d);
-  d = (r - uGrow) / lw;
-  m = max(m, exp(-d * d));
-  float inR = uPith;
-  for (int i = 0; i < ${MAX_RINGS}; i++) {
-    if (i >= uCount) break;
-    inR += uW[i];
-    d = (r - inR) / lw;
-    m = max(m, exp(-d * d));
+float field(float u, float v, float foot, float seed) {
+  float f = 0.0;
+  float amp = 1.0;
+  float m = 1.0;
+  for (int k = 0; k < ${OCTAVES}; k++) {
+    float cell = min(PU / (CU * m), TAU / (CV * m));
+    float live = clamp(uOct - float(k), 0.0, 1.0) * (1.0 - smoothstep(0.18, 0.46, foot / cell));
+    f += amp * live * pnoise(
+      vec2(v * (CV * m) / TAU, u * (CU * m) / PU),
+      vec2(CV * m, CU * m),
+      seed + float(k) * 37.0
+    );
+    amp *= ${GAIN.toFixed(3)};
+    m *= 2.0;
   }
-  return m;
-}
-
-/*
- * The wood between the boundaries, implied rather than textured: fine strands
- * running radially outward from the pith.
- *
- * They come in generations that each double the count, and a generation starts
- * where the circumference has opened uGap between its own lines - which is
- * the real structure (rays appear part way out on a stem rather than fanning
- * from the pith) used as the drawing's own mechanism: it keeps the strands
- * about as far apart at the rim as near the middle, so the face is neither a
- * starburst at the pith nor a solid wash at the edge. Each strand breaks up
- * along its length; one of even weight the whole way reads as motion blur.
- */
-float strands(float a, float r) {
-  float m = 0.0;
-  /* The first generation is as close together at the pith as the last is at
-     the rim, so the innermost year - the narrowest ring, and the one the
-     headline is a ratio against - is drawn rather than lost in a fade. */
-  float n = max(12.0, floor(TAU * uPith / uGap));
-  float st = uPith;
-  for (int k = 0; k < 5; k++) {
-    float s = (a / TAU + 0.5) * n;
-    float cell = floor(s);
-    float h1 = hash11(cell + float(k) * 311.0);
-    float h2 = hash11(cell * 1.7 + float(k) * 97.0 + 5.0);
-    // Jittered, so a generation does not switch on along one clean circle.
-    if (r >= max(uPith, st * (0.70 + 0.60 * h2))) {
-      float wpx = uPR * (0.55 + 0.55 * h1);
-      float arc = (fract(s) - 0.5) * (TAU * r / n);
-      float along = 0.34 + 0.86 * noise2(vec2(cell * 0.37 + float(k) * 13.0, r / uRw * 14.0));
-      m += exp(-arc * arc / (wpx * wpx)) * (0.40 + 0.60 * h1) * along;
-    }
-    n *= 2.0;
-    st *= 2.0;
-  }
-  return m * smoothstep(uPith * 0.95, uPith * 1.35, r);
+  return f;
 }
 
 void main() {
   vec2 px = gl_FragCoord.xy;
+  vec2 d = px - uCenter;
+  float rpx = max(length(d), 0.5);
+  float rUnit = rpx / uUnit;
+  float lr = log(rUnit);
+  float ang = atan(d.y, d.x);
+  /* u and v are both radians-of-arc over radius here, so one device pixel is
+     the same step in either: the metric of log-polar space. */
+  float foot = 1.0 / rpx;
+
+  /* The filaments stop short of the vanishing point - there is no detail left
+     to draw there - and fray out past the rim, further in once the last year
+     has run out. */
+  float inner = smoothstep(0.030, 0.155, rUnit);
+  float rim = mix(1.50, 1.08, uFray);
+  float outer = 1.0 - smoothstep(rim, rim + 1.5, rUnit);
+  float vis = inner * outer;
+
   vec3 col = cNight;
-
-  // The disc turns about its pith, so outline and strands turn together.
-  vec2 d0 = px - uCenter;
-  float cs = cos(uSpin);
-  float sn = sin(uSpin);
-  vec2 q = vec2(d0.x * cs - d0.y * sn, d0.x * sn + d0.y * cs);
-
-  float r0 = length(q);
-  // The pith off centre: the outer rings carry further than the inner ones.
-  vec2 qs = q - uDrift * clamp(r0 / uRw, 0.0, 1.15);
-  float a = atan(qs.y, qs.x);
-  /* Boundaries wander on a slow field, so the disc is not a target. The two
-     sines vary with angle alone, which is a uniform scale along any one ray
-     and so cannot change a ratio of widths; only the noise term varies with
-     depth, and it is deliberately shallow - at 0.07 over a depth factor of
-     0.9 two neighbouring boundaries could wander far enough apart to invert
-     the down year, and 2 rays in 14 measured off a capture did. */
-  float wob = 1.0
-    + 0.044 * sin(a * 2.0 + 1.1)
-    + 0.024 * sin(a * 3.0 - 0.7)
-    + 0.055 * (ringNoise(a, 1.6, r0 / uRw * 0.4) - 0.5);
-  float r = length(qs) / wob;
-
-  float lw = max(1.15 * uPR, 0.8 * max(fwidth(r), 0.0001));
-  if (r > uGrow + 4.0 * lw) {
+  /* Nothing to draw out past the rim. The early return leaves fwidth below in
+     non-uniform flow, which is undefined - but only for a quad straddling this
+     edge, where vis is about zero and multiplies the garbage away. */
+  if (vis <= 0.002) {
     gl_FragColor = vec4(col, 1.0);
     return;
   }
-
-  vec3 hue = hueOf(max(ringAt(r), 0.0));
-  // Inside the rim only: strands are the wood, and there is none past the edge.
-  float inside = 1.0 - smoothstep(uGrow - 0.6 * uPR, uGrow + 0.6 * uPR, r);
-  // The pith is a dot, not a hole: a dark disc inside a drawn circle reads as
-  // a pupil, and the first second of the intro is nothing but those two.
-  float core = 1.0 - smoothstep(uPith * 0.45, uPith * 0.92, r);
-
-  col += hue * strands(a, r) * 0.62 * inside;
-  col += (cLine * 0.80 + hue * 0.45) * boundaries(r, lw);
-  col += hueOf(0.0) * core * 0.85;
+  for (int s = 0; s < ${SHELLS}; s++) {
+    float u = lr + uShell[s] - uFall[s];
+    float v = ang + uSpin[s] + TWIST * u;
+    float f = field(u, v, foot, float(s) * 131.0);
+    // abs(f)/|grad f| in pixels: the distance estimate, so a filament is the
+    // same width at every scale.
+    float q = abs(f) / max(fwidth(f), 1e-6);
+    float w = uWide[s] * uPR;
+    float core = exp(-(q * q) / (w * w));
+    float halo = 1.0 / (1.0 + (q * q) / (9.0 * w * w));
+    col += cShell[s] * (core + 0.27 * halo) * uAmp[s] * vis;
+  }
 
   /*
-   * The safety net under the type. The disc is placed clear of the measured
-   * lines, so this is a no-op at every size it was built at; it exists for a
-   * window shape the placement did not expect. Only this scene's own light is
-   * dimmed, and only right under the words - never a plate.
+   * The safety net under the type: only this scene's own light, only right
+   * under the words, never a plate. A shaft fills the frame by definition, so
+   * unlike the scenes that place their art clear of the lines this one really
+   * does need it - a filament dims as it passes behind a letter.
    */
   vec3 lsp = mix(col / 12.92, pow((col + 0.055) / 1.055, vec3(2.4)), step(0.04045, col));
   float L = dot(lsp, vec3(0.2126, 0.7152, 0.0722));
@@ -325,48 +322,65 @@ void main() {
 `
 
 export default function years(ctx: SceneContext): WrappedScene {
-  const { renderer, palette, slide } = ctx
+  const { renderer, palette } = ctx
   const P = palette.hues
   let width = Math.max(1, ctx.width)
   let height = Math.max(1, ctx.height)
   const pr = (): number => renderer.getPixelRatio()
 
   /*
-   * The ring widths come from the same helper the slide's own sentence is
+   * The band widths come from the same helper the slide's own sentence is
    * built from, so the picture cannot drift out of step with the figures
-   * printed beside it. `scripts/wrapped-check.ts` holds them to each other.
+   * printed beside it. `scripts/wrapped-years-check.ts` holds the arithmetic.
    */
   const hours = yearlyHours(ctx.allRows, ctx.year).map(([, hrs]) => hrs)
-  const shares = ringWidths(hours).slice(0, MAX_RINGS)
+  const shares = yearShares(hours)
   const count = Math.max(1, shares.length)
+
+  /*
+   * Four stops over however many years there are - with four, exactly one
+   * each, which is the case the story was written for. Cobalt alone is dark
+   * enough on night that the first year's filaments would barely show, so it
+   * is lifted a little toward the light before the ramp starts.
+   */
+  const STOPS = [
+    blend(P.cobalt, P.light, 0.38),
+    display(P.pink),
+    display(P.orange),
+    display(P.yellow)
+  ]
+  const yearColour = (i: number): Color => {
+    const x = count <= 1 ? 0 : (clampTo(0, i, count - 1) / (count - 1)) * (STOPS.length - 1)
+    const a = Math.min(STOPS.length - 1, Math.floor(x))
+    return tint(STOPS[a], STOPS[Math.min(STOPS.length - 1, a + 1)], x - a)
+  }
+
+  /** The colour of the stretch of shaft at `tf`, crossing on a band boundary. */
+  const bandColour = (tf: number): Color => {
+    const { band, bandT } = fallPhase(tf, shares, TRAVERSE_MS, PERIOD_MS)
+    const x = Math.max(0, (bandT - 1 + CROSS) / CROSS)
+    return tint(yearColour(band), yearColour(band + 1), x)
+  }
 
   const uniforms = {
     uPR: { value: 1 },
     uCenter: { value: new Vector2() },
-    uDrift: { value: new Vector2() },
-    uRw: { value: 1 },
-    uPith: { value: 1 },
-    uW: { value: new Array<number>(MAX_RINGS).fill(0) },
-    uCount: { value: count },
-    uGrow: { value: 0 },
-    uSpin: { value: 0 },
-    uGap: { value: STRAND_GAP_PX },
+    uUnit: { value: 1 },
+    uFall: { value: new Array<number>(SHELLS).fill(0) },
+    uSpin: { value: new Array<number>(SHELLS).fill(0) },
+    uShell: { value: SHELL_U.slice() },
+    uAmp: { value: AMP.slice() },
+    uWide: { value: WIDTH.slice() },
+    uOct: { value: 1 },
+    uFray: { value: 0 },
+    cShell: { value: Array.from({ length: SHELLS }, () => new Color()) },
     uRects: { value: TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
     uCaps: {
-      value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
+      value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)].map(
+        (c) => c * CAP_MARGIN
+      )
     },
-    cNight: { value: display(palette.background) },
-    /*
-     * The years step through palette C rather than through a wood tone. Cobalt
-     * alone is dark enough on night that the innermost and narrowest ring
-     * would barely show, so it is lifted a little toward the light before the
-     * ramp starts; the step from one ring to the next still lands exactly on a
-     * drawn boundary.
-     */
-    cIn: { value: blend(P.cobalt, P.light, 0.4) },
-    cMid: { value: display(P.pink) },
-    cOut: { value: display(P.yellow) },
-    cLine: { value: display(P.light) }
+    cNight: { value: display(palette.background) }
   }
 
   const material = new ShaderMaterial({
@@ -390,126 +404,54 @@ export default function years(ctx: SceneContext): WrappedScene {
   warmUp(renderer, [[scene, camera]]).then(done, done)
 
   /*
-   * The stem at rest, in device pixels: the ring widths innermost first, the
-   * pith and the outer radius. `draw` scales all of them together for the
-   * intro's pull-back, so these are the unscaled truth and the uniforms are
-   * what is on screen this frame.
+   * Where the shaft points.
    *
-   * `pithPx + sum(ringPx) === woodPx` exactly, which is what makes the
-   * outermost drawn boundary land on the radius the uniforms say it does.
-   */
-  let ringPx: number[] = []
-  let pithPx = 1
-  let woodPx = 1
-
-  /*
-   * Where the stem goes.
-   *
-   * The three lines are measured with main.css's own sizes rather than read
-   * from the DOM, because the text is not rendered at all while the intro
-   * runs - a placement that read `lineRects()` would jump the moment it
-   * appeared. The disc's left tangent sits a margin clear of the widest line,
-   * and the disc is as large as what is left allows: it runs off the right
-   * edge and off the top and bottom, which is how a cross-section is drawn.
+   * The vanishing point sits in the open part of the frame rather than dead
+   * centre, so the coarse outer filaments - the brightest of them - are on the
+   * side the text is not, and the rim fade quiets what is left behind the
+   * words. The unit of radius is half the window's height, so the composition
+   * is the same shape at every aspect.
    */
   const layout = (): void => {
     const ratio = pr()
     uniforms.uPR.value = ratio
-    uniforms.uGap.value = STRAND_GAP_PX * ratio
-
-    const g = document.createElement('canvas').getContext('2d')
-    const left = clampTo(28, 0.06 * width, 120)
-    const lines: Array<[string, number, number, number]> = [
-      [slide.headline, 900, clampTo(56, 0.105 * width, 184), -0.045],
-      [slide.caption, 600, clampTo(19, 0.023 * width, 40), -0.015],
-      [slide.detail ?? '', 500, clampTo(13, 0.011 * width, 18), 0]
-    ]
-    let widest = 0
-    for (const [text, weight, size, track] of lines) {
-      let w = 0.56 * size * text.length
-      if (g !== null) {
-        g.font = `${weight} ${size}px Archivo`
-        g.letterSpacing = `${track * size}px`
-        w = g.measureText(text).width
-      }
-      widest = Math.max(widest, w)
-    }
-    /*
-     * `SPREAD` is the slack the drawing takes past its nominal radius: the
-     * boundaries wander by about a tenth and the pith sits off centre. The
-     * first build budgeted for the radius alone and the outline came within a
-     * few pixels of the caption.
-     */
-    const SPREAD = 1.16
-    const edge = left + widest + Math.max(24, 0.022 * width)
-    const R = Math.min(0.58 * height, Math.max(0.3 * height, (width - edge) * 0.72))
-    const cx = Math.min(edge + R * SPREAD, width - 0.1 * R)
-
-    woodPx = R * ratio
-    pithPx = Math.max(2 * ratio, woodPx * 0.05)
-    uniforms.uCenter.value.set(cx * ratio, 0.5 * height * ratio)
-    ringPx = shares.map((s) => s * (woodPx - pithPx))
+    uniforms.uCenter.value.set(0.63 * width * ratio, 0.5 * height * ratio)
+    uniforms.uUnit.value = 0.5 * height * ratio
   }
   layout()
-
-  let alive = true
-  document.fonts
-    ?.load('900 18px Archivo')
-    .then(() => {
-      if (alive) layout()
-    })
-    .catch(() => {})
-
-  /**
-   * How far out the drawing has got, from the intro's progress.
-   *
-   * Every year takes the same time, so a year with more hours in it lays its
-   * wood faster - which is the honest reading of the picture and of a tree.
-   * Inside a year the growth is fast at first and slows into the line that
-   * closes it.
-   */
-  const growAt = (p: number): number => {
-    const q = Math.min(1, Math.max(0, p))
-    if (q <= 0.08) return pithPx * (q / 0.08)
-    const x = ((q - 0.08) / 0.92) * ringPx.length
-    const i = Math.min(ringPx.length - 1, Math.floor(x))
-    const tau = Math.min(1, x - i)
-    let r = pithPx
-    for (let k = 0; k < i; k++) r += ringPx[k]
-    return r + (1 - Math.pow(1 - tau, 1.8)) * (ringPx[i] ?? 0)
-  }
 
   /** Past this the shader is linked whether the promise has said so or not. */
   const COMPILE_DEADLINE_MS = 700
 
-  /**
-   * The pull-back.
-   *
-   * A stem a tenth of its final size would be a speck in the corner for the
-   * first second, which is the empty-band failure this project has a rule
-   * about. So the camera starts in close and withdraws as the wood is laid:
-   * the stem on screen opens at about two fifths of its settled size and grows
-   * to it, rather than from nothing. It is a scale about the pith, so every
-   * length is multiplied and the composition at rest is untouched.
-   */
-  const zoomAt = (grown: number): number =>
-    clampTo(1, (0.46 + 0.54 * (grown / woodPx)) / Math.max(grown / woodPx, 0.001), 4)
-
-  const draw = (t: number, grow: number): void => {
+  const draw = (t: number, fall: number): void => {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
     placeRects(renderer, width, height, lineRects(), uniforms.uRects.value)
-    const grown = growAt(grow / INTRO_MS)
-    const z = zoomAt(grown)
-    uniforms.uGrow.value = grown * z
-    uniforms.uRw.value = woodPx * z
-    uniforms.uPith.value = pithPx * z
-    uniforms.uDrift.value.set(-0.045 * woodPx * z, 0.03 * woodPx * z)
-    for (let i = 0; i < MAX_RINGS; i++) uniforms.uW.value[i] = (ringPx[i] ?? 0) * z
-    // One turn in about four and a half minutes.
-    uniforms.uSpin.value = (t / 1000) * 0.023
+
+    /*
+     * The fall clock: `fall` is ms after the intro, negative during it. The
+     * intro eases so the fall starts from rest and is at cruise by the time
+     * the text lands; `fallPhase` wraps the rest.
+     */
+    for (let s = 0; s < SHELLS; s++) {
+      const { phase } = fallPhase(fall * RATE[s], shares, TRAVERSE_MS, PERIOD_MS)
+      uniforms.uFall.value[s] = (phase / PERIOD_MS) * PERIOD_U
+      // Each shell turns at its own rate: the one parallax a scale-invariant
+      // lattice can have, since a u offset is a radial scaling and so shows
+      // the same feature size.
+      uniforms.uSpin.value[s] = (t / 1000) * 0.016 * (s + 1)
+      uniforms.cShell.value[s].copy(bandColour(fall + LEAD[s]))
+    }
+    uniforms.uOct.value = 1 + (OCTAVES - 1) * clampTo(0, (fall + INTRO_MS) / INTRO_MS, 1)
+    uniforms.uFray.value = clampTo(0, (fall - TRAVERSE_MS) / FRAY_MS, 1)
     renderer.render(scene, camera)
   }
+
+  /** Velocity starts at rest and reaches cruise exactly as the intro ends. */
+  const intro = (x: number): number => x * x * (2 - x)
+
+  const fallAt = (t: number): number =>
+    t >= INTRO_MS ? t - INTRO_MS : -INTRO_MS * (1 - intro(clampTo(0, t / INTRO_MS, 1)))
 
   let skip = false
   let skipAt = -1
@@ -524,10 +466,10 @@ export default function years(ctx: SceneContext): WrappedScene {
         skipGap = Math.max(0, INTRO_MS - t)
       }
       const k = skipAt < 0 ? 0 : Math.min(1, (t - skipAt) / SKIP_MS)
-      draw(t, t + skipGap * k * k * (3 - 2 * k))
+      draw(t, fallAt(t + skipGap * k * k * (3 - 2 * k)))
     },
     still(): void {
-      draw(STILL_AT, STILL_AT)
+      draw(STILL_AT, fallAt(STILL_AT))
     },
     skipIntro(): void {
       skip = true
@@ -538,7 +480,6 @@ export default function years(ctx: SceneContext): WrappedScene {
       layout()
     },
     dispose(): void {
-      alive = false
       geometry.dispose()
       material.dispose()
     }
