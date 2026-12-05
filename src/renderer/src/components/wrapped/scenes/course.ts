@@ -41,6 +41,7 @@ import {
   Vector3,
   Vector4
 } from 'three'
+import { lineRects } from '../contrast'
 import { rng, warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
 
@@ -119,7 +120,18 @@ vec2 p;
 // Lay pigment of colour pig (sRGB) at density D: D = 1 is exactly the pigment on the paper.
 void lay(vec3 pig, float D) {
   vec3 k = max(log(paperL / max(toLin(pig), vec3(1e-4))), vec3(0.0));
-  col *= exp(-k * D * (1.0 - 0.82 * guard));
+  /*
+   * 0.95, not the 0.82 this carried while the value was a wash. The strokes
+   * are the value now and they put about three times the ink behind the words
+   * that the ramp did, which is invisible at most sizes and not at all of
+   * them: at 1900x1000 the mid ranges stand right behind MATH 1410, and the
+   * headline measured 7.22 before this scene was rebuilt and 4.37 after, under
+   * the 4.5 the story check holds every slide to. 0.95 leaves the same ink in
+   * the margin that 0.82 left when there was a third as much of it. It is a
+   * dimming of this scene's own light inside the measured text margin, which
+   * is the one way a scene may protect contrast - not a plate or a scrim.
+   */
+  col *= exp(-k * D * (1.0 - 0.95 * guard));
 }
 
 float sdBox(vec2 q, vec4 r) {
@@ -167,10 +179,14 @@ float crag(float x, float seed) {
  * straddle it, and the ridge line spikes into a hairline one pixel wide. At the
  * base nothing is laid anyway: foot is zero.
  */
-float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, float rough) {
+float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, float rough, out float env) {
   float h = max(max(mass(x, a, base, seed), mass(x, b, base, seed + 1.3)),
                 max(mass(x, c, base, seed + 2.7), mass(x, d, base, seed + 4.1)));
   h = max(h, base);
+  // The envelope before the crags: the mountain's bulk, with none of its teeth.
+  // It is what the strokes are aimed by, and it costs nothing to hand back here
+  // - a third call to find it would be a third inlined copy of this function.
+  env = h;
   return h + (h - base) * rough * crag(x, seed * 3.1);
 }
 
@@ -193,24 +209,63 @@ float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, f
  * the headland are allowed to go dark.
  */
 /*
- * One cun mark, in a frame aligned to the ridge rather than to the screen.
+ * A comb of fall-line strands: long, slightly wavy, broken along their length,
+ * which is the hemp-fibre stroke an earthen slope is drawn with.
  *
- * The cell gives the marks their spacing; the mark is jittered well inside its
- * own cell, and varied in length, width and slant, so no lattice shows. sx and
- * sy set the cell, and the mark is drawn long down the cell's y - which the
- * caller aims either along the fall line (hemp-fibre, for an earthen slope) or
- * across the face (axe-cut, for a rock cliff).
+ * A cell cannot draw one. A stroke longer than its cell is clipped by it and
+ * the clip is square, so a long mark laid at an angle comes out as a short
+ * dash and a face of them reads as typewriting on a grid. A phase field has no
+ * cells to be clipped by: n is the direction across the strands and t along
+ * them, and where the frame turns the strand simply bends with it.
  */
-float cunMark(vec2 ab, float sx, float sy, float sd) {
-  vec2 g = vec2(ab.x / sx, ab.y / sy) + sd;
+float strand(vec2 q, float sp, float sd, vec2 n, vec2 t) {
+  float a = dot(q, t);
+  // The line wanders as it runs, by most of a spacing, so two neighbors are
+  // never parallel for long. A comb of parallel lines is the rain this scene
+  // keeps growing; a brush does not rule lines.
+  float ph = (dot(q, n) + sp * 0.75 * (noise(vec2(a * 6.0, sd)) - 0.5)) / sp;
+  float id = floor(ph);
+  float j = hash(vec2(id, sd));
+  float w = 0.28 + 0.46 * j;
+  float line = 1.0 - smoothstep(w, w + 0.3, abs(fract(ph) - 0.5) * 2.0);
+  // A stroke has a beginning and an end. The run is cut into lengths of about
+  // twenty spacings and most of them are left unpainted, so a face carries
+  // separate strokes of different lengths rather than one continuous comb.
+  float seg = floor(a / (sp * 19.0) + j * 4.0);
+  line *= step(0.46, hash(vec2(id * 3.1 + sd, seg)));
+  // The brush skips and runs out inside a stroke: flying white, not a dotted
+  // line.
+  line *= smoothstep(0.26, 0.66, noise(vec2(id * 4.1 + sd, a * 46.0)));
+  // And it is not reloaded between strokes, so weight varies line to line.
+  return line * (0.4 + 0.95 * hash(vec2(id, sd + 17.0)));
+}
+
+/*
+ * One cun mark: a square cell of side s holds at most one stroke, jittered well
+ * inside it and varied in length, width and slant so no lattice shows. The
+ * stroke is laid along th, an angle measured from straight down the screen.
+ *
+ * The cell grid stays in screen coordinates and only the MARK turns. Turning
+ * the grid instead - laying the cells out in a frame aligned to the ridge - is
+ * what the last two attempts did, and it cannot work: the frame turns from one
+ * pixel to the next, so the lattice shears, and a cell squeezed to a fraction
+ * of its width draws its stroke as a long thin hair. A whole face of those is
+ * the rain this scene keeps growing. A rigid grid cannot shear, and an angle
+ * that drifts a little across one cell only bends the stroke, which a brush
+ * does anyway.
+ */
+float cunMark(vec2 q, float s, float sd, float th, float len) {
+  vec2 g = q / s + sd;
   vec2 cl = floor(g);
   vec2 fr = fract(g) - 0.5 - (vec2(hash(cl + sd), hash(cl + sd + 7.0)) - 0.5) * 0.72;
-  float an = (hash(cl + sd + 3.0) - 0.5) * 0.8;
+  float an = th + (hash(cl + sd + 3.0) - 0.5) * 0.75;
   vec2 d = vec2(fr.x * cos(an) - fr.y * sin(an), fr.x * sin(an) + fr.y * cos(an));
-  float L = 0.26 + 0.34 * hash(cl + sd + 13.0);
-  float W = 0.06 + 0.08 * hash(cl + sd + 19.0);
+  float L = len * (0.65 + 0.7 * hash(cl + sd + 13.0));
+  float W = 0.12 + 0.17 * hash(cl + sd + 19.0);
   float mark = (1.0 - smoothstep(W * 0.45, W, abs(d.x))) * (1.0 - smoothstep(L * 0.55, L, abs(d.y)));
-  return mark * step(0.44, hash(cl + sd + 29.0));
+  // A brush does not reload between strokes, so a passage carries dark marks
+  // and spent ones side by side. All one weight reads as print, not ink.
+  return mark * step(0.4, hash(cl + sd + 29.0)) * (0.22 + 0.6 * hash(cl + sd + 37.0));
 }
 
 /*
@@ -223,9 +278,10 @@ float cunMark(vec2 ab, float sx, float sy, float sd) {
  * building it, and the mass reads as shaded paper. Overlapping layers at two
  * spacings are what give a passage somewhere to get darker.
  *
- * Everything is laid out in (along the ridge, down from it), never in screen x
- * and y: a noise or a cell grid sampled on the screen's own axes draws fine
- * vertical lines down the whole face, which reads as rain.
+ * Every mark is AIMED by the form and SPACED on the screen. Which way a stroke
+ * lies comes from the mass under it; where it sits comes from a grid or a phase
+ * that does not turn. Spacing the marks in the aimed frame instead is what both
+ * earlier attempts did, and it is what tore them into hairs.
  *
  * The outline is firm where the form is nearest and stops existing where the
  * mass meets mist, with its weight varying along its length. A continuous line
@@ -235,7 +291,7 @@ float cunMark(vec2 ab, float sx, float sy, float sd) {
  * Everything here stays pale - only the near shore, the pines and the headland
  * are allowed to go dark.
  */
-void range(float top, float slope, float base, float dark, float fall, float rock, float r, float seed) {
+void range(float top, float slope, float bulk, float base, float dark, float fall, float rock, float r, float seed) {
   if (top <= base) return;
   float depth = top - p.y;
   if (depth < -0.03) return;
@@ -248,56 +304,102 @@ void range(float top, float slope, float base, float dark, float fall, float roc
   // so a mass dissolves unevenly rather than ending.
   float mistLine = 0.62 + 0.78 * fbm(vec2(p.x * 7.3 - uT * 0.03, p.y * 9.0 + seed));
   float u = max(depth, 0.0) / (fall * mistLine);
-  float fade = exp(-u * 1.5);
+  float fade = exp(-u * 1.25);
 
   /*
-    * The frame the strokes are laid in: x across the face, y down it, turned by
-    * a slow wander so a face has passages running different ways and nothing
-    * sits on the screen's own axes.
+    * Which way the strokes lie, and this is the whole subject of this scene.
     *
-    * It is deliberately NOT built from the slope. Near a cragged crest the
-    * finite difference is the crag rather than the mass - it reaches the clamp
-    * almost everywhere - so a frame taken from it points nearly straight up
-    * across the whole picture, and every mark, across-the-face ones included,
-    * came out vertical. That is what read as rain.
+    * It is taken from bulk: the slope of the crag-free envelope, which is the
+    * mass of the mountain this pixel sits on. The fall line runs square across
+    * the ridge and downward, so it stands up under a summit and leans inward on
+    * each flank - the marks fan out of every peak, and where two masses meet
+    * they cross. That is how a brush combs a mountain, and it is why the field
+    * has to come from the form: it has a different answer in every passage.
+    *
+    * Two other answers have been tried and neither may come back. The drawn
+    * skyline's own finite difference is the crag, not the mass - it saturates
+    * nearly everywhere, so every mark stood on end. One slow-turning noise
+    * field laid across the whole picture fails the other way: being coherent
+    * from one side of the frame to the other, it combs every mark into the same
+    * swirls as its neighbors, which is wood grain, not ink.
+    *
+    * Squashed, not clamped. A dome's slope runs away to infinity where it meets
+    * its own base, which is a good deal of what is on screen of a far range.
+    * This bounds the lean at about 55 degrees and goes flat where the slope is
+    * extreme, instead of pinning a whole skirt to the limit.
     */
-  // Gently, and over a short distance. A strong slow-turning field makes the
-  // marks line up into swirls, which reads as wood grain rather than rock.
-  float turn = (fbm(vec2(p.x * 3.6, p.y * 3.2 + seed)) - 0.5) * 0.5;
-  vec2 ab = vec2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+  float ms = 1.4 * bulk * inversesqrt(1.0 + bulk * bulk);
+  // Measured from straight down the screen. A stroke laid along it runs down
+  // the fall line; one laid across it runs along the ridge.
+  float th = atan(ms);
 
   // Where the marks crowd. Patchy, so the face has passages rather than an
   // even tone, and gone by the mist line.
-  float dens = fade * (0.5 + 0.95 * fbm(vec2(ab.x * 8.0, ab.y * 10.0) + seed * 3.0));
-  float lay1 = smoothstep(0.1, 0.5, dens);
-  float lay2 = smoothstep(0.3, 0.78, dens);
+  float dens = fade * (0.5 + 0.95 * fbm(p * 9.0 + seed * 3.0));
+  float lay1 = smoothstep(0.06, 0.42, dens);
+  float lay2 = smoothstep(0.26, 0.72, dens);
 
   // Hemp-fibre down the fall line, axe-cut across the face. Two spacings, so
   // where both land the passage goes darker.
-  float hemp = cunMark(ab, 0.021, 0.027, seed) * lay1 + cunMark(ab, 0.028, 0.021, seed + 31.0) * lay2;
-  float axe = cunMark(ab.yx, 0.021, 0.014, seed + 53.0) * lay1 + cunMark(ab.yx, 0.015, 0.0095, seed + 71.0) * lay2;
+  vec2 nAcross = vec2(1.0, ms) * inversesqrt(1.0 + ms * ms);
+  vec2 tDown = vec2(ms, -1.0) * inversesqrt(1.0 + ms * ms);
+  // Spaced wide. At six pixels apart the strands were a comb, and a comb of
+  // fine parallel lines down a steep flank is a drip however it is broken up;
+  // at twice that they are separate strokes with paper between them.
+  float hemp = strand(p, 0.0115, seed, nAcross, tDown) * lay1
+    + strand(p, 0.0178, seed + 31.0, nAcross, tDown) * lay2;
+  float axe = cunMark(p, 0.0098, seed + 53.0, th + 1.5708, 0.6) * lay1
+    + cunMark(p, 0.0068, seed + 71.0, th + 1.5708, 0.68) * lay2;
   /*
-    * A fall-line stroke laid at the crest stands straight up, and a band of
-    * those hanging off every skyline is what read as rain. The slope cannot be
-    * used to find them: near a cragged crest the finite difference is the crag
-    * rather than the mass, so it calls a flat top a cliff. Depth can - the
-    * crest takes the marks that lie across it, and the fall line opens up
-    * below, which is also the order a brush lays them.
+    * The crest takes the marks that lie across it and the fall line opens up
+    * below, which is the order a brush lays them - and it keeps the fall-line
+    * strokes off the skyline, where a band of them standing straight up read as
+    * rain. Found from depth rather than from the slope, which near a cragged
+    * crest calls a flat top a cliff.
     */
   float downslope = smoothstep(0.04, 0.42, u);
-  float strokes = mix(hemp * downslope, axe, clamp(rock, 0.0, 1.0));
+  // Across the crest, and down the face below it. Two reasons to be across:
+  // the top of the form, found from depth because the slope there is the crag
+  // and not the mass; and a passage whose bulk is flat, where a fall-line
+  // stroke stands exactly on end and a face of those is rain.
+  //
+  // It reaches 1 and is not capped. A cap of 0.85 was tried, to keep a summit
+  // from becoming a plateau of marks all lying the same way - but the 15% it
+  // let through was 15% of a LONG CONTINUOUS LINE, and a line at a seventh of
+  // its weight still reads as a line while a dash at a seventh does not. That
+  // was the drip hanging off every flat crest. The summit is kept varied by
+  // the axe mark's own angle jitter instead, which costs nothing.
+  float across = max(1.0 - downslope, 1.0 - smoothstep(0.55, 1.05, abs(ms)));
+  // Bounded. Two spacings of hemp can land on the same pixel and each carries
+  // its own weight, so where they pile up on a steep flank the ink ran to
+  // several times full strength - a black band hugging the one shoulder where
+  // the mass is steepest, and the darkest thing in the picture. A brush cannot
+  // lay more than a full stroke of ink.
+  float strokes = min(1.0, mix(hemp, axe, max(clamp(rock, 0.0, 1.0), across)));
 
   // Nearly flat, and only there to keep the paper from showing through white.
-  float wash = fade * 0.62 * (0.85 + 0.3 * fbm(vec2(ab.x * 6.0, ab.y * 7.0) + seed));
+  // Tied to the marks, so a passage the brush never reached is paper and not a
+  // smooth grey patch - the strokes have to be the value everywhere, not only
+  // where there happen to be some.
+  float wash = fade * 0.62 * (0.85 + 0.3 * fbm(p * 6.5 + seed)) * (0.35 + 0.65 * lay1);
 
-  // The edge: broken in two or three places along each ridge, and uneven in
-  // weight. Sampled along the ridge, so it cannot land on the screen's axes.
-
-  // Sampled on both axes, or an edge that runs down the frame never breaks:
-  // along a near-vertical silhouette x barely changes, so a mask taken from x
-  // alone holds one value the whole way down and the form stays a cut-out.
-  float broken = smoothstep(0.24, 0.7, fbm(ab * 6.5 + seed));
-  float ridgeLine = exp(-dn / (1.9 * px)) * broken * (0.35 + 1.0 * noise(vec2(ab.x * 21.0, seed * 5.0)));
+  /*
+    * The edge: broken in two or three places along each ridge, and uneven in
+    * weight. Sampled on both axes, or an edge that runs down the frame never
+    * breaks - along a near-vertical silhouette x barely changes, so a mask
+    * taken from x alone holds one value the whole way down and the form stays
+    * a cut-out.
+    *
+    * Taken on p and not on the stroke frame, which is the one place that
+    * matters. ab turns with the mass, and it turns fastest exactly where a
+    * mass meets its own base, so a mask read from it alternates between a firm
+    * edge and a soft one every few pixels - and since the soft one reaches ten
+    * times further, the silhouette grows a fringe of fine hairs hanging off
+    * every skyline. That is the rain again, arriving by a different door.
+    */
+  float broken = smoothstep(0.24, 0.7, fbm(p * 6.5 + seed));
+  float ridgeLine =
+    exp(-dn / (1.9 * px)) * broken * (0.35 + 1.0 * noise(vec2(p.x * 21.0 + p.y * 9.0, seed * 5.0)));
 
   // Painted in: the brush works down from the crest.
   float laid = smoothstep(u * 0.6 - 0.05, u * 0.6 + 0.05, r * 1.35 - 0.1);
@@ -309,14 +411,14 @@ void range(float top, float slope, float base, float dark, float fall, float roc
     * a little, and where the edge is not firm it dissolves over ten times the
     * distance instead of cutting.
     */
-  float wob = (fbm(ab * 8.0 + seed * 1.7) - 0.5) * fall * 0.4;
+  float wob = (fbm(p * 8.0 + seed * 1.7) - 0.5) * fall * 0.4;
   // Inward from the boundary, never past it: a soft stretch spread either side
   // blooms into the paper and reads as a halo. An edge that is not firm simply
   // is not there, and the wash behind it ends in mist.
   float soft = px * (1.6 + 13.0 * (1.0 - broken));
   float edge = smoothstep(-px, soft, depth + wob);
   float D = dark * foot * laid * edge;
-  lay(uInk, D * (0.95 * wash + 1.25 * strokes + 0.8 * ridgeLine));
+  lay(uInk, D * (0.58 * wash + 1.85 * strokes + 0.8 * ridgeLine));
 }
 
 void main() {
@@ -328,7 +430,17 @@ void main() {
   vec2 W = uRes / uDpr;
 
   // ---- the guard: ink thins round the slide's own words and the chrome ----
-  // uBox already hugs the words, so it is used as it comes, with no margin added on top.
+  /*
+   * Full strength holds for about twenty pixels OUTSIDE uBox, and the falloff
+   * runs from there. uBox is sized for the widest headline the story can have,
+   * and MATH 1410 at 1900x1000 reaches its right edge - so with no margin the
+   * last glyph of the headline sat in the falloff rather than inside it, over
+   * the mid range's strands, and the story check read 4.13 on a hair of the
+   * zero's edge while 0% of the headline's area was low. Deepening the guard
+   * does nothing for that pixel, because the guard is barely on there: the
+   * margin is what it needs. It is still a dimming of this scene's own light in
+   * a tight margin around the words, not a plate.
+   */
   vec2 s = vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y);
   float d = sdBox(s, uBox) * aspect;
   float dc = sdBox(css, vec4(40.0, 22.0, 136.0, 70.0));
@@ -383,13 +495,14 @@ void main() {
     vec4 m2 = uM[i * 4 + 1];
     vec4 m3 = uM[i * 4 + 2];
     vec4 m4 = uM[i * 4 + 3];
-    float t0 = skyline(x, m1, m2, m3, m4, a.x, a.y, a.z);
-    float t1 = skyline(x + 0.003, m1, m2, m3, m4, a.x, a.y, a.z);
+    float e0, e1;
+    float t0 = skyline(x, m1, m2, m3, m4, a.x, a.y, a.z, e0);
+    float t1 = skyline(x + 0.003, m1, m2, m3, m4, a.x, a.y, a.z, e1);
     // The headland stands in the water in front of the words, so it alone is
     // allowed through the guard at the bottom of the frame.
     float keepH = guard;
     if (i == 6) guard = max(guard, 1.0 - smoothstep(0.1, 0.19, p.y));
-    range(t0, (t1 - t0) / 0.003, a.x, bb.x, bb.y, bb.z, rev(bb.w, c.x), a.y);
+    range(t0, (t1 - t0) / 0.003, (e1 - e0) / 0.003, a.x, bb.x, bb.y, bb.z, rev(bb.w, c.x), a.y);
     guard = keepH;
   }
 
@@ -736,7 +849,46 @@ const course: SceneFactory = (ctx) => {
   const birdFade = { value: 0 }
   const paper = { value: rgb(ctx.palette.background) }
   const ink = { value: rgb(hues.ink) }
-  const box = ctx.textBox
+  /*
+   * The box the ink thins inside. ctx.textBox is measured on a canvas with
+   * measureText, and that runs before Archivo has loaded - so the headline is
+   * measured in the fallback face and comes out short. At 1900x1000 it put the
+   * right edge of MATH 1410 at 0.435 of the width when the type renders to
+   * 0.61, which left the last glyph of the headline standing over the mid
+   * range's strands with no guard on it at all: the story check read 4.13
+   * there, and deepening the guard or widening its falloff moved it by nothing,
+   * because the guard was not on that pixel to deepen.
+   *
+   * So the box is measured again off the real type once the font is in, the
+   * way first.ts does it. lineRects reads the DOM's own rectangles, which need
+   * no font to be loaded and cannot disagree with what is drawn.
+   */
+  const box = { ...ctx.textBox }
+  const uBox = { value: new Vector4(box.left, box.top, box.right, box.bottom) }
+  const remeasure = (): void => {
+    const c = renderer.domElement.getBoundingClientRect()
+    if (c.width <= 0 || c.height <= 0) return
+    let l = Infinity
+    let t = Infinity
+    let r = -Infinity
+    let b = -Infinity
+    for (const k of lineRects()) {
+      if (k === null || k.width <= 0) continue
+      l = Math.min(l, (k.left - c.left) / c.width)
+      t = Math.min(t, (k.top - c.top) / c.height)
+      r = Math.max(r, (k.right - c.left) / c.width)
+      b = Math.max(b, (k.bottom - c.top) / c.height)
+    }
+    // Only ever widen: a measure taken before the text is on screen finds
+    // nothing, and must not shrink the box the host already worked out.
+    if (!Number.isFinite(l)) return
+    uBox.value.set(
+      Math.min(uBox.value.x, l),
+      Math.min(uBox.value.y, t),
+      Math.max(uBox.value.z, r),
+      Math.max(uBox.value.w, b)
+    )
+  }
   const setSize = (w: number, h: number): void => {
     const W = Math.max(w, 1)
     const H = Math.max(h, 1)
@@ -803,13 +955,13 @@ const course: SceneFactory = (ctx) => {
   ]
   // dark, fall (how far down before the mist takes it), rock (hemp to axe-cut), paint-in start
   const RB = [
-    [0.085, 0.049, 0.82, 0.0],
-    [0.2, 0.079, 0.74, 0.55],
-    [0.15, 0.063, 0.78, 0.55],
-    [0.17, 0.049, 0.68, 1.2],
-    [0.22, 0.056, 0.7, 1.2],
-    [0.26, 0.085, 0.7, 1.9],
-    [0.46, 0.1, 0.72, 2.6]
+    [0.085, 0.049, 0.2, 0.0],
+    [0.2, 0.079, 0.28, 0.55],
+    [0.15, 0.063, 0.25, 0.55],
+    [0.17, 0.049, 0.22, 1.2],
+    [0.22, 0.056, 0.25, 1.2],
+    [0.26, 0.085, 0.32, 1.9],
+    [0.46, 0.1, 0.36, 2.6]
   ]
   // paint-in end, then the band of the frame the range can reach: bottom, top,
   // and an x edge (positive a right edge, negative an offset from the frame's).
@@ -867,7 +1019,7 @@ const course: SceneFactory = (ctx) => {
         uT: clock,
         uP: paintClock,
         uLift: lift,
-        uBox: { value: new Vector4(box.left, box.top, box.right, box.bottom) },
+        uBox,
         uPaper: paper,
         uInk: ink,
         uPink: { value: rgb(hues.pink) },
@@ -985,11 +1137,21 @@ const course: SceneFactory = (ctx) => {
     const c = Math.min(1, Math.max(0, (x - a) / (b - a)))
     return c * c * (3 - 2 * c)
   }
+  let measured = false
   let skipped = false
   let begun: number | null = null
   let skipFrom: { s: number; p: number } | null = null
   const draw = (paintS: number, driftS: number, force: boolean): void => {
     if (!ready && !force) return
+    // Until the type is on screen there is nothing to measure, and the text is
+    // held back for the whole intro - so this keeps asking until it answers,
+    // then stops. Three DOM rectangles a frame for a few seconds, and none
+    // after.
+    if (!measured) {
+      const before = uBox.value.z
+      remeasure()
+      measured = uBox.value.z !== before
+    }
     paintClock.value = paintS
     clock.value = driftS
     grow.value = ease(paintS, 4.6, 6.1)
