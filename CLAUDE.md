@@ -1317,6 +1317,21 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
 - **`npm run lint` ignores `notes/**` and `.superpowers/**`.** The notes carry
   three.js's own sources, which crashed eslint with `Invalid string length`.
 
+**The pond (`month`, 12/05/2026).** The storm was rejected (*"not the right
+visualization for the biggest month"*); the pond replaced it from a mockup
+approved over 18 iterations (`pond-white-v18.html`), which is the spec. Paper
+ground, cobalt headline, white water in perspective, ink ripples and specks:
+eleven small drops, then January as one big drop with a crater, a
+quarter-strength shake and a front that erases the smaller ripples it passes
+and shoves the specks, then drizzle with no lull and a big drop every 6-9 s.
+It shows no data. One full-screen draw; cheap by three rules the user gave -
+dead drops culled on the CPU, the height gradient analytic per drop in one
+pass, and a drop skipped per pixel outside its ring band. The schedule, cull
+and packing are pure in `shared/wrappedScenes/month.ts`, pinned by
+`scripts/wrapped-month-check.ts`. Under the text the scene fades its own ink
+0.9 of the way to white inside each measured line plus 2.5% W - the art goes
+quiet, nothing is laid over it.
+
 **Verifying a scene without the preview: the shoot harness.**
 `npx electron-vite build`, then
 `npx esbuild scripts/shoot.ts --bundle --platform=node --format=cjs --external:electron --outfile=out/shoot/index.js`
