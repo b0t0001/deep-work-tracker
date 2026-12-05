@@ -21,7 +21,11 @@ function eq(name: string, actual: unknown, expected: unknown): void {
 // the real history: 229 h in 2023, 546 in 2024, 1,070 in 2025, 1,007 in 2026
 const shares = yearShares([229, 546, 1070, 1007])
 eq('four bands', shares.length, 4)
-eq('they are shares of the whole fall', Math.round(shares.reduce((a, b) => a + b, 0)), 1)
+eq('they are shares of the whole fall', Number(shares.reduce((a, b) => a + b, 0).toFixed(9)), 1)
+// 1,007 / 229 = 4.397: the 4.4x the slide's headline states, which is built from
+// yearlyHours independently, so this is what keeps picture and sentence together
+eq('the last band over the first is the headline', Number((shares[3] / shares[0]).toFixed(1)), 4.4)
+eq('a year that fell back is a shorter band, never smoothed', shares[3] < shares[2], true)
 eq('2025 is the longest band', shares.indexOf(Math.max(...shares)), 2)
 eq('nothing is propped up to a minimum', yearShares([10, 0, 90])[1], 0)
 eq('a history with no hours divides the fall evenly', yearShares([0, 0]), [0.5, 0.5])

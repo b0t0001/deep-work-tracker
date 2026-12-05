@@ -264,20 +264,20 @@ eq('with both figures', by.get('vslast')?.detail, '5.5 h this year against 1.0 h
 
 eq('and a closing slide', by.get('closing')?.caption, 'That was 2026.')
 
-/* ------------------------------------------------------------- the stem --
+/* ------------------------------------------------------------- the fall --
  *
  * The years slide's headline is written from `yearlyHours`; the fall's bands
  * are sized from `yearShares` over the same figures (asserted in
  * `wrapped-years-check.ts`).
  */
-section('--- the stem, one ring a year ---')
+section('--- the fall, one band a year ---')
 
 eq('one entry per year, from the first year with work', yearlyHours(ALL, 2026), [
   [2025, 1],
   [2026, 5.5]
 ])
 eq(
-  'a year in the middle with nothing in it still keeps its ring',
+  'a year in the middle with nothing in it still keeps its band',
   yearlyHours([...ALL, row('2023-06-06', 'HW', 'x', 3600, 1800)], 2026).map(([y, hrs]) => [y, hrs]),
   [
     [2023, 1],

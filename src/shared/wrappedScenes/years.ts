@@ -27,7 +27,8 @@ export function yearShares(hours: readonly number[]): number[] {
  *
  * `band` is the year being fallen through, clamped to the last so the fall
  * carries on in the final year's colour forever; `bandT` is 0-1 through it and
- * 1 once past the end. A zero-share band is stepped over, never landed in, so
+ * 1 once past the end. Precondition: `traverseMs` and `periodMs` are above zero
+ * (the caller owns both constants); at or below zero the result is NaN. A zero-share band is stepped over, never landed in, so
  * nothing divides by it. `phase` is `t` wrapped into `[0, periodMs)`.
  */
 export function fallPhase(
