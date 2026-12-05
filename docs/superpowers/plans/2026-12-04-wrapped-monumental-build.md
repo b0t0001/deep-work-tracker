@@ -24,6 +24,7 @@
 - `introMs` ≤ ~3000 ms. A skipped intro eases the remainder in over ~350 ms — never a cut.
 - **Frame budget: GPU-synced p95 ≤ 16 ms at 2560×1440.** When a scene cannot hold it, cap device pixels as `streak` does with `MAX_PX_PER_UNIT` and report what it cost in sharpness. Keep first-visit compile (the story check's `longest` draw) under ~250 ms.
 - Art takes most of the screen; keep clear of each measured text line plus 2.5% W, not of the whole `TEXT_BOX`.
+- **Never size a guard from `ctx.textBox`; measure with `lineRects()`.** `textBox` is computed with canvas `measureText` before Archivo has loaded, so it is wrong by the difference between the fallback face and the real one — on `course` it put the headline's right edge at 0.435 of the width where the type renders to 0.61, leaving the last glyph over unguarded art and making a deeper guard do nothing. Found 12/04/2026 while fixing that slide. If a scene must place art from the text before the first frame, re-measure on `document.fonts.load(...)` as `years` does.
 - **The reduced-motion still may carry no data.** Every still in this story is a picture and the figures live in the caption, so do not distort a composition to make one frozen frame also work as a chart.
 - TypeScript strict, no `any` without a comment. Prettier runs after every change, so re-read a region before patching it by exact string.
 
