@@ -7,8 +7,8 @@
  * ink headland at the right, birds fly toward a pink sun, and a pink seal marks
  * the corner. No data: the headline names the course.
  *
- * Nothing is a flat fill. Every range is pigment laid in hemp-fiber strands
- * that run parallel to its ridge and thin into brush grain at its foot;
+ * Nothing is a flat fill. Every range is pigment laid in cun brush marks aimed
+ * by the mass under them, thinning into brush grain at its foot;
  * the mist is thousands of paper-white wisps drifting across those feet, so the
  * peaks literally dissolve into particles; the pines are dry-brush ribbons with
  * foliage dabbed on as overlapping ink blots; the lake is broken dry strokes.
@@ -196,11 +196,12 @@ float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, f
  * the thing that reads as airbrush, however well its edges behave. Two kinds,
  * mixed by rock:
  *
- *  - hemp-fibre: a dry brush laid on and pulled along the fall line, long,
- *    slightly sinuous and broken, for earthen slopes. The stroke phase runs
- *    along the ridge direction, so the strokes themselves run down it.
+ *  - hemp-fibre: a dry brush laid on and pulled along the fall line, leaner and
+ *    more spread out, for earthen slopes.
  *  - axe-cut: the side of the brush dragged obliquely, short blunt staccato
- *    marks, for hard fissured faces. One to a cell, and not every cell.
+ *    marks across the face, for hard fissured faces.
+ *
+ * One to a cell and not every cell, both of them: see cunMark.
  *
  * Under them a pale wash, never instead of them. The marks crowd under the
  * crest and thin downslope until the mass dissolves into mist well above its
@@ -208,38 +209,6 @@ float skyline(float x, vec4 a, vec4 b, vec4 c, vec4 d, float base, float seed, f
  * interrupt it. Everything here stays pale - only the near shore, the pines and
  * the headland are allowed to go dark.
  */
-/*
- * A comb of fall-line strands: long, slightly wavy, broken along their length,
- * which is the hemp-fibre stroke an earthen slope is drawn with.
- *
- * A cell cannot draw one. A stroke longer than its cell is clipped by it and
- * the clip is square, so a long mark laid at an angle comes out as a short
- * dash and a face of them reads as typewriting on a grid. A phase field has no
- * cells to be clipped by: n is the direction across the strands and t along
- * them, and where the frame turns the strand simply bends with it.
- */
-float strand(vec2 q, float sp, float sd, vec2 n, vec2 t) {
-  float a = dot(q, t);
-  // The line wanders as it runs, by most of a spacing, so two neighbors are
-  // never parallel for long. A comb of parallel lines is the rain this scene
-  // keeps growing; a brush does not rule lines.
-  float ph = (dot(q, n) + sp * 0.75 * (noise(vec2(a * 6.0, sd)) - 0.5)) / sp;
-  float id = floor(ph);
-  float j = hash(vec2(id, sd));
-  float w = 0.28 + 0.46 * j;
-  float line = 1.0 - smoothstep(w, w + 0.3, abs(fract(ph) - 0.5) * 2.0);
-  // A stroke has a beginning and an end. The run is cut into lengths of about
-  // twenty spacings and most of them are left unpainted, so a face carries
-  // separate strokes of different lengths rather than one continuous comb.
-  float seg = floor(a / (sp * 19.0) + j * 4.0);
-  line *= step(0.46, hash(vec2(id * 3.1 + sd, seg)));
-  // The brush skips and runs out inside a stroke: flying white, not a dotted
-  // line.
-  line *= smoothstep(0.26, 0.66, noise(vec2(id * 4.1 + sd, a * 46.0)));
-  // And it is not reloaded between strokes, so weight varies line to line.
-  return line * (0.4 + 0.95 * hash(vec2(id, sd + 17.0)));
-}
-
 /*
  * One cun mark: a square cell of side s holds at most one stroke, jittered well
  * inside it and varied in length, width and slant so no lattice shows. The
@@ -339,15 +308,23 @@ void range(float top, float slope, float bulk, float base, float dark, float fal
   float lay1 = smoothstep(0.06, 0.42, dens);
   float lay2 = smoothstep(0.26, 0.72, dens);
 
-  // Hemp-fibre down the fall line, axe-cut across the face. Two spacings, so
-  // where both land the passage goes darker.
-  vec2 nAcross = vec2(1.0, ms) * inversesqrt(1.0 + ms * ms);
-  vec2 tDown = vec2(ms, -1.0) * inversesqrt(1.0 + ms * ms);
-  // Spaced wide. At six pixels apart the strands were a comb, and a comb of
-  // fine parallel lines down a steep flank is a drip however it is broken up;
-  // at twice that they are separate strokes with paper between them.
-  float hemp = strand(p, 0.0115, seed, nAcross, tDown) * lay1
-    + strand(p, 0.0178, seed + 31.0, nAcross, tDown) * lay2;
+  /*
+    * Hemp-fibre down the fall line, axe-cut across the face. Two spacings each,
+    * so where both land the passage goes darker.
+    *
+    * Both families are cun MARKS on a screen grid. The fall-line family was a
+    * phase field, and a phase field has nothing to end a stroke: one ran as far
+    * as the mass let it, which on a steep face is its whole height, and the
+    * wander every strand was given came off one noise with no id in it, so
+    * neighbours stayed EXACTLY parallel however far they waved. Tight, long,
+    * parallel and vertical is rain whatever else is done to it - shortening the
+    * runs and decorrelating the wander were both tried against the capture and
+    * neither touched the curtain hanging down the near headland's shoulder.
+    * What ends a stroke is a cell, which is also what a brush has: a length of
+    * ink and then the end of it.
+    */
+  float hemp = cunMark(p, 0.0126, seed, th, 0.62) * lay1
+    + cunMark(p, 0.0182, seed + 31.0, th, 0.58) * lay2;
   float axe = cunMark(p, 0.0098, seed + 53.0, th + 1.5708, 0.6) * lay1
     + cunMark(p, 0.0068, seed + 71.0, th + 1.5708, 0.68) * lay2;
   /*
