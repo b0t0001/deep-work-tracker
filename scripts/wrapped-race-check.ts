@@ -11,6 +11,7 @@ import {
   MIN_PACE,
   PATH_GLSL,
   TERMS,
+  MIN_RADIUS,
   pathAt,
   pathVel,
   racers
@@ -98,6 +99,19 @@ check(`x always advances (min dx/ds ${minX.toFixed(3)})`, minX > 0.05)
 // passed because the sweep missed the turning point.
 const xSwing = TERMS[0].reduce((a, [amp, freq]) => a + Math.abs(amp * freq), 0)
 check(`x terms cannot outrun the drift (${xSwing.toFixed(3)} < ${DRIFT})`, xSwing < DRIFT)
+
+// --- no turn tighter than MIN_RADIUS, over far more ribbon than a slide uses
+{
+  const v = [0, 0, 0]
+  let minR = Infinity
+  for (let s = 0; s < 200; s += 0.02) {
+    pathVel(s, v)
+    const acc = TERMS.map((ts) => ts.reduce((q, [amp, freq, ph]) => q - amp * freq * freq * Math.sin(freq * s + ph), 0))
+    const c = [v[1] * acc[2] - v[2] * acc[1], v[2] * acc[0] - v[0] * acc[2], v[0] * acc[1] - v[1] * acc[0]]
+    minR = Math.min(minR, Math.hypot(v[0], v[1], v[2]) ** 3 / Math.max(Math.hypot(c[0], c[1], c[2]), 1e-9))
+  }
+  check(`no turn tighter than ${MIN_RADIUS} (min radius ${minR.toFixed(2)})`, minR >= MIN_RADIUS)
+}
 
 pathAt(0, p)
 check('s = 0 is finite', p.every(Number.isFinite))
