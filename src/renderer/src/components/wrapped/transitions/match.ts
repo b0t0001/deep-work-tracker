@@ -351,7 +351,11 @@ export function moveAt(
 ): { scene: 'from' | 'to'; zoom: number; flat: number } {
   if (p < HANDOVER) {
     const a = p / HANDOVER
-    return { scene: 'from', zoom: 1 + (z.zFrom - 1) * a * a * (3 - 2 * a), flat: a * a * (3 - 2 * a) }
+    return {
+      scene: 'from',
+      zoom: 1 + (z.zFrom - 1) * a * a * (3 - 2 * a),
+      flat: a * a * (3 - 2 * a)
+    }
   }
   const b = (p - HANDOVER) / (1 - HANDOVER)
   const e = b * b * (3 - 2 * b)
