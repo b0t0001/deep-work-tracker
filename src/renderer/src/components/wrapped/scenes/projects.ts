@@ -18,6 +18,9 @@
  * ease to one cruise (the integral of the blend is exact, so there is no kink)
  * and the standing is frozen: the pack keeps flowing along the warping ribbon
  * without the composition drifting apart for as long as the slide is held.
+ * From `SURGE_T0` one trail at a time bursts ahead and eases back to its place
+ * (`surgeShape`, smooth in position, speed and acceleration), never far enough
+ * to pass the trail in front, so the standing on screen is always the true one.
  *
  * The ribbon and the label layout read the same `pathAt` - one table of sine
  * terms in `@shared/wrappedScenes/race`, which also generates the GLSL.
@@ -48,7 +51,16 @@ import {
   Vector3,
   Vector4
 } from 'three'
-import { PATH_GLSL, pathAt, pathVel, racers } from '@shared/wrappedScenes/race'
+import {
+  LANE_GAP,
+  PATH_GLSL,
+  laneAt,
+  pathAt,
+  racers,
+  surgeHeights,
+  surgeShape,
+  surgeSlot
+} from '@shared/wrappedScenes/race'
 import { capFor, lineRects, rgb } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
 import { warmUp } from '../sceneKitA'
@@ -69,8 +81,9 @@ const STILL_AT = (INTRO_MS + 2600) / 1000
 const FOV = 42
 /** How far a trail's own filaments twist per unit of the ribbon's length. */
 const TWIST = 0.22
-/**
- * The gap between two lanes, in ribbon units.
+/*
+ * The gap between two lanes is `LANE_GAP` in the shared race file, which also
+ * squeezes the stack toward the axis through a tight turn.
  *
  * The lanes are a flat stack, highest-ranked at the top, and they do **not**
  * turn with `TWIST`. They did at first, spread around the ribbon's axis, and
@@ -78,7 +91,6 @@ const TWIST = 0.22
  * apart on screen - so the standing read as an order the hours do not give.
  * A stack only ever separates the lanes across the direction of travel.
  */
-const LANE_GAP = 0.72
 
 type Rgb = [number, number, number]
 /** sRGB 0..1: these shaders write straight to a target the host copies out. */
@@ -168,10 +180,10 @@ vec3 keepOffText(vec3 c, vec4 clip, float radius){
 `
 
 const STRAND_VERT = /* glsl */ `
-attribute float aSpeed, aBright, aSize, aHot, aFly, aHead;
+attribute float aSpeed, aBright, aSize, aHot, aFly, aHead, aSlot, aSurge;
 attribute vec2 aLane;
 attribute vec3 aHue;
-uniform float uT, uCruise, uRoll, uPr, uBoost;
+uniform float uT, uCruise, uRoll, uPr, uBoost, uM;
 varying vec3 vC;
 varying float vHead;
 ${PATH_GLSL}
@@ -183,7 +195,7 @@ void main(){
   vHead = aHead;
   if (u < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vC = vec3(0.0); return; }
   float v = aSpeed;
-  float s = v * u + (uCruise - v) * jInt(u);
+  float s = v * u + (uCruise - v) * jInt(u) + aSurge * surge(u, aSlot, uM);
   vec3 P = pathAt(s);
   vec3 T = normalize(pathVel(s));
   vec3 N = normalize(cross(T, vec3(0.0, 1.0, 0.0)));
@@ -191,7 +203,7 @@ void main(){
   float a = TWIST_K * s + uRoll;
   float c = cos(a), sn = sin(a);
   vec2 o =
-    aLane + vec2(position.y * c - position.z * sn, position.y * sn + position.z * c) * (1.0 + aFly * age);
+    aLane * laneSqueeze(s) + vec2(position.y * c - position.z * sn, position.y * sn + position.z * c) * (1.0 + aFly * age);
   vec4 mv = modelViewMatrix * vec4(P + N * o.x + B * o.y, 1.0);
   float depth = max(-mv.z, 0.4);
   gl_Position = projectionMatrix * mv;
@@ -385,11 +397,18 @@ export default function projects(ctx: SceneContext): WrappedScene {
   const HOT = [0.92, 0.6, 0.46, 0.38, 0.34]
   const speeds = field.map((r) => V_LEAD * r.pace)
   const cruise = n > 0 ? speeds.reduce((a, v) => a + v, 0) / n : V_LEAD
+  // Bursts of speed once the standing has settled: one trail at a time, never
+  // past the trail ahead. `RACE_T0..T1` mean is how far apart the cruise
+  // positions sit per unit of speed - the integral of `jInt`.
+  const surges = surgeHeights(speeds, cruise, 0.5 * (RACE_T0 + RACE_T1))
+  const slots = field.map((_, i) => surgeSlot(i, n))
 
   // ---- the strands: one run of dots per filament, per trail
   seed = 20262012
   const P: number[] = []
-  const A: Record<'speed' | 'bright' | 'size' | 'hot' | 'fly', number[]> = {
+  const A: Record<'speed' | 'bright' | 'size' | 'hot' | 'fly' | 'slot' | 'surge', number[]> = {
+    slot: [],
+    surge: [],
     speed: [],
     bright: [],
     size: [],
@@ -414,6 +433,8 @@ export default function projects(ctx: SceneContext): WrappedScene {
     P.push(age, ox, oy)
     LANE.push(0, laneY(i))
     A.speed.push(speeds[i])
+    A.slot.push(slots[i])
+    A.surge.push(surges[i])
     A.bright.push(bright * BRIGHT[i])
     A.size.push(size)
     A.hot.push(head > 0 ? 1 : HOT[i])
@@ -474,6 +495,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
   const U = {
     uT: { value: 0 },
     uCruise: { value: cruise },
+    uM: { value: Math.max(1, n) },
     uRoll: { value: 0 },
     uPr: { value: renderer.getPixelRatio() },
     uBoost: { value: 0 },
@@ -492,7 +514,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
   strandGeom.setAttribute('aHue', new Float32BufferAttribute(HU, 3))
   strandGeom.setAttribute('aLane', new Float32BufferAttribute(LANE, 2))
   strandGeom.setAttribute('aHead', new Float32BufferAttribute(HEAD, 1))
-  for (const k of ['speed', 'bright', 'size', 'hot', 'fly'] as const)
+  for (const k of ['speed', 'bright', 'size', 'hot', 'fly', 'slot', 'surge'] as const)
     strandGeom.setAttribute(
       `a${k[0].toUpperCase()}${k.slice(1)}`,
       new Float32BufferAttribute(A[k], 1)
@@ -686,17 +708,15 @@ export default function projects(ctx: SceneContext): WrappedScene {
 
   // ---- camera
   const at = [0, 0, 0]
-  const vel = [0, 0, 0]
   const target = new Vector3()
   const head = new Vector3()
   const ahead = new Vector3()
   const poses = Array.from({ length: MAX_TRAILS }, () => new Vector3())
-  const tan = new Vector3()
-  const nrm = new Vector3()
-  const bin = new Vector3()
-  const up = new Vector3(0, 1, 0)
 
-  const sAt = (i: number, u: number): number => speeds[i] * u + (cruise - speeds[i]) * jInt(u)
+  const sAt = (i: number, u: number): number =>
+    speeds[i] * u +
+    (cruise - speeds[i]) * jInt(u) +
+    surges[i] * surgeShape(u, slots[i], Math.max(1, n))
   const sizeUniforms = (): void => {
     const pr = renderer.getPixelRatio()
     U.uPr.value = pr
@@ -785,12 +805,8 @@ export default function projects(ctx: SceneContext): WrappedScene {
   /** Trail `i`'s head in world space, or a point `ds` further along its lane. */
   const headAt = (i: number, t: number, out: Vector3, ds = 0): void => {
     const s = sAt(i, t) + ds
-    pathAt(s, at)
-    pathVel(s, vel)
-    tan.set(vel[0], vel[1], vel[2]).normalize()
-    nrm.copy(tan).cross(up).normalize()
-    bin.copy(nrm).cross(tan)
-    out.set(at[0], at[1], at[2]).addScaledVector(bin, laneY(i))
+    laneAt(s, laneY(i), at)
+    out.set(at[0], at[1], at[2])
   }
 
   const boxes: (Box | null)[] = []
