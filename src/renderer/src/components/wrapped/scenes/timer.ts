@@ -19,6 +19,8 @@ import {
   Color,
   CustomBlending,
   Group,
+  Matrix3,
+  Matrix4,
   OneFactor,
   OneMinusSrcColorFactor,
   PerspectiveCamera,
@@ -145,9 +147,15 @@ uniform float uPour;
 uniform float uPourMs;
 uniform float uDir;
 uniform float uSettle;
+uniform mat3 uCounter;
 varying vec3 vColor;
 varying float vFade;
 ${FOG}
+// glassR, as on the CPU: two bulbs meeting at a narrow neck.
+float glassR(float y) {
+  float s = min(abs(y) / ${H.toFixed(3)}, 1.0);
+  return 0.07 + 0.95 * pow(sin(3.14159265 * min(s, 0.94)), 0.75);
+}
 void main() {
   // position: the grain's place in a full top bulb, packed up from the neck so it
   // fills the glass's curve with a level surface. aBot: its place in the cone on the
@@ -161,11 +169,20 @@ void main() {
   vec3 p = S;
   float hot = 0.0;
   if (uSettle < 1.0) {
-    // Mid-flip: the cone slides through the same bulb to pack against the neck end,
-    // which is about to be the bottom of the new top bulb. The bulb is convex, so a
-    // straight path between two places inside it stays inside.
-    float k = clamp(uSettle * 1.6 - aTone * 0.6, 0.0, 1.0);
-    p = mix(aBot * vec3(1.0, -uDir, 1.0), S, k * k * (3.0 - 2.0 * k));
+    // Mid-flip the sand keeps falling: the pile is turned against the glass's own turn
+    // about its bulb's centre, so it stays on the world's floor of the bulb - against
+    // the wall as the glass passes level, at the neck end as it comes upright - then
+    // packs level, grain by grain, as the glass is set down.
+    vec3 D0 = aBot * vec3(1.0, -uDir, 1.0);
+    float side = sign(D0.y);
+    vec3 C = vec3(0.0, side * ${(H * 0.55).toFixed(3)}, 0.0);
+    vec3 q = C + uCounter * (D0 - C);
+    float rr = max(0.0, glassR(q.y) - 0.04);
+    float l = length(q.xz);
+    if (l > rr) q.xz *= rr / l;
+    q.y = side * clamp(q.y * side, 0.08, ${(H * 0.97).toFixed(3)});
+    float k = clamp((uSettle - 0.5 - 0.3 * aTone) / 0.2, 0.0, 1.0);
+    p = mix(q, S, k * k * (3.0 - 2.0 * k));
   } else if (t > 0.0) {
     float ph = t / ${FALL_MS.toFixed(1)};
     vec3 neck = vec3(0.0, 0.02 * uDir, 0.0);
@@ -368,7 +385,8 @@ export default function timer(ctx: SceneContext): WrappedScene {
     uPour: { value: 0 },
     uPourMs: { value: POUR_MS },
     uDir: { value: 1 },
-    uSettle: { value: 1 }
+    uSettle: { value: 1 },
+    uCounter: { value: new Matrix3() }
   }
   const sandMat = new ShaderMaterial({
     vertexShader: SAND_VERT,
@@ -421,6 +439,9 @@ export default function timer(ctx: SceneContext): WrappedScene {
   const done = new Quaternion()
   let doneCount = 0
   const flipQ = new Quaternion()
+  const counterQ = new Quaternion()
+  const doneInv = new Quaternion()
+  const counterM = new Matrix4()
   const timeline = (t: number): void => {
     hourglass.position.set(0, 0, 0)
     const u = t - INTRO_END - HOLD_MS
@@ -445,7 +466,12 @@ export default function timer(ctx: SceneContext): WrappedScene {
       if (local < FLIP_MS) {
         const p = local / FLIP_MS
         // The sand lets go once the glass is past level, and has landed as it is set down.
-        pour.uSettle.value = Math.min(1, Math.max(0, (p - 0.3) / 0.6))
+        // The sand follows the turn from its first degree: its pile is turned back by
+        // the glass's own turn, expressed in the glass's frame, so it stays down.
+        pour.uSettle.value = p
+        counterQ.setFromAxisAngle(flipAxis(k), Math.PI * inOut(p))
+        counterQ.premultiply(doneInv.copy(done).invert()).multiply(done)
+        pour.uCounter.value.setFromMatrix4(counterM.makeRotationFromQuaternion(counterQ))
         flipQ.premultiply(stepQ.setFromAxisAngle(flipAxis(k), -Math.PI * inOut(p)))
         // Lifted off the floor to turn, and set back down.
         hourglass.position.y = 0.2 * Math.sin(Math.PI * p)
