@@ -31,12 +31,24 @@
  * Motion: the intro is a flyby. The camera opens tight on week 1 at the foot
  * of the stack and climbs with the reveal, widening to the resting view - one
  * eased parameter, so position and speed are continuous where it hands over.
- * In the hold the carrier shimmers in place; the envelope never moves, because
- * the envelope is the data.
  *
- * The text is measured line by line (`textLines`, main.css's sizes) and the
- * scene dims only its own light in a soft margin around those lines; the art
- * runs behind the words rather than dodging them. `ctx.textBox` is the
+ * **The carrier scrolls; the envelope stays.** *"the audio waveform doesn't
+ * seem to be moving at all because of the scale. i want more movement
+ * horizontally, like an actual waveform. the height at the instant in time
+ * should correspond to the hours worked"* (12/16/2026). It used to shimmer in
+ * place, which at this zoom reads as still. Now the carrier - a real
+ * oscillation plus bursts and a ragged edge - travels right to left through
+ * each trace the way audio scrolls past a playhead, while the envelope at
+ * each x stays that day's hours. The gold peak week scrolls fastest and
+ * breathes hardest (`HERO_SPEED`); every other week moves at about a third of
+ * it (`REST_SPEED`), so the hero is the thing moving.
+ *
+ * **No mask under the text - the art goes transparent there.** *"instead of
+ * having such a dark mask under the text, just make the graphics behind it
+ * more transparent"* (12/16/2026). It was a 150 px gradient to 3% around each
+ * line, which read as a dark card. Now each measured line (`textLines`, the
+ * line plus 2.5% W) takes the strands to `UNDER_TEXT` of their light, over a
+ * short feather, and nothing else in the frame changes. `ctx.textBox` is the
  * fallback when measuring fails.
  */
 import {
@@ -113,20 +125,23 @@ const ZOOM = 3.6
  */
 const REVEAL_BY = 0.7
 /**
- * The soft margin, CSS px, over which the scene's light fades into a text
- * line. It is long on purpose, and longer than the dimming is deep: at 46 px
- * the field went from gone to full over a twentieth of the frame and the eye
- * read the result as a black card laid on the art. A gradient with no step in
- * it anywhere is the only form of this that is not a plate.
+ * The feather, CSS px, outside a text line's rect over which the strands go
+ * from full to `UNDER_TEXT`. Short, because the fade is shallow now: the old
+ * 150 px gradient to 3% is what read as a dark card under the words.
  */
-const MARGIN = 150
-/*
- * `textLines` pads each rect by 2.5% W to the right and 1.2% H above and
- * below. The deep core gives that back (`insetX` / `insetY` in `layout`), so
- * what is fully dimmed is the line itself and the clearance becomes the first
- * part of the feather. With a 150 px falloff a pixel just outside a glyph is
- * still dimmed to within a thousandth of the floor, so nothing is lost.
+const MARGIN = 16
+/**
+ * What is left of the strands' light and alpha inside a text line's rect.
+ * Set by measurement: the brightest pixel behind any line has to hold 4.5:1
+ * against the cyan headline (`wrapped-story-check`). The fade is how faint the
+ * art looks there; `UNDER_CAP` is what guarantees the contrast.
  */
+const UNDER_TEXT = 0.6
+/** The brightest any channel may be under a line, as written to the target. */
+const UNDER_CAP = 0.36
+/** Carrier scroll, strands a second: the peak week, and every other week. */
+const HERO_SPEED = 26
+const REST_SPEED = 8
 const RESIZE_DEBOUNCE_MS = 160
 
 const COMMON = /* glsl */ `
@@ -135,10 +150,10 @@ uniform float uPr;
 uniform vec4 uLay;      // x0, dx per week, week 0's zero line, dy per week (CSS px)
 uniform vec4 uRidge;    // trace width, a full week's half-height (CSS px), weeks, peak
 uniform float uProg;    // the flyby, 0 to 1
-uniform float uHold;    // seconds into the hold
 uniform float uFlash;
 uniform float uJag;     // strands per trace, so one hash lands per strand
-uniform float uMaskOn;  // the text margin, 0 until the text is about to arrive
+uniform float uMaskOn;  // the text fade, 0 until the text is about to arrive
+uniform float uTime;    // seconds, for the scrolling carrier
 uniform vec3 uView;     // the flyby camera: scale, centre x, centre y (device px)
 uniform vec4 uKeep[${MAX_LINES}]; // text lines l, t, r, b (CSS px)
 uniform float uKeepN;
@@ -164,7 +179,8 @@ vec4 toClip(vec2 dev) {
 `
 
 const MASK = /* glsl */ `
-/* Light fades to nothing on each text line, over a soft margin - no plate. */
+/* The strands go transparent inside each text line, over a short feather -
+   the art itself fades, nothing is laid over it. */
 float textMask(float margin) {
   vec2 p = vec2(gl_FragCoord.x, uDev.y - gl_FragCoord.y) / uPr;
   float m = 1.0;
@@ -174,14 +190,8 @@ float textMask(float margin) {
     vec2 q = max(k.xy - p, p - k.zw);
     m = min(m, smoothstep(0.0, margin, length(max(q, 0.0))));
   }
-  /* A floor rather than nothing: killing the light outright cuts a rectangle
-     out of a field this dense, and a black rectangle behind the words is the
-     plate the house rules forbid. Three percent is a ghost of the waveform,
-     and measured: the brightest pixel left behind the headline holds 4.7:1
-     against it, where the mean holds 9.8:1. And it is off
-     during the flyby, when there is no text to protect and the margin would
-     be a dark panel hanging in the middle of the move. */
-  return mix(1.0, 0.03 + 0.97 * m, uMaskOn);
+  /* Off during the flyby, when there is no text to protect. */
+  return mix(1.0, m, uMaskOn);
 }
 `
 
@@ -203,22 +213,26 @@ float h11(float p) {
   return fract(p);
 }
 /*
- * The carrier. A fast term per strand gives the ragged edge a waveform has;
- * a slow term bunches the strands into bursts and lulls, which is what stops
- * it reading as noise under an envelope. The shimmer breathes in place - it
- * never travels, because travelling would move the data.
+ * The carrier, scrolling. x is in strands and travels at speed strands a
+ * second, so the whole pattern passes through the trace like audio past a
+ * playhead; the envelope it is multiplied by stays put, because that is the
+ * data. Three parts: a real oscillation (two beating sines, so crests travel
+ * visibly), a slow term that bunches it into bursts and lulls, and a fast
+ * hash for the ragged edge. Both noises interpolate between cells, so the
+ * scroll is smooth rather than a step a strand.
  */
-float jag(float u, float seed) {
-  float x = u * uJag + seed * 311.0;
-  float cell = floor(x);
-  float fast = h11(cell + 0.5);
+float jag(float u, float seed, float speed, float breath) {
+  float x = u * uJag + seed * 311.0 + uTime * speed;
+  float c = floor(x);
+  float fast = mix(h11(c + 0.5), h11(c + 1.5), fract(x));
   float s = x * 0.055;
   float i = floor(s);
   float f = fract(s);
   f = f * f * (3.0 - 2.0 * f);
   float slow = mix(h11(i + seed * 7.0), h11(i + 1.0 + seed * 7.0), f);
-  float shimmer = 1.0 + 0.09 * sin(uHold * 1.7 + cell * 0.9 + seed * 6.3);
-  return clamp((0.20 + 0.80 * (0.42 * fast + 0.58 * slow)) * shimmer, 0.0, 1.2);
+  float osc = abs(0.62 * sin(x * 0.83) + 0.38 * sin(x * 0.31 + seed * 6.3));
+  float pulse = 1.0 + breath * sin(uTime * 2.3 + seed * 6.3);
+  return clamp((0.16 + 0.84 * (0.4 * osc + 0.35 * slow + 0.25 * fast)) * pulse, 0.0, ${JAG_CEIL.toFixed(2)});
 }
 
 void main() {
@@ -230,12 +244,13 @@ void main() {
   }
   float depth = uRidge.z > 1.0 ? w / (uRidge.z - 1.0) : 0.0;
   float seed = h11(w * 1.7 + 3.1);
+  bool peak = uRidge.w >= 0.0 && abs(w - uRidge.w) < 0.5;
+  float j = peak ? jag(aA.x, seed, ${HERO_SPEED.toFixed(1)}, 0.08) : jag(aA.x, seed, ${REST_SPEED.toFixed(1)}, 0.03);
   /* CSS px, and never nothing: a dead week stays in the stack as a flat line. */
-  float amp = max(aA.y * jag(aA.x, seed) * uRidge.y * g, 0.55 / uPr);
+  float amp = max(aA.y * j * uRidge.y * g, 0.55 / uPr);
   vec2 zero = vec2(uLay.x + w * uLay.y + aA.x * uRidge.x, uLay.z - w * uLay.w);
   float halfW = mix(1.05, 0.72, depth) * uPr;
 
-  bool peak = uRidge.w >= 0.0 && abs(w - uRidge.w) < 0.5;
   vec3 col = yearHue(depth) * mix(1.0, 0.42, depth);
   vOp = mix(0.95, 0.38, depth) * g;
   if (peak) {
@@ -271,7 +286,15 @@ void main() {
   float hot = max(vCol.r, max(vCol.g, vCol.b));
   vec3 rgb = vCol * core * lum + vec3(core * core * 0.2 * hot * (edge + zero));
   float occl = clamp(0.6 + edge * 0.6, 0.0, 1.0) * core * vOp;
-  gl_FragColor = vec4(rgb, occl) * textMask(${MARGIN.toFixed(1)});
+  float m = textMask(${MARGIN.toFixed(1)});
+  vec4 c = vec4(rgb, occl) * mix(${UNDER_TEXT.toFixed(2)}, 1.0, m);
+  /* Under a line no strand may be brighter than CAP times its own alpha.
+     Blended premultiplied-over, a pile of such strands can never pass CAP
+     either, however many cross the line - a plain fade cannot promise that,
+     and the peak week's crossings are where it failed. */
+  float cap = mix(${UNDER_CAP.toFixed(3)}, 64.0, m);
+  c.rgb = min(c.rgb, vec3(cap * c.a));
+  gl_FragColor = c;
 }
 `
 
@@ -322,10 +345,10 @@ const week: SceneFactory = (ctx) => {
     uLay: { value: [0, 1, 0, 1] },
     uRidge: { value: [1, 1, Math.max(1, n), data.peak] },
     uProg: { value: 0 },
-    uHold: { value: 0 },
     uFlash: { value: 0 },
     uJag: { value: 256 },
     uMaskOn: { value: 0 },
+    uTime: { value: 0 },
     uView: { value: [1, 0, 0] },
     uKeep: { value: Array.from({ length: MAX_LINES }, () => new Vector4()) },
     uKeepN: { value: 0 },
@@ -410,19 +433,10 @@ const week: SceneFactory = (ctx) => {
         b: textBox.bottom * height
       }
     ]
-    /* Dim against each line's own rect, never their union: the headline is
-       short and the detail line is long, and one rectangle covering both is
-       most of what made the dimming read as a shape. */
-    const insetX = 0.025 * width
-    const insetY = 0.012 * height
-    keeps.forEach((k, i) =>
-      common.uKeep.value[i].set(
-        k.l,
-        Math.min(k.t + insetY, (k.t + k.b) / 2),
-        Math.max(k.r - insetX, k.l + 1),
-        Math.max(k.b - insetY, (k.t + k.b) / 2)
-      )
-    )
+    /* Each line's own rect (the line plus 2.5% W), never their union: the
+       headline is short and the detail line is long, and one rectangle over
+       both would fade art no text is on. */
+    keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
     common.uKeepN.value = keeps.length
 
     lay.x0 = width * X0
@@ -671,9 +685,8 @@ const week: SceneFactory = (ctx) => {
        peak would otherwise flash before its trace existed. */
     const at = data.peak >= 0 ? (REVEAL_BY * (data.peak + 2)) / (n + 4) : 0
     const flash = data.peak >= 0 && p > at ? Math.exp((-(p - at) * INTRO_MS) / 300) : 0
-    const over = skipFrom === null ? INTRO_MS : skipAt + SKIP_MS
     common.uProg.value = p
-    common.uHold.value = Math.max(0, t - over) / 1000
+    common.uTime.value = t / 1000
     common.uFlash.value = flash
     common.uView.value = view(p)
     common.uMaskOn.value = smooth(0.72, 1, p)
