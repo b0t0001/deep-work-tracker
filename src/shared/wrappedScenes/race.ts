@@ -179,14 +179,14 @@ export function laneAt(s: number, d: number, out: number[]): void {
  * the offset returns to zero. One trail at a time, in `SURGE_ORDER`, every
  * `SURGE_EVERY` s - longer than a surge, so no two ever overlap.
  *
- * A surge never overtakes: its height is capped at 60% of the gap to the trail
+ * A surge never overtakes: its height is capped at 78% of the gap to the trail
  * ahead (`surgeHeights`), so the standing the slide reads is true at every
  * instant, not only once the surge settles.
  */
 export const SURGE_T0 = 6.0
-export const SURGE_EVERY = 3.2
+export const SURGE_EVERY = 3.5
 export const SURGE_RISE = 0.9
-export const SURGE_FALL = 1.9
+export const SURGE_FALL = 2.47
 const SURGE_ORDER = [1, 3, 0, 4, 2]
 
 /** Trail `i`'s turn in the rotation of `n`. */
@@ -210,13 +210,13 @@ export function surgeShape(u: number, slot: number, m: number): number {
 /**
  * Each trail's surge height in ribbon units. `settle` is how far the cruise
  * positions sit apart per unit of speed (the race's own integral), so the gap
- * to the trail ahead is `(speeds[i-1] - speeds[i]) * settle`. Capped at 60% of
+ * to the trail ahead is `(speeds[i-1] - speeds[i]) * settle`. Capped at 78% of
  * that gap, and so the easing back never drops below 35% of the cruise.
  */
 export function surgeHeights(speeds: readonly number[], cruise: number, settle: number): number[] {
   return speeds.map((v, i) => {
-    let h = Math.min(1.0, (0.65 * cruise * SURGE_FALL) / 2)
-    if (i > 0) h = Math.min(h, 0.6 * (speeds[i - 1] - v) * settle)
+    let h = Math.min(1.3, (0.65 * cruise * SURGE_FALL) / 2)
+    if (i > 0) h = Math.min(h, 0.78 * (speeds[i - 1] - v) * settle)
     return h < 0.08 ? 0 : h
   })
 }

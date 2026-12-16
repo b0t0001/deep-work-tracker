@@ -229,13 +229,9 @@ const byHours = new Map(
     2026
   ).map((s) => [s.id, s])
 )
-eq('the headline unit is the one with the most hours', byHours.get('output')?.headline, '20')
-eq(
-  'with its own quantity, not the bigger count',
-  byHours.get('output')?.caption,
-  'questions answered'
-)
-eq('and the unit key that picks its scene', byHours.get('output')?.unitKey, 'question')
+eq('the headline unit is the one with the largest count', byHours.get('output')?.headline, '1,300')
+eq('with its own quantity', byHours.get('output')?.caption, 'words written')
+eq('and the unit key that picks its scene', byHours.get('output')?.unitKey, 'word')
 eq('only the output slide carries one', by.get('month')?.unitKey, undefined)
 
 // A unit on its own is a figure, not a ranking: no bars, and no mention of

@@ -240,7 +240,7 @@ export function WrappedStory({
     () => sessionRows.filter((row) => row.date.startsWith(`${year}-`)),
     [sessionRows, year]
   )
-  const figure = useCountUp(slide.headline)
+  const figure = useCountUp(slide.headline, slide.id === 'hours' ? 2000 : 850)
   const last = at + 1 >= slides.length
 
   return (
