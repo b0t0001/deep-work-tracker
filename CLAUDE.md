@@ -1312,6 +1312,15 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   it was once clipped above the footer.
 - **Back does not reverse a transition** - a slide arrives from the side it
   was stepped to, but the scene transition itself always plays forward.
+- **The move between slides (`transitions/match.ts`, 12/16/2026) is a
+  physical zoom**: 500 ms into the patch of the outgoing frame whose colour
+  is closest (Oklab) to a patch of the incoming one, ties broken toward
+  detail, a blend only at full magnification where both are near-flat, then
+  500 ms out of the incoming patch. No flat colour layer and no brightness
+  ceiling: the pairing is what keeps the handover from jumping. `first`'s
+  `CLIMB` and `streak`'s burn hold are timed against its `DURATION_MS`
+  (1000). The outgoing scene keeps its own clock through the move
+  (`outgoingAt` in `Stage.tsx`); it used to restart at 0 under the zoom.
 - **Back and Next hand focus back to the stage** after a click, or the next
   arrow key lights the button's focus ring.
 - **`npm run lint` ignores `notes/**` and `.superpowers/**`.** The notes carry
@@ -1363,7 +1372,7 @@ drift across the ridge feet and the water shimmers.
 It runs in a throwaway profile and presses Next until the count reaches
 slide N. The real 11-30 backup has 13 slides and no `peak`;
 `scripts/wrapped-peak-fixture.ts` generates a CSV that has one. Times below
-~1.5 s land inside the slide transition. Captures are pixels: read a
+~1.1 s land inside the slide transition. Captures are pixels: read a
 background value with `System.Drawing` in PowerShell (no PIL here).
 `scripts/wrapped-story-check.ts` drives the whole story: every slide visited
 in order at 1150x700, 1900x1000 and 2560x1440 and under reduced motion, each

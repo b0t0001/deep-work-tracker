@@ -28,6 +28,7 @@ import {
 import { streakDays } from '@shared/wrappedScenes/streak'
 import { TEXT_LINES, capFor, lineRects, placeRects } from '../contrast'
 import type { SceneContext, WrappedScene } from '../scene'
+import { DURATION_MS } from '../transitions/match'
 
 const LH = 900
 const T_IN = 0.15
@@ -38,6 +39,13 @@ const LOOPS_MAX_S = 6
 const G = 950
 const DRAG = 0.95
 const DT = 1 / 60
+/**
+ * Seconds the burn waits before it starts: the transition in, plus a beat for
+ * it to load. The scene's clock starts as the move does, and the burn's first
+ * second - the wool lighting and the first loops - used to be spent zoomed in
+ * behind it, so the slide opened on an orb already spinning.
+ */
+const HOLD = DURATION_MS / 1000 + 0.1
 /**
  * The exposure is drawn at most one device pixel per layout unit, however
  * large the window - the scale a 1150x700 window already draws at.
@@ -924,7 +932,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
       // no intro: the text is up from the first frame
     },
     frame(ms: number): void {
-      advance(ms / 1000)
+      advance(ms / 1000 - HOLD)
       draw()
     },
     still(): void {

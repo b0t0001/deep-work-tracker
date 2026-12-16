@@ -264,6 +264,8 @@ export default function Stage({
     transition: WrappedTransition | null
     /** When the current slide appeared, for the scene's own `t`. */
     startedAt: number
+    /** When the outgoing slide appeared: it keeps its own clock through the move rather than restarting at 0. */
+    outgoingAt: number
     /** When the transition began, or null outside one. */
     movingAt: number | null
     introMs: number
@@ -366,6 +368,7 @@ export default function Stage({
       outgoing: null,
       transition: null,
       startedAt: performance.now(),
+      outgoingAt: 0,
       movingAt: null,
       introMs: 0,
       introDone: true,
@@ -484,6 +487,7 @@ export default function Stage({
        */
       state.outgoing?.dispose()
       state.outgoing = state.current
+      state.outgoingAt = state.startedAt
       state.current = null
       state.transition?.dispose()
       state.transition = null
@@ -633,7 +637,7 @@ export default function Stage({
         const [fromTarget, toTarget] = [state.targetA, state.targetB]
         renderer.setRenderTarget(fromTarget)
         renderer.clear()
-        fromScene?.frame(now - state.startedAt)
+        fromScene?.frame(now - state.outgoingAt)
         renderer.setRenderTarget(toTarget)
         renderer.clear()
         toScene?.frame(now - state.startedAt)
