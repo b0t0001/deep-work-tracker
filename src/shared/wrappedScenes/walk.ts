@@ -19,7 +19,7 @@ export type TreeSpec = {
 
 export const SPEED = 1.25
 export const RETAIN = 40
-export const POOL = 192
+export const POOL = 384
 export const BLOSSOMS_PER_TREE = 320
 export const SPECKS = 5000
 export const NEAR = 280
@@ -48,7 +48,10 @@ let ns0 = START
 function legAt(i: number): Leg {
   while (legs.length <= i) {
     const L = 16 + legRng() * 12
-    const turn = legRng() < 0.5 ? -1 : 1
+    // heading stays within +-90 degrees of 0, so the path never doubles back:
+    // at 0 turn either way, at +-90 turn back to 0
+    const flip = legRng() < 0.5 ? -1 : 1
+    const turn = Math.abs(nh0) < 1e-6 ? flip : nh0 > 0 ? -1 : 1
     legs.push({ s0: ns0, x: nx0, y: ny0, h: nh0, L, turn })
     const ex = nx0 + Math.cos(nh0) * L
     const ey = ny0 + Math.sin(nh0) * L
@@ -103,20 +106,28 @@ export function treesForSegment(k: number): TreeSpec[] {
   const gi = legIndex(sm)
   const gl = legAt(gi)
   const corner =
-    Math.abs(sm - arcMiddle(gl)) < 9 || (gi > 0 && Math.abs(sm - arcMiddle(legAt(gi - 1))) < 9)
+    Math.abs(sm - arcMiddle(gl)) < 4.5 || (gi > 0 && Math.abs(sm - arcMiddle(legAt(gi - 1))) < 4.5)
   // side = sign of the left-normal offset; -1 is screen-left, the dense side
   for (const side of [1, -1]) {
     const n = (side < 0 ? 3 : 2) + (corner ? 2 : 0)
     for (let i = 0; i < n; i++) {
       const s0 = k * SEG + r() * SEG
       const p = pathAt(s0)
-      const off = side * (4.7 + r() * 5.2)
-      const tx = p.x - Math.sin(p.heading) * off
-      const ty = p.y + Math.cos(p.heading) * off
-      let near = 1e9
-      for (let q = s0 - 30; q <= s0 + 30; q += 1) {
-        const pp = pathAt(q)
-        near = Math.min(near, Math.hypot(pp.x - tx, pp.y - ty))
+      const off0 = 4.7 + r() * 5.2
+      let off = off0
+      let tx = 0
+      let ty = 0
+      let ok = false
+      // a candidate too near the path is moved outward, up to 3 tries, then dropped
+      for (let tries = 0; tries < 4 && !ok; tries++, off += 2) {
+        tx = p.x - Math.sin(p.heading) * side * off
+        ty = p.y + Math.cos(p.heading) * side * off
+        let near = 1e9
+        for (let q = s0 - 30; q <= s0 + 30; q += 1) {
+          const pp = pathAt(q)
+          near = Math.min(near, Math.hypot(pp.x - tx, pp.y - ty))
+        }
+        ok = near >= 3.6
       }
       // the tree's draws are made either way, so a drop never shifts its neighbours
       const height = 5.4 + r() * 2.6
@@ -124,7 +135,7 @@ export function treesForSegment(k: number): TreeSpec[] {
       const trunkBase = 0.32 + r() * 0.18
       const fullness = 0.3 + r() * 0.7
       const seed = Math.floor(r() * 1e9)
-      if (near < 3.6) continue
+      if (!ok) continue
       const nxn = -Math.sin(p.heading)
       const nyn = Math.cos(p.heading)
       out.push({

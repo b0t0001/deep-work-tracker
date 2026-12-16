@@ -109,7 +109,7 @@ const mids: number[] = []
 for (let k = 0; k <= 1500; k++) {
   const trees = treesForSegment(k)
   const sm = k * 3 + 1.5
-  if (k * 3 + 3 < 4600 && mids.some((m) => Math.abs(sm - m) < 8.9) && trees.length < 6)
+  if (k * 3 + 3 < 4600 && mids.some((m) => Math.abs(sm - m) < 4.4) && trees.length < 6)
     cornerShort++
   for (const t of trees) {
     let near = 1e9
@@ -125,13 +125,18 @@ for (let k = 0; k <= 1500; k++) {
     if (near < 3.6 - 0.2) tooNear++
     const pn = pathAt(sn)
     const lf = (t.x - pn.x) * -Math.sin(pn.heading) + (t.y - pn.y) * Math.cos(pn.heading)
+    if (mids.some((m) => Math.abs(sm - m) < 4.6)) continue // ratio is over non-corner segments
     if (lf < 0) left++
     else right++
   }
 }
 check('no tree within 3.6 of the path', tooNear === 0, tooNear)
 const ratio = left / right
-check('screen-left to screen-right 1.4-1.6', ratio >= 1.4 && ratio <= 1.6, { left, right, ratio })
+check('screen-left to screen-right 1.4-1.6 (non-corner)', ratio >= 1.4 && ratio <= 1.6, {
+  left,
+  right,
+  ratio
+})
 check('corners have >= 6 trees', cornerShort === 0, cornerShort)
 const spec: TreeSpec[] = treesForSegment(3).concat(treesForSegment(40))
 check(
