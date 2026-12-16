@@ -569,15 +569,13 @@ export function buildWrapped(all: readonly SessionRow[], year: number, minSessio
     ).slice(0, 5)
     const most = byHours[0]?.[1] ?? 0
     /*
-     * **The headline unit is the one with the most hours, not the biggest
-     * count.** By count, words win every year - a word is a small unit and an
-     * essay has thousands of them - so a scene built for questions, slides or
-     * components would never be the one on screen. Hours are what the unit cost
-     * to produce, which is also the measure the five rows below are already
-     * drawn in, so the slide now agrees with its own chart. The figure is still
-     * that unit's quantity: the sentence is "97,679 words written".
+     * **The headline unit is the one with the largest count.** It was the
+     * one with the most hours, which put "questions answered" on screen; the
+     * user thought words the most impressive (12/16/2026). Words win by count
+     * every year. The five rows below stay in hours, so the headline need not
+     * be the top row. The sentence is "97,679 words written".
      */
-    const unit = byHours[0]?.[0] ?? units[0][0]
+    const unit = units[0][0]
     const qty = qtyOf.get(unit) ?? 0
     const tasks = folded.filter((r) => r.unit === unit).map((r) => r.task ?? '')
     const verb = verbFor(unit, tasks)

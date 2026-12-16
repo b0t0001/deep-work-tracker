@@ -63,8 +63,14 @@
  *
  * ### Colour lives in depth
  *
- * A band is a colour, cobalt - pink - orange - yellow in year order. Colour is
- * a function of **depth**, not of the frame: a wall is coloured by the moment
+ * A year is a colour, cobalt - pink - orange - yellow in year order, and the
+ * colour runs between them as **one continuous gradient**: each year's own
+ * colour sits at the middle of its band and the whole band is spent blending
+ * toward its neighbours. It used to hold a band's colour flat and cross in its
+ * last 14%, which on a short year was under a cell of fall - *"the color
+ * changes are very abrupt and not continuous at all. make it a smooth gradient
+ * instead"* (12/16/2026). Colour is a function of **depth**, not of the frame:
+ * a wall is coloured by the moment
  * in the fall it belongs to, so the near walls passing out of view are the
  * year just gone and the deep end is the year to come. Both are in frame at
  * once, which is what lets a three-second glance show history above and more
@@ -150,8 +156,6 @@ const SPIN = [0.018, 0.032]
 const NOW_DEPTH = 1.2
 /** Colour samples down the shaft, one a cell from one cell outside the near wall. */
 const DEPTH_SAMPLES = 12
-/** The last share of a band spent crossing into the next year's colour. */
-const CROSS = 0.14
 /**
  * How far under `capFor`'s own cap this scene holds its light behind a line.
  * A shaft fills the frame, so the cap is reached on real pixels rather than
@@ -342,17 +346,21 @@ export default function years(ctx: SceneContext): WrappedScene {
     display(P.orange),
     display(P.yellow)
   ]
+  /** A year's colour; a fractional year lies on the gradient between two. */
   const yearColour = (i: number): Color => {
     const x = count <= 1 ? 0 : (clampTo(0, i, count - 1) / (count - 1)) * (STOPS.length - 1)
     const a = Math.min(STOPS.length - 1, Math.floor(x))
     return tint(STOPS[a], STOPS[Math.min(STOPS.length - 1, a + 1)], x - a)
   }
 
-  /** The colour of the stretch of shaft at fall time `tf`, crossing on a band boundary. */
+  /**
+   * The colour of the stretch of shaft at fall time `tf`: continuous in `tf`,
+   * each year's colour exactly at the middle of its band. `yearColour` clamps,
+   * so the first half-band and the open-ended last year hold their colours.
+   */
   const bandColour = (tf: number): Color => {
     const { band, bandT } = fallPhase(tf, shares, TRAVERSE_MS, PERIOD_MS)
-    const x = Math.max(0, (bandT - 1 + CROSS) / CROSS)
-    return tint(yearColour(band), yearColour(band + 1), x)
+    return yearColour(band + bandT - 0.5)
   }
 
   const uniforms = {

@@ -1,7 +1,8 @@
 /**
  * `newprojects`: a sky lantern release at night, after Pingxi. One lit paper
  * lantern for each new project, sized by its hours (the biggest near and
- * orange), named underneath; behind them hundreds of far lanterns rising as
+ * orange), named underneath, released one at a time biggest first with each
+ * name following its own lantern up; behind them hundreds of far lanterns rising as
  * specks, and a warm haze of lit dust coming up from below.
  *
  * Everything is drawn in screen pixels by three shaders, so the paper's ribs,
@@ -44,6 +45,10 @@ import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 2600
 const STILL_MS = 9000
+/** Seconds between one lantern's release and the next, at most... */
+const RELEASE_STEP = 0.9
+/** ...and the whole release, first to last, never takes longer than this. */
+const RELEASE_S = 6.5
 /** An intro cut short eases to rest over this long rather than snapping. */
 const SKIP_S = 0.35
 const FAR = 260
@@ -343,8 +348,16 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   }
 
   // ---- per-hero motion constants
+  /*
+   * One at a time, biggest first (`lanternLayout` sorts by hours): each is lit
+   * and rising before the next appears - *"the laterns should appear 1 by 1
+   * instead of all a time"* (12/16/2026). The step shrinks with the count so
+   * the release still ends within the hold; later lanterns arrive after the
+   * text, which waits only for INTRO_MS. A skip brings the rest in at once.
+   */
+  const step = Math.min(RELEASE_STEP, RELEASE_S / Math.max(1, n - 1))
   const motion = lanterns.map((_, i) => ({
-    delay: 0.08 * i + rand() * 0.35,
+    delay: i * step + rand() * 0.1 * step,
     dur: 1.7 + rand() * 0.5,
     rise: 1.5 + rand() * 2 + i * 0.2,
     ph: rand() * 6.28,

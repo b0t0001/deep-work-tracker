@@ -11,7 +11,13 @@
  * bulb) and `aBot` (its seat in the cone below), both packed against the glass's
  * own curve, and `uDir` mirrors both through the neck once the glass is upside
  * down. That mirroring, and the settle that slides the cone through the bulb
- * before the next pour, is what keeps sand conforming to the glass after a flip.
+ * as the glass is set down, is what keeps sand conforming to the glass after a flip.
+ *
+ * Gravity never pauses. Through a flip the piles are turned against the glass's
+ * own turn (`uCounter`, `uLand`) so they stay on the world's floor of their bulbs,
+ * and the pour starts the moment the full bulb rises past level - halfway through
+ * the turn - with the stream falling along world-down (`uDown`, in the glass's
+ * frame) into the lower bulb while the glass is still turning.
  */
 import {
   BufferAttribute,
@@ -49,9 +55,11 @@ const INTRO_END = POUR_START + POUR_MS + FALL_MS
 // After the intro: hold, then flip the glass end over end and pour again, forever.
 const HOLD_MS = 4000
 const FLIP_MS = 1400
-const SETTLE_MS = 300
-const CYCLE_POUR_MS = 4200
-const CYCLE_MS = HOLD_MS + FLIP_MS + SETTLE_MS + CYCLE_POUR_MS + FALL_MS
+/** The pour begins once the full bulb is above the neck: halfway through the turn. */
+const POUR_LEAD = FLIP_MS / 2
+// Starting the pour 1 s earlier lengthens it by the same 1 s, so the cycle is unchanged.
+const CYCLE_POUR_MS = 5200
+const CYCLE_MS = HOLD_MS + POUR_LEAD + CYCLE_POUR_MS + FALL_MS
 const DEPTH = 18
 /** A moment with the first drain done and the camera in its resting push-in. */
 const STILL_AT = 9000
@@ -148,6 +156,8 @@ uniform float uPourMs;
 uniform float uDir;
 uniform float uSettle;
 uniform mat3 uCounter;
+uniform mat3 uLand;
+uniform vec3 uDown;
 varying vec3 vColor;
 varying float vFade;
 ${FOG}
@@ -155,6 +165,16 @@ ${FOG}
 float glassR(float y) {
   float s = min(abs(y) / ${H.toFixed(3)}, 1.0);
   return 0.07 + 0.95 * pow(sin(3.14159265 * min(s, 0.94)), 0.75);
+}
+// A pile turned by R about the centre of the bulb on that side, kept inside the glass.
+vec3 turned(mat3 R, vec3 v, float side) {
+  vec3 C = vec3(0.0, side * ${(H * 0.55).toFixed(3)}, 0.0);
+  vec3 q = C + R * (v - C);
+  float rr = max(0.0, glassR(q.y) - 0.04);
+  float l = length(q.xz);
+  if (l > rr) q.xz *= rr / l;
+  q.y = side * clamp(q.y * side, 0.08, ${(H * 0.97).toFixed(3)});
+  return q;
 }
 void main() {
   // position: the grain's place in a full top bulb, packed up from the neck so it
@@ -166,7 +186,7 @@ void main() {
   vec3 S = position * m;
   vec3 D = aBot * m;
   float t = uPour - aLeave * uPourMs;
-  vec3 p = S;
+  vec3 src = S;
   float hot = 0.0;
   if (uSettle < 1.0) {
     // Mid-flip the sand keeps falling: the pile is turned against the glass's own turn
@@ -174,29 +194,29 @@ void main() {
     // the wall as the glass passes level, at the neck end as it comes upright - then
     // packs level, grain by grain, as the glass is set down.
     vec3 D0 = aBot * vec3(1.0, -uDir, 1.0);
-    float side = sign(D0.y);
-    vec3 C = vec3(0.0, side * ${(H * 0.55).toFixed(3)}, 0.0);
-    vec3 q = C + uCounter * (D0 - C);
-    float rr = max(0.0, glassR(q.y) - 0.04);
-    float l = length(q.xz);
-    if (l > rr) q.xz *= rr / l;
-    q.y = side * clamp(q.y * side, 0.08, ${(H * 0.97).toFixed(3)});
+    vec3 q = turned(uCounter, D0, sign(D0.y));
     float k = clamp((uSettle - 0.5 - 0.3 * aTone) / 0.2, 0.0, 1.0);
-    p = mix(q, S, k * k * (3.0 - 2.0 * k));
-  } else if (t > 0.0) {
+    src = mix(q, S, k * k * (3.0 - 2.0 * k));
+  }
+  vec3 p = src;
+  if (t > 0.0) {
+    // The landing seat, held on the world's floor of the lower bulb while the glass turns.
+    vec3 L = uSettle < 1.0 ? turned(uLand, D, sign(D.y)) : D;
     float ph = t / ${FALL_MS.toFixed(1)};
     vec3 neck = vec3(0.0, 0.02 * uDir, 0.0);
     if (ph < 0.2) {
-      p = mix(S, neck, ph / 0.2);
+      p = mix(src, neck, ph / 0.2);
       hot = ph / 0.2;
     } else if (ph < 1.0) {
       float f = (ph - 0.2) / 0.8;
-      // A thin stream that spreads only as it lands.
-      float w = 0.012 * (aTone - 0.5);
-      p = vec3(D.x * smoothstep(0.7, 1.0, f) + w, mix(neck.y, D.y, f * f), D.z * smoothstep(0.7, 1.0, f) - w);
+      // Straight down the world, a thin stream that spreads only as it lands.
+      vec3 v = L - neck;
+      float along = dot(v, uDown);
+      vec3 w = vec3(1.0, 0.0, -1.0) * 0.012 * (aTone - 0.5);
+      p = neck + uDown * along * f * f + (v - along * uDown) * smoothstep(0.7, 1.0, f) + w;
       hot = 1.0 - smoothstep(0.75, 1.0, f);
     } else {
-      p = D;
+      p = L;
     }
   }
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -386,7 +406,9 @@ export default function timer(ctx: SceneContext): WrappedScene {
     uPourMs: { value: POUR_MS },
     uDir: { value: 1 },
     uSettle: { value: 1 },
-    uCounter: { value: new Matrix3() }
+    uCounter: { value: new Matrix3() },
+    uLand: { value: new Matrix3() },
+    uDown: { value: new Vector3(0, -1, 0) }
   }
   const sandMat = new ShaderMaterial({
     vertexShader: SAND_VERT,
@@ -451,6 +473,7 @@ export default function timer(ctx: SceneContext): WrappedScene {
       pour.uPour.value = t - POUR_START
       pour.uPourMs.value = POUR_MS
       pour.uDir.value = 1
+      pour.uDown.value.set(0, -1, 0)
     } else {
       const k = Math.floor(u / CYCLE_MS) + 1
       const local = u - (k - 1) * CYCLE_MS
@@ -463,24 +486,32 @@ export default function timer(ctx: SceneContext): WrappedScene {
         done.premultiply(stepQ.setFromAxisAngle(flipAxis(doneCount), -Math.PI))
       }
       flipQ.copy(done)
+      const dir = k % 2 ? -1 : 1
+      pour.uDir.value = dir
+      pour.uDown.value.set(0, -dir, 0)
       if (local < FLIP_MS) {
         const p = local / FLIP_MS
-        // The sand lets go once the glass is past level, and has landed as it is set down.
         // The sand follows the turn from its first degree: its pile is turned back by
         // the glass's own turn, expressed in the glass's frame, so it stays down.
         pour.uSettle.value = p
+        doneInv.copy(done).invert()
         counterQ.setFromAxisAngle(flipAxis(k), Math.PI * inOut(p))
-        counterQ.premultiply(doneInv.copy(done).invert()).multiply(done)
+        counterQ.premultiply(doneInv).multiply(done)
         pour.uCounter.value.setFromMatrix4(counterM.makeRotationFromQuaternion(counterQ))
+        // World-down now, in the glass's frame: the start's down, (0, dir, 0), turned back.
+        pour.uDown.value.set(0, dir, 0).applyMatrix3(pour.uCounter.value)
+        // The lower bulb's cone is held level the same way: what remains of the turn, undone.
+        counterQ.setFromAxisAngle(flipAxis(k), Math.PI * inOut(p) - Math.PI)
+        counterQ.premultiply(doneInv).multiply(done)
+        pour.uLand.value.setFromMatrix4(counterM.makeRotationFromQuaternion(counterQ))
         flipQ.premultiply(stepQ.setFromAxisAngle(flipAxis(k), -Math.PI * inOut(p)))
         // Lifted off the floor to turn, and set back down.
         hourglass.position.y = 0.2 * Math.sin(Math.PI * p)
       } else {
         flipQ.premultiply(stepQ.setFromAxisAngle(flipAxis(k), -Math.PI))
       }
-      pour.uPour.value = local - FLIP_MS - SETTLE_MS
+      pour.uPour.value = local - POUR_LEAD
       pour.uPourMs.value = CYCLE_POUR_MS
-      pour.uDir.value = k % 2 ? -1 : 1
     }
     hourglass.quaternion.copy(flipQ)
   }
