@@ -8,6 +8,7 @@
  */
 import {
   POOL,
+  _resetWalkCaches,
   RETAIN,
   gust,
   gustStrength,
@@ -80,12 +81,27 @@ check('straights 16-28', whole.length > 100 && whole.every((L) => L > 15.8 && L 
 }
 
 // trees
-check(
-  'deterministic',
-  [0, 5, 77, 1500].every(
-    (k) => JSON.stringify(treesForSegment(k)) === JSON.stringify(treesForSegment(k))
+{
+  const ks = [800, 3, 500, 120, 1500]
+  const ss = [0, 17.3, 400, 2500.7]
+  const fwd = ks.map((k) => JSON.stringify(treesForSegment(k)))
+  const pf2 = ss.map((s) => JSON.stringify(pathAt(s)))
+  _resetWalkCaches()
+  pathAt(9e4) // build the legs in a different order
+  const rev = [...ks]
+    .reverse()
+    .map((k) => JSON.stringify(treesForSegment(k)))
+    .reverse()
+  const pr = ss.map((s) => JSON.stringify(pathAt(s)))
+  check(
+    'deterministic trees across a cache reset',
+    rev.every((j, i) => j === fwd[i])
   )
-)
+  check(
+    'deterministic path across a cache reset',
+    pr.every((j, i) => j === pf2[i])
+  )
+}
 let tooNear = 0
 let left = 0
 let right = 0

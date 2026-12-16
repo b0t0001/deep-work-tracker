@@ -28,8 +28,9 @@ export const GUST_EXTRA = 80
 const RAD = 2.8
 const START = -60
 const SEG = 3
-// legs examined each side of the walker; a path that doubles back can return to far-off legs
-const LEG_SCAN = 150
+// legs examined each side: heading is bounded, so every two legs advance x by >= 21.6 and
+// reach (57.4) + arc margin is passed by 12 legs
+const LEG_SCAN = 12
 
 function rng(seed: number): () => number {
   let s = (seed * 9301 + 49297) % 2147483647 || 7
@@ -38,7 +39,7 @@ function rng(seed: number): () => number {
 
 type Leg = { s0: number; x: number; y: number; h: number; L: number; turn: number }
 const legs: Leg[] = []
-const legRng = rng(3)
+let legRng = rng(3)
 let nx0 = START
 let ny0 = 0
 let nh0 = 0
@@ -96,6 +97,17 @@ function arcMiddle(g: Leg): number {
 }
 
 const segCache = new Map<number, TreeSpec[]>()
+
+/** For the check only: forget every lazily built leg and segment. */
+export function _resetWalkCaches(): void {
+  legs.length = 0
+  legRng = rng(3)
+  nx0 = START
+  ny0 = 0
+  nh0 = 0
+  ns0 = START
+  segCache.clear()
+}
 
 export function treesForSegment(k: number): TreeSpec[] {
   const hit = segCache.get(k)
@@ -188,8 +200,8 @@ export function beam(a: number, t: number): number {
 /** Every tree whose crown is within RETAIN of the walker. */
 export function retained(s: number): TreeSpec[] {
   const c = pathAt(s)
-  // a base is at most 9.9 from its path point and a crown 1.5 from its base
-  const reach = RETAIN + 9.9 + 1.5
+  // a base is at most 4.7 + 5.2 + 3 * 2 = 15.9 from its path point (outward tries) and a crown 1.5 from its base
+  const reach = RETAIN + 15.9 + 1.5
   const ci = legIndex(s)
   const ks = new Set<number>()
   // The path can double back, so legs are chosen by where they are, not how far along.
