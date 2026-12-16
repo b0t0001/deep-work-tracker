@@ -149,6 +149,41 @@ existing scene stay exactly as they are; only the headline changes.
   is a flat glow, which the "light is dots or strands" rule forbids; the user
   approved the look as it is, so note it as an exception rather than redraw it.
 
+## Memory: it must not eat RAM
+
+The user, on approving this design: *"optimize it so that it doesn't like eat
+all my ram though"*. The mockup is the warning. Baking blossom patches into
+canvases took the page to about 330 MB and crashed it, and the lazy version
+still held about 60 MB of canvases. The real build holds none of that, and
+these limits are part of done:
+
+- **No canvases per tree, patch or petal.** Each blossom, petal and leaf
+  shape is drawn once into one shared atlas, at most 512x512. The atlas
+  holds the bloom, petal, leaf and gold variants, plus the pre-blurred near
+  versions.
+- **Fixed buffers, sized once when the scene is made.** The sizes are:
+  - the tree pool (about 48 slots);
+  - blossom instances (at most 40,000);
+  - specks (5,000) and near petals (360).
+
+  Walking recycles slots. Nothing grows with time on the slide, and nothing
+  is allocated per frame.
+- **Neon:** one canvas texture, capped at 2048 px wide. It is redrawn only
+  while letters are lighting, then left alone. Shared by every frame.
+- **Budget:**
+  - the course scene's GPU memory (textures and buffers) under 25 MB;
+  - the closing scene's additions under 10 MB;
+  - JS heap within 2 MB of its starting value after 60 s on the course
+    slide, measured settled and after a forced collection.
+- **Everything is freed on dispose:**
+  - the existing 20-trip Back/Next check shows the same buffer, texture
+    and program counts before and after;
+  - a new probe holds the course slide for 60 s and reads the heap at the
+    start and end.
+- **Deleting the shan-shui scene is itself a saving.** Its worker kept four
+  full-window layers of up to 2560 px each (about 26 MB apiece at that
+  size) cached between visits. None of that survives this change.
+
 ## 3. Leftover from the rev2 merge
 
 `first`'s headline measures 4.48:1 under reduced motion, against the 4.5
@@ -159,5 +194,6 @@ floor. Fix it in that scene's own dimming. The animated path already passes.
 - Typecheck, lint and build are clean.
 - `wrapped-story-check` passes both animated and under `--reduced-motion`,
   except the standing GROUND and LEAK items listed in CLAUDE.md.
+- The memory budget above holds, with figures reported.
 - One preview is opened for the user.
 - Merging to `main` is asked separately, after the user has tested it.
