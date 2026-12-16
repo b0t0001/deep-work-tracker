@@ -111,23 +111,25 @@ export function treesForSegment(k: number): TreeSpec[] {
   for (const side of [1, -1]) {
     const n = (side < 0 ? 3 : 2) + (corner ? 2 : 0)
     for (let i = 0; i < n; i++) {
-      const s0 = k * SEG + r() * SEG
-      const p = pathAt(s0)
-      const off0 = 4.7 + r() * 5.2
-      let off = off0
+      let p = pathAt(0)
       let tx = 0
       let ty = 0
       let ok = false
-      // a candidate too near the path is moved outward, up to 3 tries, then dropped
-      for (let tries = 0; tries < 4 && !ok; tries++, off += 2) {
-        tx = p.x - Math.sin(p.heading) * side * off
-        ty = p.y + Math.cos(p.heading) * side * off
-        let near = 1e9
-        for (let q = s0 - 30; q <= s0 + 30; q += 1) {
-          const pp = pathAt(q)
-          near = Math.min(near, Math.hypot(pp.x - tx, pp.y - ty))
+      // too near the path: move outward (3 tries), then re-roll the position (4 times), then drop
+      for (let roll = 0; roll < 5 && !ok; roll++) {
+        const s0 = k * SEG + r() * SEG
+        p = pathAt(s0)
+        let off = 4.7 + r() * 5.2
+        for (let tries = 0; tries < 4 && !ok; tries++, off += 2) {
+          tx = p.x - Math.sin(p.heading) * side * off
+          ty = p.y + Math.cos(p.heading) * side * off
+          let near = 1e9
+          for (let q = s0 - 30; q <= s0 + 30; q += 1) {
+            const pp = pathAt(q)
+            near = Math.min(near, Math.hypot(pp.x - tx, pp.y - ty))
+          }
+          ok = near >= 3.6
         }
-        ok = near >= 3.6
       }
       // the tree's draws are made either way, so a drop never shifts its neighbours
       const height = 5.4 + r() * 2.6
