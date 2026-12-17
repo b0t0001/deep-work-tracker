@@ -67,9 +67,9 @@ ${LIFT}
 uniform vec3 uPink;
 varying vec4 vS;
 void main(){
-  // a rectangle w x h centred in the point, edges a pixel soft
-  vec2 p=abs(gl_PointCoord-.5)*(max(vS.x,vS.y)+2.);
-  float k=clamp(vS.x*.5-p.x+.5,0.,1.)*clamp(vS.y*.5-p.y+.5,0.,1.);
+  // a soft oval w x h centred in the point: a petal, never a block
+  vec2 p=(gl_PointCoord-.5)*(max(vS.x,vS.y)+2.)/(vS.xy*.5);
+  float k=1.-smoothstep(.55,1.,length(p));
   if(k<=0.) discard;
   gl_FragColor=vec4(lift(vS.w>.5?vec3(1.):uPink),vS.z*k);
 }
@@ -202,7 +202,8 @@ export function createPetals(
     const le = ul ? -(2 + R() * 14) : Math.sin(a) * rad
     wx = cx + ah * cc - le * cs
     wy = cy + ah * cs + le * cc
-    wz = top ? 7 + R() * 3 : 0.4 + R() * 9.5
+    // from the top, at the far fade, so a respawn fades in rather than appearing
+    wz = top ? 9.6 + R() * 0.4 : 0.4 + R() * 9.5
   }
   let seeded = false
   const seed = (): void => {
@@ -309,13 +310,18 @@ export function createPetals(
         const a4 = i * 4
         sAttr[a4 + 2] = 0
         if (z < 0.4 || px < -W * 0.5 || px > W * 1.5 || py < -H * 0.6 || py > H * 1.6) {
+          // a still draws no respawn, so every still() is the same frame
+          if (dt === 0) continue
           spawn(true, i >= UL_FROM)
           sx0[i] = wx
           sy0[i] = wy
           sz0[i] = wz
           continue
         }
-        const sz = s * 0.06
+        // capped near 7 px at 1150; one that would grow past it fades out instead
+        const raw = s * 0.06
+        const cap = 0.006 * W
+        const sz = Math.min(raw, cap)
         if (sz < 0.6 || px < 0 || px > W || py < 0 || py > H) continue
         const w = sz * (0.7 + 0.9 * Math.abs(Math.cos(t * 2.3 + stw[i])))
         const h = sz * 0.7
@@ -323,7 +329,10 @@ export function createPetals(
         sPos[i * 3 + 1] = py + h / 2
         sAttr[a4] = w
         sAttr[a4 + 1] = h
-        sAttr[a4 + 2] = Math.min(0.9, (10 - z) / 2.5) * Math.min(1, (z - 0.4) / 0.8)
+        sAttr[a4 + 2] =
+          Math.min(0.9, (10 - z) / 2.5) *
+          Math.min(1, (z - 0.4) / 0.8) *
+          Math.min(1, Math.max(0, 2 - raw / cap))
       }
 
       for (let i = 0; i < N; i++) {
@@ -356,10 +365,12 @@ export function createPetals(
         const px = O.x + (-dx * cs + dy * cc) * s
         const py = O.y + (dx * cc + dy * cs) * s
         if (z < 0.35 || px < -W * 0.6 || px > W * 1.6 || py < -H * 0.7 || py > H * 1.7) {
+          if (dt === 0) continue
           spawn(true, i % 4 === 0)
           nx0[i] = wx
           ny0[i] = wy
-          nz0[i] = 5 + R() * 2
+          // past the far fade (7), so it fades in as it falls
+          nz0[i] = 7 + R() * 0.5
           continue
         }
         const vis = i >= NEAR ? Math.min(1, g * 1.6) : 1
@@ -367,7 +378,7 @@ export function createPetals(
         const bloom = nBloom[i] === 1
         const r = s * (bloom ? 0.2 : 0.11)
         if (r < 2.5 || px < -r || px > W + r || py < -r || py > H + r) continue
-        const a = vis * Math.min(1, (7 - z) / 1.5) * Math.min(1, z / 0.7)
+        const a = vis * Math.min(1, (7 - z) / 1.5) * Math.min(1, (z - 0.35) / 0.5)
         if (a < 0.02) continue
         const sa = Math.atan2(py - S.y, px - S.x)
         const gold =
