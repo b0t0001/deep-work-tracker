@@ -11,9 +11,9 @@
  * (`sessionOrder`), and settles on an arm; the galaxy is revealed from the core
  * outward as the year goes.
  *
- * Text margin: over the type's soft oval and the button row a dot is capped at
- * the brightness of the outer disc. Nothing is drawn dark, the light is only
- * capped, so there is no plate behind the words.
+ * Under the text (`textMask()`, a soft box round each line and the footer
+ * controls) every dot fades to nothing, so the night ground shows through;
+ * nothing is laid over it.
  */
 import {
   AdditiveBlending,
@@ -24,11 +24,11 @@ import {
   Points,
   Scene,
   ShaderMaterial,
-  Vector2,
-  Vector4
+  Vector2
 } from 'three'
 import { sessionOrder } from '@shared/wrappedScenes/galaxy'
 import type { SceneContext, WrappedScene } from '../scene'
+import { TEXT_MASK_GLSL } from '../textMask'
 
 const INTRO = 5.2 // seconds the year takes to pop in
 const TILT = 0.88 // tipped toward the viewer, arms still open
@@ -115,7 +115,7 @@ function push(
 
 const VERT = /* glsl */ `
   attribute vec3 color; attribute float size, birth, flash;
-  uniform float uTime, uRot, uScale; uniform vec2 uRes; uniform vec4 uOval;
+  uniform float uTime, uRot, uScale;
   varying vec3 vC; varying float vPop;
   void main() {
     float r = length(position.xy), th = atan(position.y, position.x) + uRot;
@@ -127,36 +127,30 @@ const VERT = /* glsl */ `
     vC = color * on * fall + vec3(1.0, 0.97, 0.9) * pop * 1.4; vPop = pop;
     gl_PointSize = max(1.5, size * uScale / depth * (1.0 + 2.0 * pop));
     gl_Position = projectionMatrix * mv;
-    // over the type and the buttons a dot stays as faint as the outer disc
-    vec2 sp = (gl_Position.xy / gl_Position.w * 0.5 + 0.5) * uRes; sp.y = uRes.y - sp.y;
-    float te = length((sp - uOval.xy) / uOval.zw);
-    vec2 e2 = max(vec2(0.019, 0.917) * uRes - sp, sp - vec2(0.984, 0.989) * uRes);
-    float over = max(1.0 - smoothstep(0.95, 1.6, te), 1.0 - smoothstep(-6.0, 60.0, max(e2.x, e2.y)));
-    vC = mix(vC, min(vC, vec3(0.05)), over);
   }`
 const STAR_FRAG = /* glsl */ `
+  ${TEXT_MASK_GLSL}
   varying vec3 vC; varying float vPop;
   void main() { vec2 p = gl_PointCoord * 2.0 - 1.0; float d = length(p); if (d > 1.0) discard;
     float core = 1.0 - smoothstep(0.35, 0.5, d), halo = exp(-d * d * 5.0) * (0.18 + 0.5 * vPop) * (1.0 - d);
-    gl_FragColor = vec4(vC * (core + halo), 1.0); }`
+    gl_FragColor = vec4(vC * (core + halo) * (1.0 - textMask()), 1.0); }`
 const SKY_VERT = /* glsl */ `
   attribute vec3 color; attribute float size; varying vec3 vC; varying float vS;
   uniform float uTime, uPixelRatio; uniform vec2 uRes;
   void main(){
     vec2 q = position.xy * uRes + vec2(-2.2, 0.7) * uTime * position.z;
     q = mod(q, uRes);
-    // kept off the text box and the Close button by composition
     vec2 f = q / uRes;
-    float off = (1.0 - step(f.x, 0.48) * step(0.29, f.y) * step(f.y, 0.68)) * (1.0 - step(0.92, f.x) * step(f.y, 0.078));
-    vC = color * off * smoothstep(0.0, 1.0, uTime); vS = size * uPixelRatio;
+    vC = color * smoothstep(0.0, 1.0, uTime); vS = size * uPixelRatio;
     gl_PointSize = vS; gl_Position = vec4(f.x * 2.0 - 1.0, 1.0 - f.y * 2.0, 0.0, 1.0); }`
 const SKY_FRAG = /* glsl */ `
+  ${TEXT_MASK_GLSL}
   varying vec3 vC; varying float vS; void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; float d = dot(p, p); if (d > 1.0) discard;
     float big = step(4.0, vS);
-    gl_FragColor = vec4(vC * (exp(-d * mix(5.0, 18.0, big)) + big * 0.12 * exp(-d * 3.0)), 1.0); }`
+    gl_FragColor = vec4(vC * (exp(-d * mix(5.0, 18.0, big)) + big * 0.12 * exp(-d * 3.0)) * (1.0 - textMask()), 1.0); }`
 
 export default function hours(ctx: SceneContext): WrappedScene {
-  const { renderer, palette, textBox } = ctx
+  const { renderer, palette } = ctx
   let width = ctx.width
   let height = ctx.height
   const { yellow, cyan, pink, light } = palette.hues
@@ -175,21 +169,12 @@ export default function hours(ctx: SceneContext): WrappedScene {
     uRot: { value: 0 },
     uScale: { value: 0 },
     uRes: { value: new Vector2(width, height) },
-    uOval: { value: new Vector4() },
-    uPixelRatio: { value: pixelRatio }
+    uPixelRatio: { value: pixelRatio },
+    ...ctx.textMask
   }
   const sizeUniforms = (): void => {
     U.uScale.value = (height * pixelRatio) / (2 * Math.tan((FOV / 2) * (Math.PI / 180)))
     U.uRes.value.set(width, height)
-    // A soft oval inside the text box, as the prototype's was inside its type.
-    const hw = ((textBox.right - textBox.left) / 2) * width
-    const hh = ((textBox.bottom - textBox.top) / 2) * height
-    U.uOval.value.set(
-      ((textBox.left + textBox.right) / 2) * width,
-      ((textBox.top + textBox.bottom) / 2) * height,
-      hw * 0.8,
-      hh * 0.92
-    )
   }
   sizeUniforms()
 

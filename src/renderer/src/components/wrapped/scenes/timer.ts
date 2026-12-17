@@ -37,6 +37,7 @@ import {
   Vector3
 } from 'three'
 import { openX } from '../sceneKitA'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const TIMER_MIN = 60
@@ -100,6 +101,7 @@ float revealed(float y) {
 
 // Solid to a third, a sharp edge, a little light: the Constellation's LiDAR dot.
 const FRAG = /* glsl */ `
+${TEXT_MASK_GLSL}
 varying vec3 vColor;
 varying float vFade;
 void main() {
@@ -111,7 +113,8 @@ void main() {
   float a = clamp(core + glow * (1.0 - core), 0.0, 1.0) * vFade;
   // A hotter centre that scales with the dot, so a faint far dot stays faint.
   vec3 c = vColor * (1.0 + 0.6 * (1.0 - smoothstep(0.0, 0.3, r)));
-  gl_FragColor = vec4(c * a, a);
+  // Premultiplied: scaling both fades the dot to the night behind it under the text.
+  gl_FragColor = vec4(c * a, a) * (1.0 - textMask());
   // The host draws this target to the screen as it is, so encode here, as the prototype's canvas did.
   gl_FragColor = sRGBTransferOETF(gl_FragColor);
 }
@@ -272,7 +275,8 @@ export default function timer(ctx: SceneContext): WrappedScene {
   const uniforms = {
     uFog: { value: [0.38 * DEPTH, DEPTH] },
     uTime: { value: 0 },
-    uScale: { value: 1 }
+    uScale: { value: 1 },
+    ...ctx.textMask
   }
   applyView()
   const blend = {

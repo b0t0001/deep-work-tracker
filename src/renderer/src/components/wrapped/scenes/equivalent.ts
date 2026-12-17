@@ -7,7 +7,8 @@
  *
  * Ported from proto/13-equivalent.html. Deterministic: the lattice and the
  * route are seeded, and the camera is stepped at a fixed 60 Hz from t = 0, so
- * the same `t` gives the same frame. No text-contrast protection by design.
+ * the same `t` gives the same frame. Exempt from the contrast check by ruling,
+ * but its light still fades to night under the text (`textMask()`).
  *
  * Draw calls: strands 1, rings 1.
  */
@@ -25,6 +26,7 @@ import {
   Vector3
 } from 'three'
 import type { SceneFactory } from '../scene'
+import { TEXT_MASK_GLSL } from '../textMask'
 
 const P = [20, 12, 20]
 const R = 0.2
@@ -103,6 +105,7 @@ const FIBRE_VERT =
 const FIBRE_FRAG =
   common +
   /* glsl */ `
+  ${TEXT_MASK_GLSL}
   varying float vAcross, vAlong, vSeed, vFade; varying vec3 vCol;
   void main() {
     float a = vAcross;
@@ -110,7 +113,7 @@ const FIBRE_FRAG =
     // a ring's strands fade both ways; bare beam strands (gain 0) meet end to end, so no seam planes
     float ends = vFade > 0.0 ? smoothstep(0.0, 0.5, vAlong) * smoothstep(1.0, 0.5, vAlong) : 1.0;
     float s = 0.62 + 0.25 * sin(vAlong * 23.0 + vSeed * 40.0 - uTime * 0.9) + 0.13 * sin(vAlong * 71.0 + vSeed * 90.0 + uTime * 0.4);
-    gl_FragColor = vec4(vCol * prof * ends * s, 1.0);
+    gl_FragColor = vec4(vCol * prof * ends * s * (1.0 - textMask()), 1.0);
   }`
 
 const RING_VERT =
@@ -137,6 +140,7 @@ const RING_VERT =
 const RING_FRAG =
   common +
   /* glsl */ `
+  ${TEXT_MASK_GLSL}
   varying vec2 vUv; varying float vI, vP, vKind, vFlash;
   void main() {
     float r = length(vUv);
@@ -157,7 +161,7 @@ const RING_FRAG =
         + (vKind > 1.5 ? orange * vec3(1.0, 0.7, 0.5) * (exp(-r * r / 3.0) * 0.9 + exp(-pow((r - 1.0) / 0.35, 2.0)) * 0.9) * fl : vec3(0.0))
         + orange * vFlash * 0.5 * exp(-r * r);
     }
-    gl_FragColor = vec4(c * vI, 1.0);
+    gl_FragColor = vec4(c * vI * (1.0 - textMask()), 1.0);
   }`
 
 // The shaders write straight to the screen, so they want the hex as typed, not linearized.
@@ -297,7 +301,8 @@ const createScene: SceneFactory = (ctx) => {
     uOrange: { value: raw(palette.hues.orange) },
     uYellow: { value: raw(palette.hues.yellow) },
     uRes: { value: new Vector2(ctx.width * dpr, ctx.height * dpr) },
-    uPx: { value: dpr }
+    uPx: { value: dpr },
+    ...ctx.textMask
   }
   const scene = new Scene()
   const camera = new PerspectiveCamera(58, ctx.width / ctx.height, 0.03, 60)
