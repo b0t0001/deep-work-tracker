@@ -6,11 +6,9 @@
  * each; the camera looks slightly up into the volume and flies forward forever.
  *
  * One instanced draw: fall, flight, flicker and fades all live in the vertex
- * shader, so a frame costs the CPU a few uniforms. The rain is drawn to its
- * own target and composited; behind each text line the displayed luminance is
- * capped at exactly what 4.5:1 allows, inside a tight soft margin around the
- * line, and untouched elsewhere. Capping the sum (not each glyph) makes the
- * figure exact however many glyphs overlap.
+ * shader, so a frame costs the CPU a few uniforms. Under the text
+ * (`textMask()`, a wide soft box round each line and the footer controls) every
+ * glyph fades out, so the additive rain falls to the night ground there.
  */
 import {
   AdditiveBlending,
@@ -23,18 +21,13 @@ import {
   LinearMipmapLinearFilter,
   Mesh,
   NoColorSpace,
-  OrthographicCamera,
   PerspectiveCamera,
-  PlaneGeometry,
   Scene,
-  ShaderMaterial,
-  Vector2,
-  Vector4,
-  WebGLRenderTarget
+  ShaderMaterial
 } from 'three'
 import { unitOutput } from '@shared/wrappedScenes/output'
 import { rainWords } from '@shared/wrappedScenes/outputRain'
-import { capFor } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const COLUMNS = 1000
@@ -48,12 +41,6 @@ const STILL_S = 9
 const CELL = 192
 const ATLAS_COLS = 16
 const MAX_CHARS = 128
-/** Text lines as fractions of the text box's height: headline, caption, detail. */
-const LINES = [
-  { from: 0, to: 0.62 },
-  { from: 0.62, to: 0.86 },
-  { from: 0.86, to: 1 }
-]
 
 const ease = (x: number): number => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3)
 
@@ -107,6 +94,7 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   uniform sampler2D uAtlas; uniform float uCols, uRowsA;
   varying vec2 vUv; varying vec3 vCol; varying float vGlyph; varying float vHalo; varying vec3 vHaloC;
+  ${TEXT_MASK_GLSL}
   void main(){
     if (vGlyph < 0.0) discard;
     vec2 uv = vHalo > 0.5 ? (vUv - 0.5) * 1.9 + 0.5 : vUv;
@@ -117,33 +105,13 @@ const FRAG = /* glsl */ `
       m = texture2D(uAtlas, vec2(auv.x, 1.0 - auv.y)).a;
     }
     float halo = vHalo * exp(-dot(vUv - 0.5, vUv - 0.5) * 12.0) * 0.45;
-    vec3 c = vCol * m + vHaloC * halo;
+    vec3 c = (vCol * m + vHaloC * halo) * (1.0 - textMask());
     if (max(c.r, max(c.g, c.b)) < 0.002) discard;
     gl_FragColor = vec4(c, 1.0);
   }`
 
-const COMP_FRAG = /* glsl */ `
-  uniform sampler2D uRain; uniform vec4 uRects[3]; uniform float uCaps[3]; uniform vec2 uSize;
-  varying vec2 vUv;
-  void main(){
-    vec3 c = texture2D(uRain, vUv).rgb;
-    vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uSize;
-    float L = dot(pow(c, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
-    float k = 1.0;
-    for (int i = 0; i < 3; i++) {
-      vec4 r = uRects[i];
-      vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
-      float w = 1.0 - smoothstep(3.0, 18.0, length(q));
-      float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.2) : 1.0;
-      k = min(k, mix(1.0, ki, w));
-    }
-    gl_FragColor = vec4(c * k, 1.0);
-  }`
-
 export default function output(ctx: SceneContext): WrappedScene {
   const { renderer, palette } = ctx
-  let width = ctx.width
-  let height = ctx.height
 
   const found = rainWords(
     unitOutput(ctx.rows, ctx.slide.unitKey ?? '').tasks,
@@ -249,7 +217,8 @@ export default function output(ctx: SceneContext): WrappedScene {
       uCyan: { value: new Color(hues.cyan) },
       uPink: { value: new Color(hues.pink) },
       uCobalt: { value: new Color(hues.cobalt) },
-      uWhite: { value: new Color('#ffffff') }
+      uWhite: { value: new Color('#ffffff') },
+      ...ctx.textMask
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -263,47 +232,8 @@ export default function output(ctx: SceneContext): WrappedScene {
   const scene = new Scene()
   scene.background = new Color(palette.background)
   scene.add(mesh)
-  const camera = new PerspectiveCamera(52, width / height, 0.1, 200)
+  const camera = new PerspectiveCamera(52, ctx.width / ctx.height, 0.1, 200)
   camera.rotation.order = 'YXZ'
-
-  // ---- composite: the rain, capped behind each text line
-  const pr = (): number => renderer.getPixelRatio()
-  const rt = new WebGLRenderTarget(Math.round(width * pr()), Math.round(height * pr()), {
-    depthBuffer: false
-  })
-  const rects = LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
-  const caps = [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
-  const size = new Vector2(width, height)
-  const comp = new ShaderMaterial({
-    uniforms: {
-      uRain: { value: rt.texture },
-      uRects: { value: rects },
-      uCaps: { value: caps },
-      uSize: { value: size }
-    },
-    vertexShader:
-      'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: COMP_FRAG,
-    depthTest: false,
-    depthWrite: false
-  })
-  const quadGeo = new PlaneGeometry(2, 2)
-  const quad = new Mesh(quadGeo, comp)
-  quad.frustumCulled = false
-  const compScene = new Scene()
-  compScene.add(quad)
-  const compCam = new OrthographicCamera()
-
-  const layout = (): void => {
-    const b = ctx.textBox
-    const l = b.left * width
-    const r = b.right * width
-    const top = b.top * height
-    const h = (b.bottom - b.top) * height
-    LINES.forEach((ln, i) => rects[i].set(l, top + ln.from * h, r, top + ln.to * h))
-    size.set(width, height)
-  }
-  layout()
 
   let skipped = false
   const draw = (t: number): void => {
@@ -317,11 +247,7 @@ export default function output(ctx: SceneContext): WrappedScene {
       -0.18 + 0.12 * e + Math.sin(t * 0.06) * 0.04,
       0.05 * (1 - e) + Math.sin(t * 0.05) * 0.012
     )
-    const prev = renderer.getRenderTarget()
-    renderer.setRenderTarget(rt)
     renderer.render(scene, camera)
-    renderer.setRenderTarget(prev)
-    renderer.render(compScene, compCam)
   }
 
   return {
@@ -329,12 +255,8 @@ export default function output(ctx: SceneContext): WrappedScene {
     frame: (ms) => draw(ms / 1000),
     still: () => draw(STILL_S),
     resize(w, h) {
-      width = w
-      height = h
       camera.aspect = w / h
       camera.updateProjectionMatrix()
-      rt.setSize(Math.round(w * pr()), Math.round(h * pr()))
-      layout()
     },
     skipIntro() {
       skipped = true
@@ -344,9 +266,6 @@ export default function output(ctx: SceneContext): WrappedScene {
       geo.dispose()
       mat.dispose()
       atlas.dispose()
-      rt.dispose()
-      comp.dispose()
-      quadGeo.dispose()
     }
   }
 }

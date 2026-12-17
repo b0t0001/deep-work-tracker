@@ -16,9 +16,11 @@
  * same aurora function evaluated at the mirrored point, so it cannot disagree
  * with the sky.
  *
- * Text: the slide's three lines are measured with main.css's sizes, and the
- * scene's own light (aurora and stars) is dimmed in a tight soft margin round
- * each line. Nothing is drawn behind them.
+ * Text: under the type (`textMask()`, a wide soft box round each line and the
+ * footer controls) the scene's own light - aurora, stars, the lake's colour
+ * and the crest's lit edge - fades to the night ground. Nothing is drawn
+ * behind the words. The lines are still measured, to seat the mountain's
+ * shoulder under the headline.
  *
  * Motion: the curtains light from the hem upward over the intro; then the
  * folds drift sideways slowly and the rays shimmer, each on its own clock.
@@ -30,10 +32,10 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector3,
-  Vector4
+  Vector3
 } from 'three'
 import { rng, warmUp } from '../sceneKitA'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
 
 const INTRO_MS = 3000
@@ -59,22 +61,19 @@ uniform vec2 uRes;
 uniform float uRatio;
 uniform vec2 uSize;
 uniform float uT;
-// The intro, all three from one clock: how far the writing edge has swept
-// across the frame, how magnified the sampling still is, and how much of the
-// margin round the type is dimmed (nothing while the text is not there yet).
+// The intro, both from one clock: how far the writing edge has swept across
+// the frame, and how magnified the sampling still is.
 uniform float uDraw;
 uniform float uZoom;
-uniform float uDim;
 uniform float uHorizon;
 uniform vec3 uPeak;
-uniform vec4 uLine[3];
-uniform float uSoft;
 uniform vec3 uSeed;
 uniform vec3 uNight;
 uniform vec3 uLight;
 uniform vec3 uCyan;
 uniform vec3 uCobalt;
 uniform vec3 uPink;
+${TEXT_MASK_GLSL}
 
 // How grown and how bright the curtain is under this pixel, written once in
 // main from the sweep. Globals rather than two more arguments through curtain:
@@ -250,11 +249,6 @@ vec3 aurora(vec2 p, float c) {
   return col;
 }
 
-float boxDist(vec2 p, vec4 r) {
-  vec2 d = max(r.xy - p, p - r.zw);
-  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
-}
-
 void main() {
   vec2 screen = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) / uRatio;
   float H = uSize.y;
@@ -336,10 +330,8 @@ void main() {
     light *= (0.25 + 0.75 * smoothstep(0.3, 0.85, st)) * lake * 1.3 * exp(-dy / (0.3 * H));
   }
 
-  // Dim only the scene's own light, in a tight soft margin round each line of type.
-  float m = 1.0;
-  for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(screen, uLine[i])));
-  light *= mix(mix(1.0, 0.03, uDim), 1.0, m);
+  // The scene's own light fades to the night under the type; the ground is left alone.
+  light *= 1.0 - textMask();
 
   // Additive light, rolled off so dense rays saturate rather than clip.
   vec3 col = uNight + (1.0 - exp(-light * 1.25));
@@ -366,18 +358,16 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uT: { value: 0 },
     uDraw: { value: 0 },
     uZoom: { value: 1 },
-    uDim: { value: 1 },
     uHorizon: { value: 0 },
     uPeak: { value: new Vector3() },
-    uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
-    uSoft: { value: 18 },
     // Whole numbers: the shader's hash is exact only on integers.
     uSeed: { value: new Vector3(seed(), seed(), seed()) },
     uNight: { value: rgb(palette.background) },
     uLight: { value: rgb(P.light) },
     uCyan: { value: rgb(P.cyan) },
     uCobalt: { value: rgb(P.cobalt) },
-    uPink: { value: rgb(P.pink) }
+    uPink: { value: rgb(P.pink) },
+    ...ctx.textMask
   }
   const material = new ShaderMaterial({
     uniforms,
@@ -429,7 +419,6 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uniforms.uRatio.value = ratio
     uniforms.uSize.value.set(width, height)
     uniforms.uHorizon.value = 0.84 * height
-    uniforms.uSoft.value = Math.max(12, 0.014 * width)
 
     const lines: [string, number, number, number, number, number][] = [
       [slide.headline, 900, clampPx(56, 0.105 * width, 184), -0.045, 0.88, 0],
@@ -442,6 +431,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
     const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
     let y = (17 + height - foot) / 2 - block / 2
     let textEnd = left
+    let headTop = y
     lines.forEach(([text, weight, size, track, lh, margin], i) => {
       y += margin
       let w = 0.6 * size * text.length
@@ -453,13 +443,12 @@ export default function closing(ctx: SceneContext): WrappedScene {
       const box = lh * size
       // Glyphs overhang a tight line box (0.88) above and below; pad by a share of the size.
       const pad = i === 0 ? 0.1 * size : 0.05 * size
-      if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
-      else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
+      if (i === 0) headTop = y - pad
       textEnd = Math.max(textEnd, left + w)
       y += box
     })
     // The text sits on the mountain: its shoulder clears the headline and runs just past the widest line.
-    const top = uniforms.uLine.value[0].y - uniforms.uSoft.value
+    const top = headTop - Math.max(12, 0.014 * width)
     const peakY = clampPx(0.1 * height, top - 0.05 * height, 0.3 * height)
     uniforms.uPeak.value.set(
       clampPx(0.35, textEnd / width + 0.04, 0.7),
@@ -509,8 +498,6 @@ export default function closing(ctx: SceneContext): WrappedScene {
     // as one steady flight instead of a lunge and a crawl, and eases to rest.
     const fly = ease(span(q, FLY_FROM, 1))
     uniforms.uZoom.value = Math.exp(Math.log(ZOOM) * (1 - fly))
-    // Nothing is dimmed for type that is not on screen yet.
-    uniforms.uDim.value = ease(span(q, 0.85, 1))
     uniforms.uT.value = t / 1000
     renderer.render(scene, camera)
   }

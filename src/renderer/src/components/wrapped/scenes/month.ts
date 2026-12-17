@@ -18,18 +18,11 @@
  * inside a drop's ring band (culled per pixel). The far field's rain rings are
  * a hashed grid with no drop list.
  *
- * Contrast: the scene fades its own ink toward white inside each measured text
- * line plus 2.5% W - no plate, the art itself goes quiet under the words.
+ * Contrast: under the text (`textMask()`, a wide soft box round each line and
+ * the footer controls) the ripples, rain and specks fade to the water's own
+ * ground at that pixel - no plate, the art itself goes quiet under the words.
  */
-import {
-  Mesh,
-  OrthographicCamera,
-  PlaneGeometry,
-  Scene,
-  ShaderMaterial,
-  Vector2,
-  Vector4
-} from 'three'
+import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2 } from 'three'
 import {
   N,
   FRONTS,
@@ -40,7 +33,7 @@ import {
   packed,
   type Pond
 } from '@shared/wrappedScenes/month'
-import { TEXT_LINES, lineRects, placeRects } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import { rng, warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
 
@@ -67,7 +60,7 @@ uniform vec2 uRes;uniform float uT;uniform float uZoom;
 uniform vec4 uD[${N}];uniform vec4 uP[${N}];uniform int uN;
 uniform vec4 uB[${FRONTS}];uniform int uNB;uniform vec2 uShake;
 uniform vec4 uE[${N}];uniform vec4 uF[${FRONTS}];uniform float uFL[${FRONTS}];uniform int uNF;
-uniform vec4 uRect[${TEXT_LINES.length}];
+${TEXT_MASK_GLSL}
 vec2 shove(vec2 q){
   vec2 d=vec2(0.);
   for(int j=0;j<${FRONTS};j++){
@@ -120,16 +113,6 @@ vec2 debris(vec2 q,vec2 gr){
   }
   return vec2(a,0.);
 }
-/** 1 on a measured text line, easing to 0 across 2.5% of the width around it. */
-float quiet(){
-  float pad=0.025*uRes.x,m=0.;
-  for(int i=0;i<${TEXT_LINES.length};i++){
-    vec4 r=uRect[i];
-    vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(0.,pad,length(o)));
-  }
-  return m;
-}
 void main(){
   vec2 p=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
   p+=uShake;
@@ -150,12 +133,14 @@ void main(){
     vec2 rc=rid+0.25+0.5*vec2(hash(rid+cy),hash(rid+cy+3.1));
     col=mix(col,INK,0.75*far*smoothstep(0.07,0.0,abs(length(rg-rc)-age*0.9))*exp(-age*4.));
   }
-  col=mix(col,vec3(1.),smoothstep(-0.25,0.3,p.y)*0.5);
+  float haze=smoothstep(-0.25,0.3,p.y)*0.5;
+  col=mix(col,vec3(1.),haze);
   col=smoothstep(vec3(0.10),vec3(0.90),col);
+  // the still water at this pixel: what the art fades to under the words
+  vec3 ground=smoothstep(vec3(0.10),vec3(0.90),mix(PAPER,vec3(1.),haze));
   // specks: ink, drawn after the tone crush, faded by the same haze
-  col=mix(col,INK,db.x*(1.-smoothstep(-0.25,0.3,p.y)*0.5));
-  // the art goes quiet under the words: 0.9 of the way to white holds cobalt above 5:1
-  col=mix(col,vec3(1.),0.9*quiet());
+  col=mix(col,INK,db.x*(1.-haze));
+  col=mix(col,ground,textMask());
   gl_FragColor=vec4(clamp(col,0.,1.),1.);
 }
 `
@@ -164,7 +149,6 @@ const month: SceneFactory = (ctx) => {
   const { renderer } = ctx
   let width = Math.max(1, ctx.width)
   let height = Math.max(1, ctx.height)
-  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
   const out = packed()
   const uniforms = {
     uRes: { value: new Vector2() },
@@ -180,7 +164,7 @@ const month: SceneFactory = (ctx) => {
     uF: { value: out.f },
     uFL: { value: out.fl },
     uNF: { value: 0 },
-    uRect: { value: rects }
+    ...ctx.textMask
   }
   const geo = new PlaneGeometry(2, 2)
   const mat = new ShaderMaterial({
@@ -217,7 +201,6 @@ const month: SceneFactory = (ctx) => {
   const draw = (ms: number, state: { pond: Pond; rand: () => number }): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
     ready = true
-    placeRects(renderer, width, height, lineRects(), rects)
     const t = ms / 1000
     advance(state.pond, t, state.rand, width / height)
     pack(state.pond, t, out)

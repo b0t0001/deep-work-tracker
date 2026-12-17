@@ -45,11 +45,10 @@
  *
  * **No mask under the text - the art goes transparent there.** *"instead of
  * having such a dark mask under the text, just make the graphics behind it
- * more transparent"* (12/16/2026). It was a 150 px gradient to 3% around each
- * line, which read as a dark card. Now each measured line (`textLines`, the
- * line plus 2.5% W) takes the strands to `UNDER_TEXT` of their light, over a
- * short feather, and nothing else in the frame changes. `ctx.textBox` is the
- * fallback when measuring fails.
+ * more transparent"* (12/16/2026). Under the text (`textMask()`, a wide soft
+ * box round each line and the footer controls) the strands and labels fade
+ * to nothing, so the night ground shows through; nothing is laid over it.
+ * The measured lines (`textLines`) still keep the labels clear of the words.
  */
 import {
   BufferAttribute,
@@ -62,7 +61,6 @@ import {
   OrthographicCamera,
   Scene,
   ShaderMaterial,
-  Vector4,
   NormalBlending,
   DoubleSide,
   CustomBlending,
@@ -70,7 +68,6 @@ import {
   OneMinusSrcAlphaFactor
 } from 'three'
 import {
-  MAX_LINES,
   flyby,
   labelLeft,
   ridgeCurve,
@@ -81,6 +78,7 @@ import {
 import type { TextRect } from '@shared/wrappedScenes/week'
 import type { SceneFactory } from '../scene'
 import { shaderColor } from '../kitC'
+import { TEXT_MASK_GLSL } from '../textMask'
 
 const INTRO_MS = 2600
 /** How long a skipped flyby takes to ease the rest of its move in. */
@@ -124,21 +122,6 @@ const ZOOM = 3.6
  * camera is heading into is still empty black.
  */
 const REVEAL_BY = 0.7
-/**
- * The feather, CSS px, outside a text line's rect over which the strands go
- * from full to `UNDER_TEXT`. Short, because the fade is shallow now: the old
- * 150 px gradient to 3% is what read as a dark card under the words.
- */
-const MARGIN = 16
-/**
- * What is left of the strands' light and alpha inside a text line's rect.
- * Set by measurement: the brightest pixel behind any line has to hold 4.5:1
- * against the cyan headline (`wrapped-story-check`). The fade is how faint the
- * art looks there; `UNDER_CAP` is what guarantees the contrast.
- */
-const UNDER_TEXT = 0.6
-/** The brightest any channel may be under a line, as written to the target. */
-const UNDER_CAP = 0.36
 /** Carrier scroll, strands a second: the peak week, and every other week. */
 const HERO_SPEED = 26
 const REST_SPEED = 8
@@ -152,11 +135,8 @@ uniform vec4 uRidge;    // trace width, a full week's half-height (CSS px), week
 uniform float uProg;    // the flyby, 0 to 1
 uniform float uFlash;
 uniform float uJag;     // strands per trace, so one hash lands per strand
-uniform float uMaskOn;  // the text fade, 0 until the text is about to arrive
 uniform float uTime;    // seconds, for the scrolling carrier
 uniform vec3 uView;     // the flyby camera: scale, centre x, centre y (device px)
-uniform vec4 uKeep[${MAX_LINES}]; // text lines l, t, r, b (CSS px)
-uniform float uKeepN;
 uniform vec3 uCyan;
 uniform vec3 uCobalt;
 uniform vec3 uPink;
@@ -175,23 +155,6 @@ float revealed(float w) {
 vec4 toClip(vec2 dev) {
   vec2 p = (dev - uView.yz) * uView.x + uDev * 0.5;
   return vec4(p.x / uDev.x * 2.0 - 1.0, 1.0 - p.y / uDev.y * 2.0, 0.0, 1.0);
-}
-`
-
-const MASK = /* glsl */ `
-/* The strands go transparent inside each text line, over a short feather -
-   the art itself fades, nothing is laid over it. */
-float textMask(float margin) {
-  vec2 p = vec2(gl_FragCoord.x, uDev.y - gl_FragCoord.y) / uPr;
-  float m = 1.0;
-  for (int i = 0; i < ${MAX_LINES}; i++) {
-    if (float(i) >= uKeepN) break;
-    vec4 k = uKeep[i];
-    vec2 q = max(k.xy - p, p - k.zw);
-    m = min(m, smoothstep(0.0, margin, length(max(q, 0.0))));
-  }
-  /* Off during the flyby, when there is no text to protect. */
-  return mix(1.0, m, uMaskOn);
 }
 `
 
@@ -269,7 +232,7 @@ void main() {
 
 const RIDGE_FRAG = /* glsl */ `
 ${COMMON}
-${MASK}
+${TEXT_MASK_GLSL}
 varying vec3 vCol;
 varying float vX;
 varying float vY;
@@ -286,15 +249,8 @@ void main() {
   float hot = max(vCol.r, max(vCol.g, vCol.b));
   vec3 rgb = vCol * core * lum + vec3(core * core * 0.2 * hot * (edge + zero));
   float occl = clamp(0.6 + edge * 0.6, 0.0, 1.0) * core * vOp;
-  float m = textMask(${MARGIN.toFixed(1)});
-  vec4 c = vec4(rgb, occl) * mix(${UNDER_TEXT.toFixed(2)}, 1.0, m);
-  /* Under a line no strand may be brighter than CAP times its own alpha.
-     Blended premultiplied-over, a pile of such strands can never pass CAP
-     either, however many cross the line - a plain fade cannot promise that,
-     and the peak week's crossings are where it failed. */
-  float cap = mix(${UNDER_CAP.toFixed(3)}, 64.0, m);
-  c.rgb = min(c.rgb, vec3(cap * c.a));
-  gl_FragColor = c;
+  /* Premultiplied, so scaling both fades the strand to the ground behind it. */
+  gl_FragColor = vec4(rgb, occl) * (1.0 - textMask());
 }
 `
 
@@ -313,9 +269,10 @@ const LABEL_FRAG = /* glsl */ `
 uniform sampler2D uTex;
 uniform float uAlpha;
 varying vec2 vUv;
+${TEXT_MASK_GLSL}
 void main() {
   vec4 t = texture2D(uTex, vUv);
-  gl_FragColor = vec4(t.rgb, t.a * uAlpha);
+  gl_FragColor = vec4(t.rgb, t.a * uAlpha * (1.0 - textMask()));
 }
 `
 
@@ -347,15 +304,13 @@ const week: SceneFactory = (ctx) => {
     uProg: { value: 0 },
     uFlash: { value: 0 },
     uJag: { value: 256 },
-    uMaskOn: { value: 0 },
     uTime: { value: 0 },
     uView: { value: [1, 0, 0] },
-    uKeep: { value: Array.from({ length: MAX_LINES }, () => new Vector4()) },
-    uKeepN: { value: 0 },
     uCyan: { value: shaderColor(hues.cyan) },
     uCobalt: { value: shaderColor(hues.cobalt).lerp(shaderColor(hues.cyan), 0.12) },
     uPink: { value: shaderColor(hues.pink) },
-    uYellow: { value: shaderColor(hues.yellow) }
+    uYellow: { value: shaderColor(hues.yellow) },
+    ...ctx.textMask
   }
 
   const ridgeMat = new ShaderMaterial({
@@ -378,7 +333,8 @@ const week: SceneFactory = (ctx) => {
         uDev: common.uDev,
         uRect: { value: [0, 0, 0, 0] },
         uTex: { value: null },
-        uAlpha: { value: 0 }
+        uAlpha: { value: 0 },
+        ...ctx.textMask
       },
       vertexShader: LABEL_VERT,
       fragmentShader: LABEL_FRAG,
@@ -433,11 +389,6 @@ const week: SceneFactory = (ctx) => {
         b: textBox.bottom * height
       }
     ]
-    /* Each line's own rect (the line plus 2.5% W), never their union: the
-       headline is short and the detail line is long, and one rectangle over
-       both would fade art no text is on. */
-    keeps.forEach((k, i) => common.uKeep.value[i].set(k.l, k.t, k.r, k.b))
-    common.uKeepN.value = keeps.length
 
     lay.x0 = width * X0
     lay.dx = (width * ORIGIN_SPAN) / Math.max(1, n - 1)
@@ -689,7 +640,6 @@ const week: SceneFactory = (ctx) => {
     common.uTime.value = t / 1000
     common.uFlash.value = flash
     common.uView.value = view(p)
-    common.uMaskOn.value = smooth(0.72, 1, p)
     monthsMat.uniforms.uAlpha.value = pending ? 0 : smooth(0.86, 1, p) * 0.85
     peakMat.uniforms.uAlpha.value = pending ? 0 : smooth(0.86, 1, p)
     renderer.render(scene, camera)
