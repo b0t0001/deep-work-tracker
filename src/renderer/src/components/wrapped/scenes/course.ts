@@ -310,14 +310,17 @@ const course: SceneFactory = (ctx) => {
 
   // The text's lines, measured off the frame path (lineRects allocates).
   const measure = (): void => placeRects(renderer, width, height, lineRects(), rects)
+  // rafA: the entrance follow chain; rafB/rafC: a two-frame measure after a resize.
   let rafA = 0
   let rafB = 0
+  let rafC = 0
   // Two frames: React commits the text through its scheduler, which can land after one.
+  // It leaves a running follow chain alone.
   const measureSoon = (): void => {
-    cancelAnimationFrame(rafA)
     cancelAnimationFrame(rafB)
-    rafA = requestAnimationFrame(() => {
-      rafB = requestAnimationFrame(measure)
+    cancelAnimationFrame(rafC)
+    rafB = requestAnimationFrame(() => {
+      rafC = requestAnimationFrame(measure)
     })
   }
   let shown = false
@@ -331,9 +334,9 @@ const course: SceneFactory = (ctx) => {
     let n = 0
     const follow = (): void => {
       if (++n >= 2) measure()
-      if (performance.now() < until) rafA = requestAnimationFrame(follow)
+      // at least two frames whatever the clock says: a hidden window's frames come ~1 s apart
+      if (n < 2 || performance.now() < until) rafA = requestAnimationFrame(follow)
     }
-    cancelAnimationFrame(rafB)
     rafA = requestAnimationFrame(follow)
   }
 
@@ -447,6 +450,7 @@ const course: SceneFactory = (ctx) => {
     dispose: () => {
       cancelAnimationFrame(rafA)
       cancelAnimationFrame(rafB)
+      cancelAnimationFrame(rafC)
       grove.dispose()
       quadGeo.dispose()
       skyMat.dispose()

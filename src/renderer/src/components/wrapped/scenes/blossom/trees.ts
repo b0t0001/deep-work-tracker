@@ -32,6 +32,7 @@ import {
   Mesh,
   NormalBlending,
   ShaderMaterial,
+  Vector2,
   Vector4,
   type IUniform,
   type Texture
@@ -41,6 +42,8 @@ import { TEXT_LINES, display } from '../../contrast'
 import type { Uv } from './atlas'
 
 const TRUNK = 15
+/** The middle trunk sample's height as a share of the tree's (u = 0.5 in the trunk curve). */
+const MID_H = 0.07 + 0.93 * Math.pow(0.5, 0.8)
 /** Branch segments a slot can hold; past it the finest twigs are dropped (thickest are written first). */
 export const SEGS = 96
 /** Wood vertices a slot: two per trunk sample, four per branch segment. */
@@ -299,6 +302,8 @@ export function writeTree(buffers: GroveBuffers, slot: number, t: TreeSpec): voi
 
 // ---- shaders ----
 
+// uSlot: (x, y) of the tree's base from the camera, z = 0 empty or the sun side (+-1).
+// 384 vec3s need more than WebGL2's minimum of 256 vertex uniform vectors; ANGLE/D3D11 gives 4096.
 const PROJ = /* glsl */ `
 uniform vec3 uSlot[${POOL}];
 uniform vec2 uCS;uniform vec2 uRes;uniform vec2 uO;uniform float uF;
@@ -314,16 +319,15 @@ vec4 clip(vec2 p,float z){ return vec4(p.x/uRes.x*2.-1.,1.-p.y/uRes.y*2.,z,1.); 
 const WOOD_VERT = /* glsl */ `
 ${PROJ}
 attribute vec3 aPrev;attribute vec3 aNext;attribute vec4 aWood;
-uniform vec2 uS;
 varying float vLat;varying float vU;varying float vSeed;varying float vSun;
 void main(){
   vec3 sl=uSlot[gl_VertexID/${WV}];
-  if(sl.z<.5||aWood.x==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  if(abs(sl.z)<.5||aWood.x==0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
   vec2 P=proj(position,sl.xy),A=proj(aPrev,sl.xy),B=proj(aNext,sl.xy);
   vec2 d=B-A;float l=length(d);d=l>1e-4?d/l:vec2(0.,1.);
   vec2 n=vec2(-d.y,d.x);
   float side=sign(aWood.x),hw=max(.5,abs(aWood.x)*uF/position.z);
-  vSun=dot(uS-P,n)>0.?1.:-1.;
+  vSun=sign(sl.z);
   P+=n*side*hw+d*aWood.w*hw;
   vLat=side;vU=aWood.y;vSeed=aWood.z;
   gl_Position=clip(P,0.);
@@ -338,7 +342,7 @@ float quiet(){
   for(int i=0;i<${TEXT_LINES.length};i++){
     vec4 r=uRect[i];
     vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(pad,pad+uSoft,length(o)));
+    m=max(m,1.-smoothstep(pad,pad+4.*uSoft,length(o)));
   }
   return m;
 }
@@ -380,7 +384,7 @@ uniform vec4 uUv[4];uniform float uT;uniform float uA;uniform float uGx;
 varying vec2 vUv;varying float vAlpha;
 void main(){
   vec3 sl=uSlot[gl_InstanceID/${BPT}];
-  if(sl.z<.5||rotScale.y<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
+  if(abs(sl.z)<.5||rotScale.y<=0.){ gl_Position=vec4(2.,2.,2.,1.); return; }
   float cr=cos(rotScale.x),sr=sin(rotScale.x);
   vec2 w=offset.xy+mat2(cr,sr,-sr,cr)*position.xy*rotScale.y;
   vec2 P=proj(vec3(w,offset.z),sl.xy);
@@ -405,16 +409,20 @@ void main(){
   vec4 t=texture2D(uAtlas,vUv);
   // the atlas is uploaded premultiplied
 #ifdef DEPTH_ONLY
-  if(t.a*vAlpha<.5) discard;
+  // only a truly opaque texel may block what is behind it
+  if(t.a<.99) discard;
   gl_FragColor=t;
 #else
-  if(t.a*vAlpha<.02) discard;
+  if(t.a<.02) discard;
   // Not faded under the text, but a bloom's darker centre or a leaf is lifted toward
   // white there, to a display luma of 0.78, so the 0.75-opacity detail line holds 4.5:1.
   vec3 c=t.rgb/max(t.a,1e-4);
+  // the per-bloom variation is a lift toward white, not transparency: a pixel the
+  // depth pass blocked must be covered fully, or the sky shows through as a rim
+  c=mix(c,vec3(1.),(1.-vAlpha)*.6);
   float L=dot(c,vec3(.2126,.7152,.0722));
   c=mix(c,vec3(1.),quiet()*clamp((.78-L)/max(1.-L,1e-4),0.,1.));
-  gl_FragColor=vec4(c*t.a,t.a)*vAlpha;
+  gl_FragColor=vec4(c*t.a,t.a);
 #endif
 }
 `
@@ -607,15 +615,39 @@ export function createGrove(
         slots[free * 3 + 2] = 1
         budget--
       }
+      const c = Math.cos(heading)
+      const sn = Math.sin(heading)
+      const O = shared.uO.value as Vector2
+      const S = shared.uS.value as Vector2
+      const F = shared.uF.value as number
       for (let i = 0; i < POOL; i++) {
         const t = slotTree[i]
         if (t === null) continue
         // doubles, then float32: the camera-relative offset never loses precision
-        slots[i * 3] = t.x - x
-        slots[i * 3 + 1] = t.y - y
+        const ox = t.x - x
+        const oy = t.y - y
+        slots[i * 3] = ox
+        slots[i * 3 + 1] = oy
+        // One sun side per tree, as the mockup: from the trunk's middle to its top on
+        // screen, which side of it the sun is on. Per vertex it flipped mid-ribbon.
+        const hm = t.height * MID_H
+        const fm = Math.pow(MID_H, 1.3)
+        const mx = ox + t.lean[0] * fm
+        const my = oy + t.lean[1] * fm
+        const tx = ox + t.lean[0]
+        const ty = oy + t.lean[1]
+        const km = F / hm
+        const kt = F / t.height
+        const msx = (-mx * sn + my * c) * km
+        const msy = (mx * c + my * sn) * km
+        const tsx = (-tx * sn + ty * c) * kt
+        const tsy = (tx * c + ty * sn) * kt
+        // n = (-d.y, d.x) for d = top - mid, as the wood shader's normal
+        const side = (S.x - O.x - tsx) * -(tsy - msy) + (S.y - O.y - tsy) * (tsx - msx)
+        slots[i * 3 + 2] = side >= 0 ? 1 : -1
       }
-      common.uCS.value[0] = Math.cos(heading)
-      common.uCS.value[1] = Math.sin(heading)
+      common.uCS.value[0] = c
+      common.uCS.value[1] = sn
     },
     dispose: () => {
       woodGeo.dispose()
