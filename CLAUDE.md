@@ -1244,6 +1244,15 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   **A new scene must apply `textMask()`** or its art sits on the words.
   The mask finds lines by the `.wrapped__*` class names (`LINES` in
   `textMask.ts`) - renaming those classes silently turns it off.
+  - **The fade is faint, and only as strong as each slide needs.** The full
+    clear box still read as a hole (*"the masking around the text is still
+    super ugly"*, 12/17/2026); of four mock-ups the user picked a partial
+    fade, so the art steps back behind the words rather than vanishing.
+    `STRENGTH` in `textMask.ts` gives each slide the lowest of 0.45 / 0.6 /
+    0.75 / 0.9 / 1 that holds 4.5:1 in the story check, animated and reduced
+    (bigday and closing 0.45; peak, streak, timer 0.6; most 0.75; hours and
+    years 0.9; course and first 1). A new slide defaults to 1 - measure it,
+    then lower it.
 - **Visuals take most of the screen.** `TEXT_BOX` in `Wrapped.tsx` is sized
   for the widest headline any slide can have and is only a layout hint for
   composition; holding art clear of all of it left half the window empty.

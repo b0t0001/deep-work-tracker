@@ -81,6 +81,35 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
  * and Close have no fill of their own, so the art fades under them the same
  * way (the scene caps they had were replaced by this).
  */
+/**
+ * How far the art fades under the text, per slide: the user chose a faint
+ * fade over a clear box (12/17/2026, "B"), so each slide fades only as far as
+ * its text needs to hold 4.5:1 - the lowest of 0.45 / 0.6 / 0.75 / 0.9 / 1
+ * that passed the story check at 1150, animated and reduced motion.
+ */
+const STRENGTH: Record<string, number> = {
+  bigday: 0.45,
+  closing: 0.45,
+  equivalent: 0.45,
+  peak: 0.6,
+  streak: 0.6,
+  timer: 0.6,
+  month: 0.75,
+  newprojects: 0.75,
+  output: 0.75,
+  projects: 0.75,
+  week: 0.75,
+  hours: 0.9,
+  years: 0.9
+}
+
+function strengthOf(root: HTMLElement): number {
+  const slides = root.querySelectorAll('.wrapped__slide')
+  const cls = slides.length === 0 ? '' : slides[slides.length - 1].className
+  const id = /wrapped__slide--([a-z]+)/.exec(cls)?.[1] ?? ''
+  return STRENGTH[id] ?? 1 // course and first need the full fade
+}
+
 const LINES = [
   '.wrapped__headline',
   '.wrapped__caption',
@@ -163,9 +192,10 @@ export function createTextMask(): TextMask {
       const scale = w / cssW
       const reach = boxPad(cssW) + boxFeather(cssW)
       const origin = root.getBoundingClientRect()
+      const strength = strengthOf(root)
       for (const el of root.querySelectorAll<HTMLElement>(LINES.join(','))) {
         if (colourAlpha(getComputedStyle(el).color) <= 0) continue
-        const alpha = fadedIn(el, root)
+        const alpha = fadedIn(el, root) * strength
         if (alpha <= 0) continue
         range.selectNodeContents(el)
         for (const l of lineBoxes(Array.from(range.getClientRects()))) {
