@@ -49,13 +49,13 @@ import type { SceneContext, WrappedScene } from '../scene'
 /**
  * How deep the scene's light piles on one pixel under a word: six additive
  * draws of thousands of overlapping strands, heads and motes, so a fragment
- * gets a quarter of the budget and the core of a break lands on it. Both
+ * gets a twelfth of the budget and the core of a break lands on it. Both
  * numbers are read back out of the story check rather than reasoned about -
  * see `cap`.
  */
-const STACK = 6
+const STACK = 12
 /** What that core piles up to out of the shader, which the multiply divides. */
-const PILE = 2.2
+const PILE = 3.2
 
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
 const INTRO = 3.5
