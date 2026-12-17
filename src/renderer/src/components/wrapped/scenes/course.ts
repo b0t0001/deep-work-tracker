@@ -8,12 +8,19 @@
  * as the path turns. Everything is derived from the camera's walk (`pathAt`),
  * nothing is stepped per frame.
  *
- * Draw order (`renderOrder`): 0 sky, 1 beams and the sun's burst, [2 canopy,
- * Task 5], 3 the warm light over the canopy, 4 the long rays.
+ * Draw order (`renderOrder`): 0 sky, 1 beams and the sun's burst, 2 the wood,
+ * 2.4-2.5 the blossoms, depth then colour (`blossom/trees.ts`), 3 the warm light over the canopy, 4 the
+ * long rays.
  *
- * Contrast: under every measured text line plus 2.5% W the sky shader mixes its
- * own colour toward the pale stop, feathered by `uSoft`, so ink holds 4.5:1 over
- * the dark outer stops. The scene changes its own art; nothing is laid over text.
+ * The text lines are measured when the text shows (from two animation frames
+ * later until its entrance has settled) and on resize, then reused: a frame
+ * measures nothing. The wood fades under them; the blossoms do not.
+ *
+ * Contrast: under every measured text line plus 2.5% W the sky shader lifts its
+ * own colour to at least `uLift` (#8cbaef: ink at the detail line's 0.75
+ * opacity reads about 5:1 on it), feathered over 4 x `uSoft`, so only the
+ * darker outer sky changes and no pale box reads. The wood fades there too; the
+ * blossoms are light and are left alone. Nothing is laid over text.
  */
 import {
   AdditiveBlending,
@@ -27,15 +34,18 @@ import {
   Vector2,
   Vector4
 } from 'three'
-import { SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
+import { POOL, SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
 import { TEXT_LINES, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
 import { blossomAtlas } from './blossom/atlas'
+import { createGrove } from './blossom/trees'
 
 const INTRO_MS = 1500
 const SKIP_EASE_MS = 350
 const COMPILE_DEADLINE_MS = 700
+/** How long after the text shows its lines are followed while they settle. */
+const FOLLOW_MS = 1200
 /** The reduced-motion still: walked eight units, beams at 4 s. */
 const STILL_S = 8
 const STILL_MS = 4000
@@ -60,14 +70,14 @@ void main(){ gl_Position = vec4(position.xy, 0., 1.); }
 // The mockup's createRadialGradient(S, 0, O, .85W): circles slide from S to O while growing.
 const SKY_FRAG = /* glsl */ `
 uniform vec2 uRes;uniform vec2 uS;uniform vec2 uO;uniform float uR;uniform float uSoft;
-uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
+uniform vec3 uLift;uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
 uniform vec4 uRect[${TEXT_LINES.length}];
 float quiet(){
   float pad=0.025*uRes.x,m=0.;
   for(int i=0;i<${TEXT_LINES.length};i++){
     vec4 r=uRect[i];
     vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(pad,pad+uSoft,length(o)));
+    m=max(m,1.-smoothstep(pad,pad+4.*uSoft,length(o)));
   }
   return m;
 }
@@ -79,7 +89,7 @@ void main(){
   vec3 c=mix(uC0,uC1,smoothstep(0.,.12,t));
   c=mix(c,uC2,smoothstep(.12,.4,t));
   c=mix(c,uC3,smoothstep(.4,1.,t));
-  c=mix(c,uC1,quiet());
+  c=mix(c,max(c,uLift),quiet());
   gl_FragColor=vec4(c,1.);
 }
 `
@@ -199,6 +209,8 @@ const course: SceneFactory = (ctx) => {
     uC1: { value: display('#a9d0f7') },
     uC2: { value: display('#4f8fdc') },
     uC3: { value: display('#1c3f93') },
+    // ink holds 4.5:1 here at the detail line's 0.75 opacity: 0.65 of the way from #4f8fdc to #a9d0f7
+    uLift: { value: display('#8cbaef') },
     uRect: { value: rects }
   }
   const warmU = {
@@ -250,8 +262,30 @@ const course: SceneFactory = (ctx) => {
   rays.mesh.renderOrder = 4
   scene.add(sky, light.mesh, warm, rays.mesh)
 
-  // Built, not yet drawn from: Task 5 binds it to the blossoms.
   const atlas = blossomAtlas()
+  // uploaded premultiplied, so filtering at a sprite's edge mixes in no black
+  atlas.texture.premultiplyAlpha = true
+  const groveU = {
+    uRes: skyU.uRes,
+    uO: skyU.uO,
+    uS: skyU.uS,
+    uSoft: skyU.uSoft,
+    uRect: skyU.uRect,
+    uF: { value: 1 },
+    uT: { value: 0 },
+    uA: { value: 0 },
+    uGx: { value: 0 }
+  }
+  const grove = createGrove(atlas, groveU)
+  grove.wood.renderOrder = 2
+  grove.blossomDepth.renderOrder = 2.4
+  grove.blossoms.renderOrder = 2.5
+  scene.add(grove.wood, grove.blossomDepth, grove.blossoms)
+  {
+    // every tree in reach of the start is written before the first frame, not four a frame
+    const p = pathAt(0)
+    grove.update(0, 0, p.x, p.y, p.heading, POOL)
+  }
 
   const layout = (): void => {
     const ratio = renderer.getPixelRatio()
@@ -261,6 +295,7 @@ const course: SceneFactory = (ctx) => {
     skyU.uO.value.set(0.58 * w, 0.45 * h)
     skyU.uR.value = 0.85 * w
     skyU.uSoft.value = Math.max(12, 0.014 * w)
+    groveU.uF.value = 0.33 * w
     warmU.uR.value = 0.45 * w
     light.size(w, h)
     rays.size(w, h)
@@ -273,16 +308,51 @@ const course: SceneFactory = (ctx) => {
   }
   warmUp(renderer, [[scene, camera]]).then(done, done)
 
+  // The text's lines, measured off the frame path (lineRects allocates).
+  const measure = (): void => placeRects(renderer, width, height, lineRects(), rects)
+  let rafA = 0
+  let rafB = 0
+  // Two frames: React commits the text through its scheduler, which can land after one.
+  const measureSoon = (): void => {
+    cancelAnimationFrame(rafA)
+    cancelAnimationFrame(rafB)
+    rafA = requestAnimationFrame(() => {
+      rafB = requestAnimationFrame(measure)
+    })
+  }
+  let shown = false
+  const onTextShow = (): void => {
+    if (shown) return
+    shown = true
+    // The lines slide and rise in for up to ~800 ms after they show: follow them on
+    // animation frames (not in frame()) until they rest. The first measure is two
+    // frames on, for the reason at measureSoon.
+    const until = performance.now() + FOLLOW_MS
+    let n = 0
+    const follow = (): void => {
+      if (++n >= 2) measure()
+      if (performance.now() < until) rafA = requestAnimationFrame(follow)
+    }
+    cancelAnimationFrame(rafB)
+    rafA = requestAnimationFrame(follow)
+  }
+
   /** `ms` is the slide clock, `s` how far along the path, `intro` the beams' fade-in. */
-  const draw = (ms: number, s: number, intro: number): void => {
+
+  const draw = (ms: number, s: number, intro: number, budget: number): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
     ready = true
-    placeRects(renderer, width, height, lineRects(), rects)
     const t = ms / 1000
-    const th = pathAt(s).heading + 0.0024 * Math.sin(3.6 * t)
+    const at = pathAt(s)
+    const th = at.heading + 0.0024 * Math.sin(3.6 * t)
+    const g = gust(t)
     const w = skyU.uRes.value.x
     const ratio = renderer.getPixelRatio()
     const F = 0.33 * w
+    grove.update(s, t, at.x, at.y, th, budget)
+    groveU.uT.value = t
+    groveU.uA.value = w * 0.0022 * (1 + 2.5 * g)
+    groveU.uGx.value = g * w * 0.004
     // the sun's (ahead, left) components along the heading and its left normal
     const c = Math.cos(th)
     const sn = Math.sin(th)
@@ -292,7 +362,7 @@ const course: SceneFactory = (ctx) => {
     const sy = skyU.uO.value.y + ahead * F
     skyU.uS.value.set(sx, sy)
     const open =
-      Math.min(1, 0.55 + 0.3 * Math.sin(t * 0.9 + 1.2) + 0.15 * gust(t) * Math.sin(t * 7)) * intro
+      Math.min(1, 0.55 + 0.3 * Math.sin(t * 0.9 + 1.2) + 0.15 * g * Math.sin(t * 7)) * intro
     for (let i = 0; i < BEAMS; i++) {
       const a0 = (i / BEAMS) * TAU
       const a = a0 + th
@@ -354,20 +424,30 @@ const course: SceneFactory = (ctx) => {
         skipFrom === null
           ? base
           : skipStart + (1 - skipStart) * easeOut((ms - skipFrom) / SKIP_EASE_MS)
-      draw(ms, (SPEED * ms) / 1000, intro)
+      if (ms >= INTRO_MS) onTextShow()
+      draw(ms, (SPEED * ms) / 1000, intro, 4)
     },
-    still: () => draw(STILL_MS, STILL_S, 1),
+    // the host calls this two frames after the text is in the DOM, so measure now
+    still: () => {
+      measure()
+      draw(STILL_MS, STILL_S, 1, POOL)
+    },
     skipIntro: () => {
       if (skipFrom !== null) return
       skipFrom = lastT
       skipStart = smooth(lastT / INTRO_MS)
+      onTextShow()
     },
     resize: (w, h) => {
       width = Math.max(1, w)
       height = Math.max(1, h)
       layout()
+      measureSoon()
     },
     dispose: () => {
+      cancelAnimationFrame(rafA)
+      cancelAnimationFrame(rafB)
+      grove.dispose()
       quadGeo.dispose()
       skyMat.dispose()
       warmMat.dispose()
