@@ -3798,7 +3798,7 @@ select:focus-visible {
 .wrapped__count {
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.6;
+  opacity: 0.7; /* 0.6 read 4.35:1 on paper */
   font-variant-numeric: tabular-nums;
 }
 
