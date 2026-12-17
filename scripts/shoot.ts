@@ -2063,6 +2063,12 @@ app.whenReady().then(async () => {
       size,
       times: (arg('times') ?? '1000,10000').split(',').map(Number),
       trips: Number(arg('trips') ?? 0),
+      hold: arg('hold')
+        ? ((): { slide: number; seconds: number } => {
+            const [slide, seconds] = (arg('hold') as string).split(':').map(Number)
+            return { slide, seconds }
+          })()
+        : null,
       reduced,
       tag: arg('tag') ?? (reduced ? 'reduced' : String(size[0]))
     })
