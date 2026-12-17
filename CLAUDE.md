@@ -1228,17 +1228,47 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   slide its ground and headline colour. `wrapped-palette-check` (48).
 - **Nothing darkens the text.** No plate, scrim, vignette or text-shadow; the
   finish pass's grain, vignette and glow are zeroed. Art keeps off the words
-  by composition, and a scene may dim only its *own* light right under a
-  measured text line to hold 4.5:1.
-- **Keep clear of the actual text lines, not the whole `TEXT_BOX`.** The
-  user's rule is that *visuals take most of the screen*. `TEXT_BOX` in
-  `Wrapped.tsx` is sized for the widest headline any slide can have, so
-  holding art right of it left half the window empty. Scenes measure each
-  line (headline, caption, detail) with `measureText` at main.css's sizes and
-  stay clear of that line plus 2.5% W; `components/wrapped/contrast.ts` holds
-  the shared `display`, `lineRects`, `placeRects` and `capFor`. Two scenes
-  still find lines by the `.wrapped__*` class names - renaming those classes
-  silently turns their dimming off.
+  by composition, and under them it fades away to the slide's own ground
+  through the text mask below.
+- **The text mask: a wide soft box per line, shared by every scene**
+  (12/16/2026). `components/wrapped/textMask.ts` draws, for each rendered
+  line of headline, caption and detail - plus the footer controls (Back, the
+  count, Next) and Close - the line's box expanded by 2.5% W, held at 1, then
+  falling to 0 over `4 x max(12, 0.014 W)` CSS px with a smoothstep (the
+  blossom walk's old `QUIET` shape, the one the user liked). `Stage` makes it
+  once per story: one half-resolution canvas, uploaded as one texture, handed
+  to every scene as `ctx.textMask`, freed on close. A scene includes
+  `TEXT_MASK_GLSL` and fades its **art** toward its **own ground** at that
+  pixel by `textMask()` - never darkens a light ground or lightens a dark one,
+  and where a shader computes ground and art together it splits them first.
+  **A new scene must apply `textMask()`** or its art sits on the words.
+  The mask finds lines by the `.wrapped__*` class names (`LINES` in
+  `textMask.ts`) - renaming those classes silently turns it off.
+- **Visuals take most of the screen.** `TEXT_BOX` in `Wrapped.tsx` is sized
+  for the widest headline any slide can have and is only a layout hint for
+  composition; holding art clear of all of it left half the window empty.
+  The mask clears the actual lines, so art may run right up to them.
+  - It **follows the entrance**: while a line, the slide or the counting
+    headline is animating, the mask is redrawn every frame with each line
+    scaled by how far its fade has got; otherwise only on text show, resize
+    and slide change (emptied on slide change, so no halo of the previous
+    words reaches the next scene or the zoom). The frame loop stops asking
+    3 s after the text shows, once it has settled.
+  - Measured by `scripts/wrapped-story-check.ts`, which holds every text line
+    **and the footer controls and Close** to 4.5:1 against the pixels behind
+    them; `scripts/wrapped-textmask-check.ts` pins the box shape.
+  - **Rejected, and not to come back:** a mask shaped like the letters, which
+    traced every word in the ground (*"the blue outline looks horrendous"*);
+    and any glow round the words. Before the mask, each scene measured lines
+    itself and capped its own light under them (`lineRects`/`placeRects`/
+    `capFor`, per-vertex caps and `CAP_PILE` in `projects`); all of that is
+    gone. `lineRects` survives only for `projects`' label layout.
+  - **Two scenes use it differently.** `course` keeps a faint pale patch -
+    the user's choice on 12/16: under the mask the sky lifts to at least
+    `#8cbaef`, blossoms and petals stay over it lifted toward white to luma
+    0.78, and only the wood fades. `bigday` feeds the mask into the stain's
+    own keep-off edge instead of fading ink to paper, because fading punched
+    pale blots into the stain.
 - **Abstract, never photoreal.** *"the tree ring looks too much like an
   actual tree. it should be more abstract. remember, you are not very good at
   creating realistic looking things"* (12/04/2026, of a `years` slide built
@@ -1282,29 +1312,20 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   `scripts/wrapped-story-check.ts` reads a corner of every slide now and
   holds a night one to (11,12,16) within 3. Inside a scene,
   uniform colours that a shader outputs directly do need `display()`.
-- **The reduced-motion still waits two animation frames for the text.** Every
-  scene that dims the light under the type measures it with `lineRects`, and
-  `Wrapped.tsx` does not *render* the text until `onTextShow` - so a still
-  drawn in the same tick as that call measures nothing, parks every cap off
-  screen, and draws the one frame reduced motion ever gets with the capping
-  switched off. One frame is not enough either: React commits through its
-  scheduler, which posts a MessageChannel message, and a macrotask can land
-  after an animation frame. Measured on a first visit, with no wait and again
-  with one frame, identical to two decimals: streak's headline 4.26:1,
-  projects' caption 1.23, newprojects' headline 1.19. With two frames: 4.96,
-  8.42, 5.31. The animated path never showed any of it, because its next frame
-  is 16 ms later and re-measures - which is why four contrast passes, all run
-  animated, came back clean. **Any new check of a dimmed slide runs
+- **The reduced-motion still waits two animation frames for the text.** The
+  text mask is drawn from the text on screen, and `Wrapped.tsx` does not
+  *render* the text until `onTextShow` - so a still drawn in the same tick as
+  that call finds no lines and draws the one frame reduced motion ever gets
+  with the art unfaded under the words. One frame is not enough either: React
+  commits through its scheduler, which posts a MessageChannel message, and a
+  macrotask can land after an animation frame. `maskSoon` in `Stage.tsx` is a
+  follow chain: it measures from the second frame on, keeps going a frame at
+  a time until the headline is there, then redraws the still. (Found with the
+  per-line caps the mask replaced: on a first visit, no wait and one frame
+  measured identically - streak's headline 4.26:1, projects' caption 1.23 -
+  and two frames 4.96 and 8.42. The animated path never showed it, because
+  its next frame re-measures.) **Any new check of a masked slide runs
   `--reduced-motion` as well as animated.**
-- **A per-vertex cap cannot bound an additive pile.** `projects` caps each
-  strand in its vertex shader and the strands blend additively, so five
-  strands each sitting exactly on the cap paint five times it - measured 4.4x
-  over, behind the caption. Two things follow for any scene that caps this
-  way: measure the distance from the sprite's *edge*, since a point sprite is
-  drawn around its vertex and a head twenty pixels clear still paints fifteen
-  inside; and divide the per-strand cap by the pile it has to survive
-  (`CAP_PILE`). Bounding the sum properly means rendering the scene to its own
-  target and capping the composite, which is a full-screen pass.
 - **Rebuilding under a running preview breaks it**: lazy chunks are renamed
   and the open window's imports 404. Close the preview, build, reopen.
 - **The stage runs under the bars and the footer.** `.wrapped__advance` is
@@ -1340,9 +1361,9 @@ It shows no data. One full-screen draw; cheap by three rules the user gave -
 dead drops culled on the CPU, the height gradient analytic per drop in one
 pass, and a drop skipped per pixel outside its ring band. The schedule, cull
 and packing are pure in `shared/wrappedScenes/month.ts`, pinned by
-`scripts/wrapped-month-check.ts`. Under the text the scene fades its own ink
-0.9 of the way to white inside each measured line plus 2.5% W - the art goes
-quiet, nothing is laid over it.
+`scripts/wrapped-month-check.ts`. Under the text the ink fades to the white
+water through the shared text mask - the art goes quiet, nothing is laid
+over it.
 
 **The blossom walk (`course`, 12/16/2026).** A walk forward through a cherry
 grove with the camera looking straight up: blue sky, a pale sun, trees
@@ -1374,11 +1395,11 @@ which is the spec for the look; the design is
   0.99 alpha and the per-bloom variation is a lift toward white, not alpha.
 - **Specks are soft ovals capped at about 7 px** and fade out rather than
   grow. The mockup's uncapped rectangles read as glitch debris on the GPU.
-- **Under the text** the scene changes only its own art: the sky lifts
-  toward pale blue, the wood fades out, blossom centres and leaves lighten.
-  Line rects are measured by a follow chain that always runs at least two
-  frames, however late the first one lands - a hidden window once missed the
-  window entirely and drew the text over an unlifted sky.
+- **Under the text** the scene changes only its own art, through the shared
+  text mask: the sky lifts to at least `#8cbaef`, blossoms and petals lift
+  toward white (luma 0.78), the wood fades out. A faint pale patch is the
+  user's choice (12/16) - fading the canopy to bare sky left a visible
+  rounded hole in it.
 - The warm light is a gain, `dst * (1 + k)`, not additive, so it warms the
   pinks without washing them to white.
 

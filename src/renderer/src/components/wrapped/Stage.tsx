@@ -299,14 +299,14 @@ export default function Stage({
     /**
      * The same frame, drawn after the slide's text has reached the DOM.
      *
-     * Every scene that dims the light under the type measures it with
-     * `lineRects`, and the text is *not rendered* until `onTextShow` - so a
-     * still drawn in the same tick as that call measures nothing, parks every
-     * cap off screen and draws the one reduced-motion frame with the capping
-     * switched off. Measured on the first visit to each slide: `streak`'s
-     * headline read 4.26:1, `projects`' caption 1.23 and `newprojects`'
-     * headline 1.19, against 4.5 required. The animated path never showed it
-     * because its next frame is 16 ms later and re-measures.
+     * The text mask is drawn from the text on screen, and the text is *not
+     * rendered* until `onTextShow` - so a still drawn in the same tick as that
+     * call finds no lines, draws an empty mask and shows the one
+     * reduced-motion frame with the art unfaded under the words. Found with
+     * the per-line caps the mask replaced, on the first visit to each slide:
+     * `streak`'s headline read 4.26:1, `projects`' caption 1.23 and
+     * `newprojects`' headline 1.19, against 4.5 required. The animated path
+     * never showed it because its next frame is 16 ms later and re-measures.
      *
      * It waits two animation frames; one is not enough, for the reason given
      * at the scheduling itself.
@@ -328,6 +328,12 @@ export default function Stage({
     maskFrame: number
     /** True if the last frame found the text mid-entrance, so its settled frame is measured too. */
     maskWas: boolean
+    /**
+     * Until when the frame loop asks whether the text is still entering. The
+     * entrance and count-up are over well inside 3 s of the text showing, so
+     * past this the loop stops querying the DOM every frame.
+     */
+    maskPollUntil: number
   } | null>(null)
 
   /* The renderer, made once and released on close. */
@@ -416,6 +422,7 @@ export default function Stage({
         if (state === null) return
         if (state.maskFrame >= 0) cancelAnimationFrame(state.maskFrame)
         let n = 0
+        state.maskPollUntil = performance.now() + 3000
         const tick = (): void => {
           const live = gl.current
           if (live === null) return
@@ -435,7 +442,8 @@ export default function Stage({
         state.maskFrame = requestAnimationFrame(tick)
       },
       maskFrame: -1,
-      maskWas: false
+      maskWas: false,
+      maskPollUntil: 0
     }
 
     const resize = (): void => {
@@ -697,9 +705,9 @@ export default function Stage({
       renderer.autoClear = true
       /* Through the text's entrance the mask follows it every frame, before
          the scenes draw with it, and once more on the frame it settles. */
-      const entering = state.mask.animating(
-        hostRef.current?.closest<HTMLElement>('.wrapped') ?? null
-      )
+      const entering =
+        (now < state.maskPollUntil || state.maskWas) &&
+        state.mask.animating(hostRef.current?.closest<HTMLElement>('.wrapped') ?? null)
       if (entering || state.maskWas) state.measureMask()
       state.maskWas = entering
 
