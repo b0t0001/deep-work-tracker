@@ -44,6 +44,13 @@ import { backupStatus } from '../src/main/backup'
 import { TimerEngine } from '../src/main/timer'
 import { buildSheet, runStory } from './wrapped-story-check'
 
+// A reader that stops early (`| head`) closes the pipe; without this the next
+// console.log throws EPIPE and Electron shows a main-process error dialog.
+for (const s of [process.stdout, process.stderr])
+  s.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EPIPE') throw e
+  })
+
 interface Shot {
   id: string
   /** Logical window size in px, matching what the app actually opens. */
