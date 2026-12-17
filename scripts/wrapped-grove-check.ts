@@ -2,7 +2,7 @@
  * The grove's slot writer (course slide): every tree the walk retains over
  * ten minutes is written into a slot, and the slot must come out finite, inside
  * its budget, and degenerate wherever the tree did not reach.
- * Run: npx esbuild scripts/wrapped-grove-check.ts --bundle --platform=node --format=esm --outfile=out/checks/wrapped-grove-check.mjs && node out/checks/wrapped-grove-check.mjs
+ * Run: npx esbuild scripts/wrapped-grove-check.ts --bundle --platform=node --format=esm --alias:@shared=./src/shared --outfile=out/checks/wrapped-grove-check.mjs && node out/checks/wrapped-grove-check.mjs
  */
 import { BLOSSOMS_PER_TREE, retained } from '../src/shared/wrappedScenes/walk'
 import {

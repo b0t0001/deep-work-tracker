@@ -1348,7 +1348,43 @@ and packing are pure in `shared/wrappedScenes/month.ts`, pinned by
 0.9 of the way to white inside each measured line plus 2.5% W - the art goes
 quiet, nothing is laid over it.
 
-**The course slide** is being rebuilt as the blossom walk (a walk under cherry blossoms, looking straight up); the design is `docs/superpowers/specs/2026-12-16-wrapped-rev2-blossoms-neon-design.md`.
+**The blossom walk (`course`, 12/16/2026).** A walk forward through a cherry
+grove with the camera looking straight up: blue sky, a pale sun, trees
+passing overhead, petals falling. It replaced the shan-shui scroll, from a
+mockup approved over several rounds (`notes/wrapped-frames/proto/12-course-blossom-walk.html`),
+which is the spec for the look; the design is
+`docs/superpowers/specs/2026-12-16-wrapped-rev2-blossoms-neon-design.md`.
+
+- **Straights and 90-degree corners, never wandering.** *"You walk forward,
+  but I make like turns at like 90 degrees."* The path, the trees beside it
+  and which ones are in view are pure in `shared/wrappedScenes/walk.ts`,
+  pinned by `scripts/wrapped-walk-check.ts`; the heading never turns more
+  than 90 degrees off its base, so the walk cannot coil back on itself.
+- **Nothing pops.** A tree is written into a slot only beyond
+  `visibleRadius`, and petals fade to nothing before they are recycled and
+  are spawned where the far fade hides them. *"there should never be any
+  sudden disappearances"*.
+- **The memory rule: a fixed pool.** *"optimize it so that it doesn't like
+  eat all my ram"*. 384 tree slots of 320 instanced blossoms and 96 branch
+  segments each, and fixed petal buffers (5,000 specks, 360 near petals),
+  allocated once; a tree is rewritten in place, `retained()` runs only when
+  the walk crosses a 3-unit segment, and `frame()` allocates nothing.
+  Camera-relative positions are taken in doubles on the CPU so a long walk
+  keeps its precision. Measured over a 60 s hold: heap +1.55 MB, live GL
+  about 16 MB. `scripts/wrapped-grove-check.ts` pins the slot writer.
+- **Blossoms write depth only where they are opaque.** A depth prepass that
+  wrote under a translucent bloom hid the blooms behind it and let the
+  branches show through as dark scribbles; the prepass now discards below
+  0.99 alpha and the per-bloom variation is a lift toward white, not alpha.
+- **Specks are soft ovals capped at about 7 px** and fade out rather than
+  grow. The mockup's uncapped rectangles read as glitch debris on the GPU.
+- **Under the text** the scene changes only its own art: the sky lifts
+  toward pale blue, the wood fades out, blossom centres and leaves lighten.
+  Line rects are measured by a follow chain that always runs at least two
+  frames, however late the first one lands - a hidden window once missed the
+  window entirely and drew the text over an unlifted sky.
+- The warm light is a gain, `dst * (1 + k)`, not additive, so it warms the
+  pinks without washing them to white.
 
 **Verifying a scene without the preview: the shoot harness.**
 `npx electron-vite build`, then
