@@ -396,8 +396,7 @@ void main(){
   // the atlas is uploaded premultiplied
 #ifdef DEPTH_ONLY
   // only a truly opaque texel may block what is behind it
-  // and none anywhere the letter mask touches: a faded bloom writes no depth, alpha does the fade
-  if(t.a<.99||textMask()>.02) discard;
+  if(t.a<.99) discard;
   gl_FragColor=t;
 #else
   if(t.a<.02) discard;
@@ -405,8 +404,11 @@ void main(){
   // the per-bloom variation is a lift toward white, not transparency: a pixel the
   // depth pass blocked must be covered fully, or the sky shows through as a rim
   c=mix(c,vec3(1.),(1.-vAlpha)*.6);
-  // premultiplied: faded to transparent under the text, in the letters' shape
-  gl_FragColor=vec4(c*t.a,t.a)*(1.-textMask());
+  // not faded under the text: lifted toward white over the pale patch, to a display
+  // luma of 0.78, so the canopy covers the patch and the text still holds 4.5:1
+  float L=dot(c,vec3(.2126,.7152,.0722));
+  c=mix(c,vec3(1.),textMask()*clamp((.78-L)/max(1.-L,1e-4),0.,1.));
+  gl_FragColor=vec4(c*t.a,t.a);
 #endif
 }
 `

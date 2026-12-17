@@ -13,7 +13,7 @@
  * long rays, 5 the far specks and 6 the near petals (`blossom/petals.ts`).
  *
  * Under the text the art fades out in the shape of the letters (`textMask()`,
- * the stage's letter mask): wood, blossoms and petals to transparent, and the
+ * the stage's text mask): the wood to transparent, blossoms and petals lifted toward white, and the
  * beams, rays, burst and warm gain to nothing. The sky lifts to at least
  * #8cbaef there (the user chose this faint pale patch, 12/16/2026: a solid
  * canopy otherwise shows a sky-blue hole the shape of the box). Nothing is
