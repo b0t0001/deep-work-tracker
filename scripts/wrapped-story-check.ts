@@ -100,11 +100,20 @@ const INIT = `(() => {
   };
   /*
    * Live bytes of buffers and textures (S.gl.bytes). Renderbuffers and the
-   * default framebuffer are not counted, and a cube map counts only its last
-   * face - three's scenes here use neither for their own art.
+   * default framebuffer are not counted, and cube map faces are not counted at
+   * all (only a TEXTURE_2D binding is tracked). A texture is its level-0 bytes
+   * times 1.34 once mipmapped, so generateMipmap and re-uploads are idempotent.
    */
   const sizes = new WeakMap();
   const bound = {};
+  const tex = new WeakMap();
+  const setTex = (t, base, mipped) => {
+    const r = tex.get(t) || { base: 0, mipped: false };
+    r.base = base;
+    if (mipped !== undefined) r.mipped = mipped;
+    tex.set(t, r);
+    setBytes(t, r.base * (r.mipped ? 1.34 : 1));
+  };
   const setBytes = (o, n) => { S.gl.bytes += n - (sizes.get(o) || 0); sizes.set(o, n); };
   const bytes = (P) => {
     const wrap = (name, fn) => { const o = P[name]; P[name] = function (...a) { fn(a); return o.apply(this, a); }; };
@@ -120,19 +129,19 @@ const INIT = `(() => {
       const src = a.length >= 9 ? null : a[5];
       const w = src ? src.width || src.videoWidth || 0 : a[3];
       const h = src ? src.height || src.videoHeight || 0 : a[4];
-      setBytes(t, w * h * 4);
+      setTex(t, w * h * 4);
     });
     wrap('texStorage2D', (a) => {
       const t = bound['t' + a[0]];
-      if (t) setBytes(t, a[3] * a[4] * 4 * (a[1] > 1 ? 1.34 : 1));
+      if (t) setTex(t, a[3] * a[4] * 4, a[1] > 1);
     });
     wrap('generateMipmap', (a) => {
       const t = bound['t' + a[0]];
-      if (t) setBytes(t, (sizes.get(t) || 0) * 1.34);
+      if (t) setTex(t, (tex.get(t) || { base: 0 }).base, true);
     });
     for (const [make, drop] of [['createBuffer', 'deleteBuffer'], ['createTexture', 'deleteTexture']]) {
       const d = P[drop];
-      P[drop] = function (o) { if (o) { S.gl.bytes -= sizes.get(o) || 0; sizes.delete(o); } return d.call(this, o); };
+      P[drop] = function (o) { if (o) { S.gl.bytes -= sizes.get(o) || 0; sizes.delete(o); tex.delete(o); } return d.call(this, o); };
     }
   };
   for (const P of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
