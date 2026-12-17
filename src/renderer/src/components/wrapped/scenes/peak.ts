@@ -14,10 +14,10 @@
  * light, so they are smooth dark shades, as frame 09 reads; stippling them
  * read as TV static. The moon is the one solid thing, pale with soft maria.
  *
- * Draw calls: the sky and water (one full-screen triangle), the glade (one
- * instanced draw), then a composite that caps the light right under each text
- * line at what 4.5:1 allows, measured from the slide's own text, and leaves
- * everything else alone. No plate or veil.
+ * Draw calls: the sky and water (one full-screen triangle) and the glade (one
+ * instanced draw). Under the text the art fades to the sky or water beneath it
+ * in the shape of the letters (`textMask()`); the ground is left alone. No
+ * plate or veil.
  */
 import {
   AdditiveBlending,
@@ -29,11 +29,10 @@ import {
   OrthographicCamera,
   Scene,
   ShaderMaterial,
-  Vector2,
-  Vector4,
-  WebGLRenderTarget
+  Vector2
 } from 'three'
-import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
+import { display } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneFactory } from '../scene'
 
 /** The text waits this long for the moon to clear the water. */
@@ -80,6 +79,7 @@ const SKY_FRAG = /* glsl */ `
   ${COLOURS}
   ${LAYOUT}
   ${NOISE}
+  ${TEXT_MASK_GLSL}
   // Stipple: a dot per small cell whose area carries the brightness, so a glow is dots. Below a
   // quarter the dots stop shrinking and thin out at random instead, so a dark sky is a loose
   // scatter rather than a grid of specks. Returns about v on average.
@@ -111,6 +111,7 @@ const SKY_FRAG = /* glsl */ `
     if (p.y >= uHor) {
       // The sky is ground, not light: night overhead, a deep cobalt lift toward the horizon.
       c = mix(cNight, cCobalt, 0.62 * pow(1.0 - hy, 2.2));
+      vec3 g = c;
       // The moon's halo is the sky's one light: fine dots, dense by the moon, thinning out.
       float halo = exp(-max(rm - 1.0, 0.0) * 2.4) * smoothstep(3.0, 1.7, rm);
       vec3 hc = mix(MOON_PALE, mix(cPink, cOrange, 0.4), smoothstep(0.0, 1.4, rm - 1.0));
@@ -151,6 +152,8 @@ const SKY_FRAG = /* glsl */ `
         m *= 0.45 + 0.55 * uLift;
         c = mix(c, m, smoothstep(uMR + 0.8, uMR - 0.8, length(dm)));
       }
+      // Under the text the art fades to the sky it sits on.
+      c = mix(c, g, textMask());
       // The far headland, low on the left.
       float hx = p.x / uRes.x;
       float top = uHor + (26.0 * fbm(vec2(p.x / (160.0 * S), 2.0)) * max(0.0, 1.0 - hx / 0.47) + 4.0) * S;
@@ -197,33 +200,15 @@ const GLADE_VERT = /* glsl */ `
 `
 const GLADE_FRAG = /* glsl */ `
   precision highp float;
+  ${TEXT_MASK_GLSL}
   varying vec2 vUv;
   varying vec3 vCol;
   void main() {
     float e = smoothstep(1.0, 0.45, abs(vUv.x)) * smoothstep(1.0, 0.2, abs(vUv.y));
-    gl_FragColor = vec4(vCol * e, 1.0);
+    gl_FragColor = vec4(vCol * e * (1.0 - textMask()), 1.0);
   }
 `
 
-const COMP_FRAG = /* glsl */ `
-  precision highp float;
-  uniform sampler2D uTex; uniform vec2 uRes; uniform vec4 uRects[3]; uniform float uCaps[3]; uniform float uPR;
-  void main() {
-    vec2 px = gl_FragCoord.xy;
-    vec3 c = texture2D(uTex, px / uRes).rgb;
-    vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-    float L = dot(l, vec3(0.2126, 0.7152, 0.0722));
-    float k = 1.0;
-    for (int i = 0; i < 3; i++) {
-      vec4 r = uRects[i];
-      vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
-      float w = 1.0 - smoothstep(4.0 * uPR, 20.0 * uPR, length(q));
-      float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.4) : 1.0;
-      k = min(k, mix(1.0, ki, w));
-    }
-    gl_FragColor = vec4(c * k, 1.0);
-  }
-`
 const CLIP_VERT = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }'
 
 /** One full-screen triangle. */
@@ -256,7 +241,8 @@ const peak: SceneFactory = (ctx) => {
     uHor: { value: 0 },
     uMR: { value: 1 },
     uLift: { value: 0 },
-    uMoon: { value: new Vector2() }
+    uMoon: { value: new Vector2() },
+    ...ctx.textMask
   }
 
   const skyGeo = fullScreen()
@@ -308,44 +294,15 @@ const peak: SceneFactory = (ctx) => {
   scene.add(sky, glade)
   const camera = new OrthographicCamera()
 
-  // ---- composite: the art, capped right under each text line
-  const rt = new WebGLRenderTarget(1, 1, { depthBuffer: false })
-  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
-  const caps = [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)]
-  const compGeo = fullScreen()
-  const compMat = new ShaderMaterial({
-    uniforms: {
-      uTex: { value: rt.texture },
-      uRes: { value: new Vector2() },
-      uRects: { value: rects },
-      uCaps: { value: caps },
-      uPR: { value: 1 }
-    },
-    vertexShader: CLIP_VERT,
-    fragmentShader: COMP_FRAG,
-    depthTest: false,
-    depthWrite: false
-  })
-  const comp = new Mesh(compGeo, compMat)
-  comp.frustumCulled = false
-  const compScene = new Scene()
-  compScene.add(comp)
-
   const layout = (): void => {
     const w = Math.round(width * pr())
     const h = Math.round(height * pr())
-    rt.setSize(w, h)
     shared.uRes.value.set(w, h)
     shared.uS.value = h / 900
     shared.uHor.value = 0.25 * h
     shared.uMR.value = 0.135 * h
-    compMat.uniforms.uRes.value.set(w, h)
-    compMat.uniforms.uPR.value = pr()
   }
   layout()
-
-  // The text's own extent, so only the light right under the words is capped.
-  const measure = (): void => placeRects(renderer, width, height, lineRects(), rects)
 
   /** How far risen, 0 (only the crown above the water) to 1 (the hold), from the scene clock. */
   const riseAt = (ms: number): number => {
@@ -365,12 +322,7 @@ const peak: SceneFactory = (ctx) => {
     shared.uMoon.value.set(0.78 * w, hor + mr * (-0.72 + 0.85 * rise + hold))
     shared.uLift.value = 0.35 + 0.65 * rise
     shared.uT.value = t / 1000
-    measure()
-    const prev = renderer.getRenderTarget()
-    renderer.setRenderTarget(rt)
     renderer.render(scene, camera)
-    renderer.setRenderTarget(prev)
-    renderer.render(compScene, camera)
   }
 
   return {
@@ -398,9 +350,6 @@ const peak: SceneFactory = (ctx) => {
       skyMat.dispose()
       gladeGeo.dispose()
       gladeMat.dispose()
-      compGeo.dispose()
-      compMat.dispose()
-      rt.dispose()
     }
   }
 }

@@ -51,8 +51,8 @@
  * and detailed, and the cells shrink toward the far end. Depth fog takes the
  * light away as they do, and a cell too small to draw is not drawn: **the far
  * end is the deep dark at the vanishing point.** The vanishing point sits right
- * of the text column, so the left wall runs behind the words and the cap below
- * dims it there.
+ * of the text column, so the left wall runs behind the words and fades out
+ * round the letters there.
  *
  * ### Strands, not glow
  *
@@ -88,10 +88,10 @@ import {
   PlaneGeometry,
   Scene,
   ShaderMaterial,
-  Vector2,
-  Vector4
+  Vector2
 } from 'three'
-import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
+import { display } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import { warmUp } from '../sceneKitA'
 import { yearlyHours } from '@shared/wrapped'
 import { fallPhase, yearShares } from '@shared/wrappedScenes/years'
@@ -157,16 +157,6 @@ const NOW_DEPTH = 1.2
 /** Colour samples down the shaft, one a cell from one cell outside the near wall. */
 const DEPTH_SAMPLES = 12
 /**
- * How far under `capFor`'s own cap this scene holds its light behind a line.
- * A shaft fills the frame, so the cap is reached on real pixels rather than
- * never, and capped exactly at `capFor` the story check read 4.36:1 on 0.9% of
- * the headline's glyphs: the shader's single power-law scale is a touch
- * optimistic for a saturated colour, whose weak channel falls into sRGB's
- * linear toe and darkens less than the scale says.
- */
-const CAP_MARGIN = 0.72
-
-/**
  * Two colours mixed in the display values a render target holds, which is
  * where a painter's intuition about mixing is right. A linear mix of the same
  * two is far paler.
@@ -209,9 +199,8 @@ uniform float uIter;
 uniform float uFray;
 /** The year's colour down the shaft, one sample a cell of depth. */
 uniform vec3 cDepth[${DEPTH_SAMPLES}];
-uniform vec4 uRects[3];
-uniform float uCaps[3];
 uniform vec3 cNight;
+${TEXT_MASK_GLSL}
 
 const float CELL = ${f4(CELL)};
 const float SPAN = ${f4(SPAN)};
@@ -296,24 +285,8 @@ void main() {
     float glint = 0.24 * exp(-dPx / (1.4 * uPR));
     light += (core + glint) * uAmp[l];
   }
-  col += hue * light * vis;
-
-  /*
-   * The safety net under the type: only this scene's own light, only right
-   * under the words, never a plate. The left wall runs behind the text, so
-   * here a strand dims as it passes behind a letter.
-   */
-  vec3 lsp = mix(col / 12.92, pow((col + 0.055) / 1.055, vec3(2.4)), step(0.04045, col));
-  float L = dot(lsp, vec3(0.2126, 0.7152, 0.0722));
-  float k = 1.0;
-  for (int i = 0; i < 3; i++) {
-    vec4 rc = uRects[i];
-    vec2 g = max(max(rc.xy - px, px - rc.zw), 0.0);
-    float near = 1.0 - smoothstep(4.0 * uPR, 20.0 * uPR, length(g));
-    float ki = L > uCaps[i] ? pow(uCaps[i] / L, 1.0 / 2.4) : 1.0;
-    k = min(k, mix(1.0, ki, near));
-  }
-  col *= k;
+  /* Under the text the light fades to the night in the shape of the letters. */
+  col += hue * light * vis * (1.0 - textMask());
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -375,13 +348,8 @@ export default function years(ctx: SceneContext): WrappedScene {
     uIter: { value: ITER_OPEN },
     uFray: { value: 0 },
     cDepth: { value: Array.from({ length: DEPTH_SAMPLES }, () => new Color()) },
-    uRects: { value: TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
-    uCaps: {
-      value: [capFor(palette.headline, 1), capFor(palette.text, 1), capFor(palette.text, 0.75)].map(
-        (c) => c * CAP_MARGIN
-      )
-    },
-    cNight: { value: display(palette.background) }
+    cNight: { value: display(palette.background) },
+    ...ctx.textMask
   }
 
   const material = new ShaderMaterial({
@@ -425,7 +393,6 @@ export default function years(ctx: SceneContext): WrappedScene {
   const draw = (t: number, fall: number): void => {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
-    placeRects(renderer, width, height, lineRects(), uniforms.uRects.value)
 
     for (let l = 0; l < LAYERS; l++) {
       const { phase } = fallPhase(fall * RATE[l], shares, TRAVERSE_MS, PERIOD_MS)

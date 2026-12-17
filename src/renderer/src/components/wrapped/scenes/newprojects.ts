@@ -17,9 +17,8 @@
  *
  * The hero lanterns' motion is computed on the CPU (at most forty) and handed
  * to all three shaders as uniforms, so the dust round a lantern cannot drift
- * away from it. Behind each line of the slide's text, every fragment's
- * luminance is capped at what 4.5:1 allows, measured on the text's own extent,
- * so nothing but the light directly under the words is touched.
+ * away from it. Under the slide's text the lanterns and dust fade to the night
+ * in the shape of the letters (`textMask()`); nothing is laid over the words.
  */
 import {
   BufferAttribute,
@@ -39,7 +38,8 @@ import {
   Vector4
 } from 'three'
 import { hazeBand, lanternLayout, MAX_LANTERNS, type Lantern } from '@shared/wrappedScenes/lanterns'
-import { TEXT_LINES, capFor, display, lineRects, placeRects } from '../contrast'
+import { display } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import { rng } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 
@@ -65,18 +65,6 @@ const LABEL_PX = 15
 const LABEL_LINE = 21
 /** When the labels begin to fade in, in s: after every transition has finished. */
 const LABEL_AT = 2
-const SELECTORS = TEXT_LINES
-/*
- * How the budget under a line of text is split between the three things that
- * write there. The night itself is one of them: #0b0c10 is 0.19 of the grey
- * the orange headline can sit on, and it is under every lantern edge and
- * every mote, so it gets its share before the art does.
- */
-const LANTERN_SHARE = '0.66'
-const DUST_SHARE = '0.15'
-/** Back, the count and Next sit over the warmest, densest haze, so they are capped too. */
-const FOOT = '.wrapped__foot > *'
-const CAPPED = SELECTORS.length + 3
 
 const COMMON = /* glsl */ `
   uniform float uT, uPR, uScale, uN;
@@ -86,32 +74,6 @@ const COMMON = /* glsl */ `
   uniform float uLabelW[${MAX_LANTERNS}];
   uniform vec3 uHues[3];
   uniform vec3 uLight, uCobalt;
-`
-const CAP = /* glsl */ `
-  uniform vec4 uRects[${SELECTORS.length + 3}]; uniform float uCaps[${SELECTORS.length + 3}];
-  /*
-   * This pass's share is its slice of the budget **in output space**, where the
-   * passes actually add up - not a fraction of the cap's luminance. The two
-   * are not the same thing and the difference was the failure: the lanterns
-   * held a luminance of cap and the haze half of it, which sums to 0.37 of
-   * full white and reads as 0.107 luminance, three times the cap, because
-   * luminance is a 2.2 power of what the passes sum. A pass held to cap times
-   * share to the 2.2 writes that share of the cap's own grey, so the shares
-   * add to one and the sum lands on the cap.
-   */
-  vec3 capText(vec3 c, float share){
-    float L = dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
-    float k = 1.0;
-    for (int i = 0; i < ${SELECTORS.length + 3}; i++) {
-      vec4 r = uRects[i];
-      vec2 q = max(max(r.xy - gl_FragCoord.xy, gl_FragCoord.xy - r.zw), 0.0);
-      float w = 1.0 - smoothstep(3.0 * uPR, 18.0 * uPR, length(q));
-      float cap = uCaps[i] * pow(share, 2.2);
-      float ki = L > cap ? pow(cap / L, 1.0 / 2.2) : 1.0;
-      k = min(k, mix(1.0, ki, w));
-    }
-    return c * k;
-  }
 `
 const NOISE = /* glsl */ `
   float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -156,7 +118,7 @@ const LANTERN_VERT = /* glsl */ `
 
 const LANTERN_FRAG = /* glsl */ `
   ${COMMON}
-  ${CAP}
+  ${TEXT_MASK_GLSL}
   ${NOISE}
   varying vec2 vBody, vQuad; varying float vHpx; varying vec3 vHue; varying float vSeed, vFlick, vSpin, vDepth, vElev, vAlpha, vSmall;
   void main(){
@@ -226,7 +188,7 @@ const LANTERN_FRAG = /* glsl */ `
     halo *= (1.0 - smoothstep(0.55, 1.0, abs(vQuad.x))) * (1.0 - smoothstep(0.55, 1.0, abs(vQuad.y)));
     float fade = mix(1.0, 0.42, vDepth) * vAlpha;
     vec3 rgb = (col * cov + halo * vFlick * (1.0 - cov)) * fade;
-    gl_FragColor = vec4(capText(rgb, ${LANTERN_SHARE}), cov * vAlpha * 0.96);
+    gl_FragColor = vec4(rgb, cov * vAlpha * 0.96) * (1.0 - textMask());
   }
 `
 
@@ -287,12 +249,12 @@ const DUST_VERT = /* glsl */ `
 
 const DUST_FRAG = /* glsl */ `
   ${COMMON}
-  ${CAP}
+  ${TEXT_MASK_GLSL}
   varying vec3 vCol;
   void main(){
     float a = 1.0 - smoothstep(0.25, 1.0, length(gl_PointCoord * 2.0 - 1.0));
     if (a < 0.003) discard;
-    gl_FragColor = vec4(capText(vCol * a, ${DUST_SHARE}), 1.0);
+    gl_FragColor = vec4(vCol * a * (1.0 - textMask()), 1.0);
   }
 `
 
@@ -318,16 +280,6 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   // ---- uniforms shared by every material
   const hero = Array.from({ length: MAX_LANTERNS }, () => new Vector4(-1e4, -1e4, 1, 0))
   const heroB = Array.from({ length: MAX_LANTERNS }, () => new Vector4(0, 0, 1, 0))
-  const rects = Array.from({ length: CAPPED }, () => new Vector4(-1e4, -1e4, -1e4, -1e4))
-  const foot = capFor(palette.text, 0.6)
-  const caps = [
-    capFor(palette.headline, 1),
-    capFor(palette.text, 1),
-    capFor(palette.text, 0.75),
-    foot,
-    foot,
-    foot
-  ]
   const size = new Vector2(width, height)
   /** Each hero's label width in px, 0 for none: the haze thins under it. */
   const labelW = new Array<number>(MAX_LANTERNS).fill(0)
@@ -343,8 +295,7 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
     uHues: { value: [display(hues.orange), display(hues.yellow), display(hues.pink)] },
     uLight: { value: display(hues.light) },
     uCobalt: { value: display(hues.cobalt) },
-    uRects: { value: rects },
-    uCaps: { value: caps }
+    ...ctx.textMask
   }
 
   // ---- per-hero motion constants
@@ -555,13 +506,6 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
   scene.add(sky, haze, lMesh)
   const camera = new OrthographicCamera(0, width, height, 0, -1, 1)
 
-  // ---- the text's own extent, so only the light right under the words is capped
-  const measure = (): void => {
-    const feet = document.querySelectorAll(FOOT)
-    const foot = [0, 1, 2].map((k) => feet[k]?.getBoundingClientRect() ?? null)
-    placeRects(renderer, width, height, [...lineRects(), ...foot], rects)
-  }
-
   /** Set by still(): everything at rest at once. */
   let settled = false
   /** When skipIntro was asked, in s; the intro then eases out over SKIP_S. */
@@ -603,7 +547,6 @@ export default function newProjects(ctx: SceneContext): WrappedScene {
         Math.min(1, prog / 0.25)
       )
     })
-    measure()
     renderer.render(scene, camera)
     // A skip eases the labels in from when it was asked, never before LABEL_AT.
     const from = skipAt < 0 ? LABEL_AT : Math.max(LABEL_AT, skipAt)

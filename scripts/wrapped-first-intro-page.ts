@@ -9,7 +9,7 @@
  * shoot harness waits for a dashboard to settle, by which time `first`'s clock
  * reads about 16 s and every intro frame is long gone.
  */
-import { Color, NoToneMapping, WebGLRenderer } from 'three'
+import { Color, DataTexture, NoToneMapping, Vector2, WebGLRenderer } from 'three'
 import { PALETTE, slideLook } from '../src/shared/wrappedPalette'
 import first from '../src/renderer/src/components/wrapped/scenes/first'
 import type { SceneContext } from '../src/renderer/src/components/wrapped/scene'
@@ -47,7 +47,14 @@ const scene = first({
   textBox: { left: 0.04, top: 0.27, right: 0.66, bottom: 0.71 },
   rows: [],
   allRows: [],
-  year: 2026
+  year: 2026,
+  // An empty letter mask: these frames are the intro, before any text is shown.
+  textMask: {
+    uTextMask: {
+      value: Object.assign(new DataTexture(new Uint8Array(4), 1, 1), { needsUpdate: true })
+    },
+    uTextMaskSize: { value: new Vector2(1, 1) }
+  }
 } as unknown as SceneContext)
 
 declare global {
