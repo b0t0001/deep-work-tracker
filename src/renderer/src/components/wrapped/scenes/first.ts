@@ -53,9 +53,9 @@ import type { SceneContext, WrappedScene } from '../scene'
  * numbers are read back out of the story check rather than reasoned about -
  * see `cap`.
  */
-const STACK = 4
+const STACK = 6
 /** What that core piles up to out of the shader, which the multiply divides. */
-const PILE = 1.35
+const PILE = 2.2
 
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
 const INTRO = 3.5
