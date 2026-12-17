@@ -16,7 +16,7 @@
 - The halo hugs the words: a short line clears only around its letters. It is 1 out to at least 2 device px beyond every glyph edge, including the 13 px detail line.
 - Ground = night, paper, the pond's white water, the blossom sky. Art = strands, sparks, stars, ink, blossoms, wood, petals, bars, **and the closing aurora**. Where a shader computes ground and art together, split them so art fades to the exact ground at that pixel; fading to a constant over a non-flat ground is not acceptable.
 - The blossom walk loses its sky lift (`#8cbaef`), its `QUIET` wood fade and its blossom/leaf lightening entirely.
-- The mask follows the text's entrance: while any text line has a running animation it is redrawn every frame, each line's halo scaled by that line's computed opacity (times ancestor opacity); otherwise it updates only on text show, resize and slide change. While no text is shown the mask is empty.
+- The mask follows the text's entrance: while any text line has a running animation it is redrawn every frame, each line's halo scaled by that line's computed opacity (times ancestor opacity) divided by its resting opacity, so a settled line's halo is 1; otherwise it updates only on text show, resize and slide change. While no text is shown the mask is empty.
 - Every text line holds **4.5:1** on the story check's `glyph` figure, animated and `--reduced-motion`, at 1150x700, 1900x1000 and 2560x1440. `glyph` stays the only enforced figure.
 - One WebGL context. `frame()` allocates nothing. The mask's canvas and texture are made once per story and freed on close (`canvas.width = 0`, `texture.dispose()`).
 - The reduced-motion still waits two animation frames for the text, and is redrawn once the mask is first ready.
