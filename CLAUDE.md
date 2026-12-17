@@ -1250,8 +1250,8 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
     fade, so the art steps back behind the words rather than vanishing.
     `STRENGTH` in `textMask.ts` gives each slide the lowest of 0.45 / 0.6 /
     0.75 / 0.9 / 1 that holds 4.5:1 in the story check, animated and reduced
-    (bigday and closing 0.45; peak, streak, timer 0.6; most 0.75; hours and
-    years 0.9; course and first 1). A new slide defaults to 1 - measure it,
+    (bigday, closing and first 0.45; peak, streak, timer 0.6; most 0.75; hours and
+    years 0.9; course 1). A new slide defaults to 1 - measure it,
     then lower it.
 - **Visuals take most of the screen.** `TEXT_BOX` in `Wrapped.tsx` is sized
   for the widest headline any slide can have and is only a layout hint for
@@ -1366,7 +1366,13 @@ ground, cobalt headline, white water in perspective, ink ripples and specks:
 eleven small drops, then January as one big drop with a crater, a
 quarter-strength shake and a front that erases the smaller ripples it passes
 and shoves the specks, then drizzle with no lull and a big drop every 6-9 s.
-It shows no data. One full-screen draw; cheap by three rules the user gave -
+On 12/17 it became a marsh (*"make this look more like a swamp/marsh. add some
+grass"*): forty ink reed clumps on the water plane, some with cattails, each
+with a faint reflection broken into dashes, and a line of grass in uneven
+clumps along the far shore. A clump near the words dims as one piece rather
+than being cut by the mask; `first` does the same with whole firework shells
+(*"tf is this"* - a mask box truncating bursts reads as a hole). It shows no
+data. One full-screen draw; cheap by three rules the user gave -
 dead drops culled on the CPU, the height gradient analytic per drop in one
 pass, and a drop skipped per pixel outside its ring band. The schedule, cull
 and packing are pure in `shared/wrappedScenes/month.ts`, pinned by

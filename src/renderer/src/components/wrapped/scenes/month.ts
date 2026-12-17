@@ -22,7 +22,7 @@
  * the footer controls) the ripples, rain and specks fade to the water's own
  * ground at that pixel - no plate, the art itself goes quiet under the words.
  */
-import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2 } from 'three'
+import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2, Vector4 } from 'three'
 import {
   N,
   FRONTS,
@@ -43,6 +43,10 @@ const SKIP_EASE_MS = 350
 /** Past this the shader is linked whether `warmUp` has said so or not. */
 const COMPILE_DEADLINE_MS = 700
 const SEED = 0x50d
+/** Reed clumps in the water: a marsh, not an open pond. */
+const REEDS = 40
+/** Horizon height in screen heights, as in the shader's HOR. */
+const HOR = 0.28
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
 const easeOut = (x: number): number => 1 - Math.pow(1 - clamp01(x), 3)
@@ -60,6 +64,7 @@ uniform vec2 uRes;uniform float uT;uniform float uZoom;
 uniform vec4 uD[${N}];uniform vec4 uP[${N}];uniform int uN;
 uniform vec4 uB[${FRONTS}];uniform int uNB;uniform vec2 uShake;
 uniform vec4 uE[${N}];uniform vec4 uF[${FRONTS}];uniform float uFL[${FRONTS}];uniform int uNF;
+uniform vec4 uR[${REEDS}];
 ${TEXT_MASK_GLSL}
 vec2 shove(vec2 q){
   vec2 d=vec2(0.);
@@ -113,10 +118,75 @@ vec2 debris(vec2 q,vec2 gr){
   }
   return vec2(a,0.);
 }
+// Reed clumps standing in the water: ink blades, a cattail on some, and a
+// faint broken reflection under each. A clump is a point on the water plane
+// (q), so it rides the opening zoom with the pond.
+float blade(float d,float ww,float px){
+  // a tapering stroke, antialiased down to a hairline tip
+  return min(1.,2.*ww/px)*clamp((max(ww,0.5*px)-d)/px+0.5,0.,1.);
+}
+float reeds(vec2 p){
+  float a=0.,px=1./uRes.y;
+  for(int i=0;i<${REEDS};i++){
+    vec4 r=uR[i];
+    float sy=1.1*uZoom/r.y;
+    vec2 b=vec2(r.x*sy/(0.6875*uZoom),HOR-sy);
+    float h=sy*r.w;
+    if(p.y>b.y+h*1.05||p.y<b.y-h*0.6||abs(p.x-b.x)>h*0.9)continue;
+    float w=0.011*h;
+    // a clump near the words steps back as one piece rather than being cut
+    vec2 m0=(b+vec2(0.,h*0.5))*uRes.y/uRes+0.5,m1=(b+vec2(0.,h))*uRes.y/uRes+0.5;
+    float quiet=1.-0.85*max(texture2D(uTextMask,m0).a,texture2D(uTextMask,m1).a);
+    float ca=0.;
+    for(int j=0;j<9;j++){
+      float fj=float(j);
+      float hj=h*(0.45+0.55*hash(vec2(r.z,fj)));
+      float ox=(hash(vec2(fj,r.z))-0.5)*0.22*h;
+      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*1.3+0.025*sin(uT*0.5+r.z*6.+fj);
+      float t=(p.y-b.y)/hj;
+      if(t>=0.&&t<=1.){
+        float x=b.x+ox+lean*hj*t*t*0.6;
+        ca=max(ca,blade(abs(p.x-x),w*(1.-t),px));
+      }else if(t<0.&&t>-0.6){
+        // the reflection, broken into the same horizontal dashes as the water
+        float tt=-t;
+        float x=b.x+ox+lean*hj*tt*tt*0.6+sin(p.y*140.+uT*1.3+r.z)*1.2*w;
+        float dash=step(0.35,hash(vec2(floor(p.y/(2.5*px)),r.z+fj)));
+        ca=max(ca,0.28*(1.-tt/0.6)*dash*blade(abs(p.x-x),w*(1.-tt),px));
+      }
+      if(j==0&&hash(vec2(r.z,9.))>0.45){
+        vec2 c=vec2(b.x+ox+lean*hj*0.43,b.y+hj*0.84);
+        vec2 o=(p-c)/vec2(w*1.5+0.6*px,hj*0.085);
+        ca=max(ca,smoothstep(1.,0.55,dot(o,o)));
+      }
+    }
+    a=max(a,ca*quiet);
+  }
+  return a;
+}
+// The far shore: grass on the horizon in uneven clumps with gaps between,
+// tapering spikes that lean, and a faint broken reflection under the line.
+float shore(vec2 p){
+  float px=1./uRes.y,y=abs(p.y-HOR);
+  float c=p.x*230.,id=floor(c);
+  float clump=0.5+0.3*sin(id*0.041)+0.25*sin(id*0.117+1.)+0.2*sin(id*0.29+4.);
+  float tall=(0.003+0.02*smoothstep(0.35,1.1,clump))*(0.4+0.6*hash(vec2(id,1.)));
+  if(clump<0.32||hash(vec2(id,5.))<0.25)return 0.;
+  if(p.y<HOR){tall*=0.45;if(hash(vec2(floor(y/(2.*px)),id))<0.4)return 0.;}
+  if(y>tall)return 0.;
+  float k=y/tall;
+  float tip=(fract(c)-0.5-(hash(vec2(id,2.))-0.5)*1.6*k*k)/230.;
+  return blade(abs(tip),0.55*(1.-k)/230.,px)*(p.y<HOR?0.35:1.);
+}
 void main(){
   vec2 p=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
   p+=uShake;
-  if(p.y>HOR-0.002){gl_FragColor=vec4(1.);return;}
+  const vec3 FAR=vec3(0.55,0.56,0.58);
+  if(p.y>HOR-0.002){
+    vec3 c=mix(vec3(1.),FAR,shore(p));
+    gl_FragColor=vec4(mix(c,vec3(1.),textMask()),1.);
+    return;
+  }
   vec2 q=toQ(p);
   vec2 gr=grad(q);
   vec3 n=normalize(vec3(-gr,1.));
@@ -140,6 +210,8 @@ void main(){
   vec3 ground=smoothstep(vec3(0.10),vec3(0.90),mix(PAPER,vec3(1.),haze));
   // specks: ink, drawn after the tone crush, faded by the same haze
   col=mix(col,INK,db.x*(1.-haze));
+  col=mix(col,INK,reeds(p)*(1.-haze*0.6));
+  col=mix(col,FAR,shore(p));
   col=mix(col,ground,textMask());
   gl_FragColor=vec4(clamp(col,0.,1.),1.);
 }
@@ -164,6 +236,7 @@ const month: SceneFactory = (ctx) => {
     uF: { value: out.f },
     uFL: { value: out.fl },
     uNF: { value: 0 },
+    uR: { value: Array.from({ length: REEDS }, () => new Vector4()) },
     ...ctx.textMask
   }
   const geo = new PlaneGeometry(2, 2)
@@ -197,6 +270,23 @@ const month: SceneFactory = (ctx) => {
     return { pond: newPond(rand, width / height), rand }
   }
   let live = fresh()
+
+  // Clumps placed on screen at the settled zoom, most of them small and far,
+  // the few near ones out at the sides, then stored on the water plane.
+  const placeReeds = (): void => {
+    const rand = rng(SEED * 7 + ctx.year)
+    const half = width / height / 2
+    uniforms.uR.value.forEach((v) => {
+      const u = rand()
+      const y = HOR - 0.03 - 0.72 * u * u
+      const near = y < -0.15
+      let x = (rand() * 2 - 1) * half * 1.05
+      if (near) x = Math.sign(x || 1) * half * (0.55 + 0.5 * rand())
+      const sy = HOR - y
+      v.set((x * 0.6875) / sy, 1.1 / sy, rand() * 100, 0.38 + 0.4 * rand())
+    })
+  }
+  placeReeds()
 
   const draw = (ms: number, state: { pond: Pond; rand: () => number }): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
@@ -238,6 +328,7 @@ const month: SceneFactory = (ctx) => {
       width = Math.max(1, w)
       height = Math.max(1, h)
       layout()
+      placeReeds()
     },
     dispose: () => {
       geo.dispose()
