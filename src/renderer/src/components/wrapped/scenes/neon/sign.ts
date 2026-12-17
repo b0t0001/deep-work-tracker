@@ -87,7 +87,9 @@ export interface Sign {
     width: number,
     height: number
   ): void
-  /** The font arrived: redraw at the next `draw`. */
+  /** Where the last letter's right edge falls across the canvas, 0 to 1 (the quad's u). */
+  readonly uEnd: number
+  /** The font arrived: re-measure, and redraw at the next `draw`. */
   invalidate(): void
   dispose(): void
 }
@@ -128,15 +130,26 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
   let from: number[] | null = null
   let lit = 0
 
+  let scale = 1
+  let xs: number[] = []
+  let uEnd = 0.8
+  const measure = (): void => {
+    if (g === null) return
+    g.font = `800 ${FS}px Archivo, system-ui, sans-serif`
+    // Laid out over every character, spaces included, so `1,020 h` keeps its space.
+    const widths = text.split('').map((c) => g.measureText(c).width)
+    ;({ scale, xs } = signLayout(widths, FS * 0.06, maxWidth))
+    const n = widths.length - 1
+    uEnd = n < 0 ? 0 : Math.min(1, (MARGIN + xs[n] + (widths[n] * scale) / 2) / OW)
+  }
+  measure()
+
   const paint = (): void => {
     if (g === null) return
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.clearRect(0, 0, OW, OH)
     g.font = `800 ${FS}px Archivo, system-ui, sans-serif`
     g.textAlign = 'center'
-    // Laid out over every character, spaces included, so `1,020 h` keeps its space.
-    const widths = text.split('').map((c) => g.measureText(c).width)
-    const { scale, xs } = signLayout(widths, FS * 0.06, maxWidth)
     const at = (i: number): void => {
       g.setTransform(scale, 0, 0, scale * STRETCH, MARGIN + xs[glyphAt[i]], OB)
     }
@@ -183,6 +196,9 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
     get lit() {
       return lit
     },
+    get uEnd() {
+      return uEnd
+    },
     draw(tSec: number, skipMs: number | null): boolean {
       // R2: a skip eases each letter up from the value it had when the skip came.
       if (skipMs !== null && from === null) from = last.map((v) => Math.max(0, v))
@@ -228,6 +244,7 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
       aq.needsUpdate = true
     },
     invalidate() {
+      measure()
       last.fill(-1)
     },
     dispose() {

@@ -358,6 +358,10 @@ void main() {
 `
 
 const clampPx = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+const smoothRange = (a: number, b: number, x: number): number => {
+  const t = clampPx(0, (x - a) / (b - a), 1)
+  return t * t * (3 - 2 * t)
+}
 
 export default function closing(ctx: SceneContext): WrappedScene {
   const { renderer, palette, slide } = ctx
@@ -453,8 +457,13 @@ export default function closing(ctx: SceneContext): WrappedScene {
     const left = clampPx(28, 0.06 * width, 120)
     const foot = 37 + clampPx(16, 0.03 * height, 32)
     const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
-    let y = (17 + height - foot) / 2 - block / 2
-    let foot0 = y
+    // BASE's centred block, which the mountain is still shaped from (R17: the aurora as it was).
+    const centredTop = (17 + height - foot) / 2 - block / 2
+    // On this slide the block sits low instead (`.wrapped__slide--low`: flex-end, 6vh above the
+    // footer), so the sign has the mountain's body between the crest and the caption.
+    let y = height - foot - 0.06 * height - block
+    let textEnd = left
+    let captionTop = height
     lines.forEach(([text, weight, size, track, lh, margin], i) => {
       y += margin
       let w = 0.6 * size * text.length
@@ -468,29 +477,47 @@ export default function closing(ctx: SceneContext): WrappedScene {
       const pad = i === 0 ? 0.1 * size : 0.05 * size
       if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
       else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
-      if (i === 0) foot0 = y + box
+      textEnd = Math.max(textEnd, left + w)
+      if (i === 1) captionTop = y - pad
       y += box
     })
+    // The mountain exactly as at BASE, from the centred headline.
+    const top = centredTop - 0.1 * lines[0][2] - uniforms.uSoft.value
+    const peakY = clampPx(0.1 * height, top - 0.05 * height, 0.3 * height)
+    const peakX = clampPx(0.35, textEnd / width + 0.04, 0.7)
+    uniforms.uPeak.value.set(peakX, peakY, peakY + 0.07 * height)
+    /** The crest without its noise, as `crestSmooth` in the shader. */
+    const crest = (x: number): number => {
+      const u = x / width
+      const s1 = smoothRange(-0.1, peakX, u)
+      const fall = smoothRange(peakX, 1.1, u)
+      const c = peakY + 0.07 * height * (1 - s1)
+      return c + (0.72 * height - peakY) * fall * (0.7 + 0.3 * fall)
+    }
     /*
-     * The sign, at the mockup's proportions (R16): from 0.035 W to about 0.85 W, its scale the
-     * mockup's (span / 1300 px), receding up the slope. It grows up from the headline's foot, raised
-     * by a comma's descent so nothing of it reaches the caption; on a window too short for that
-     * scale it is shrunk vertically to leave the crest room above it.
+     * The sign at the mockup's proportions (R16, R17): 0.035 W to 0.85 W, its foot at 0.72 H rising
+     * 0.144 H to the right, its scale span / 1300 px. The foot is lifted if a comma's descent would
+     * reach the caption; the scale is shrunk wherever a letter's top would pass the crest (with room
+     * for the crest's noise), never the crest raised.
      */
     const x0 = 0.035 * width
     const span = 0.81 * width
-    const roof = 0.2 * height
-    const m = Math.max(0.1, Math.min(span / 1300, (foot0 - roof) / (SIGN_RISE + SIGN_DROP)))
-    const base = foot0 - SIGN_DROP * m
-    sign.place(x0, base, span, base - 0.1 * span, m, width, height)
+    const m0 = span / 1300
+    const base = Math.min(0.722 * height, captionTop - SIGN_DROP * m0 - 8)
+    const y1 = base - 0.144 * height
+    const clear = 0.035 * height
+    let m = m0
+    for (let k = 0; k <= 12; k++) {
+      const u = (sign.uEnd * k) / 12
+      const x = x0 + (span * u * 2) / (1 + u)
+      const footAt = base + ((y1 - base) * (x - x0)) / span
+      m = Math.min(m, ((footAt - crest(x) - clear) * (1 + u)) / SIGN_RISE)
+    }
+    m = Math.max(0.05 * m0, m)
+    sign.place(x0, base, span, y1, m, width, height)
     // The spill's centre is lifted into the sign and falls off squared, so little of it reaches the
     // caption, where the line mask would otherwise show its box as a darker patch.
     uniforms.uSpill.value.set(x0 + 0.495 * span, base - 150 * m, 650 * m)
-    // The mountain is shaped round the sign, so the sign stands on the hill: the crest clears the
-    // sign's near top, and the shoulder sits far enough right that the fall clears its far end.
-    const top = Math.min(base - SIGN_RISE * m, uniforms.uLine.value[0].y - uniforms.uSoft.value)
-    const peakY = clampPx(0.08 * height, top - 0.09 * height, 0.3 * height)
-    uniforms.uPeak.value.set(0.75, peakY, peakY + 0.07 * height)
     // The headline is transparent (the sign is drawn instead), so there is no line there to quiet.
     uniforms.uLine.value[0].set(-1e4, -1e4, -1e4, -1e4)
   }
@@ -500,8 +527,8 @@ export default function closing(ctx: SceneContext): WrappedScene {
   Promise.all([document.fonts?.load('900 18px Archivo'), document.fonts?.load('800 300px Archivo')])
     .then(() => {
       if (!alive) return
-      layout()
       sign.invalidate()
+      layout()
       ctx.redraw?.()
     })
     .catch(() => {})

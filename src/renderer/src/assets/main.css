@@ -3669,6 +3669,12 @@ select:focus-visible {
   animation: wrapped-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* The closing slide's text sits low, under the neon sign on the hill; `closing.ts` mirrors this. */
+.wrapped__slide--low {
+  align-self: flex-end;
+  margin-bottom: 6vh;
+}
+
 /* The closing total is drawn by the scene as a neon sign; the text stays laid out and readable to assistive tech. */
 .wrapped__headline--sign {
   color: transparent !important;
