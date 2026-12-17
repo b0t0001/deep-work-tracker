@@ -33,6 +33,20 @@ export const OB = 500
 const FS = 300
 const STRETCH = 1.4
 const MARGIN = 56
+/** Canvas px from the baseline to the top of a lit letter's art (cap height x 1.4, plus the sides), and below it to a comma's foot and glow. */
+export const SIGN_RISE = 330
+export const SIGN_DROP = 110
+/** Tube glow layers: [blur, alpha]. */
+const GLOW: readonly (readonly [number, number])[] = [
+  [60, 0.55],
+  [22, 0.9],
+  [8, 1]
+]
+/** The 26 side steps' colours, back (d = 26) to front (d = 1); index d - 1. */
+const SIDES = Array.from({ length: 26 }, (_, k) => {
+  const f = 1 - (k + 1) / 26
+  return `rgb(${(60 + 150 * f * f) | 0},${(12 + 30 * f * f) | 0},${(40 + 80 * f * f) | 0})`
+})
 /** How much smaller the far end is: 1/(1+K). */
 export const K = 1
 
@@ -134,8 +148,7 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
       g.globalAlpha = L
       g.shadowBlur = 0
       for (let d = 26; d >= 1; d--) {
-        const f = 1 - d / 26
-        g.fillStyle = `rgb(${(60 + 150 * f * f) | 0},${(12 + 30 * f * f) | 0},${(40 + 80 * f * f) | 0})`
+        g.fillStyle = SIDES[d - 1]
         g.fillText(ch, -d * 1.9, -d * 0.75)
       }
     })
@@ -151,11 +164,7 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
       g.shadowColor = '#ff3d8b'
       g.strokeStyle = '#ff4f96'
       g.lineWidth = FS * 0.05
-      for (const [b, a] of [
-        [60, 0.55],
-        [22, 0.9],
-        [8, 1]
-      ]) {
+      for (const [b, a] of GLOW) {
         g.shadowBlur = b * scale
         g.globalAlpha = a * L
         g.strokeText(ch, 0, 0)
@@ -202,7 +211,7 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
         p[i * 3 + 1] = 1 - (y / height) * 2
       }
       const far = m / (1 + K)
-      // Corners: near top, near bottom, far bottom, far top. v runs 0 at the canvas top.
+      // Corners: near top, near bottom, far bottom, far top. v is 1 at the canvas top (flipY).
       ndc(0, x0, y0 - OB * m)
       ndc(1, x0, y0 + (OH - OB) * m)
       ndc(2, x0 + span, y1 + (OH - OB) * far)
@@ -225,6 +234,7 @@ export function createSign(text: string, maxWidth = OW - MARGIN - 24): Sign {
       geometry.dispose()
       material.dispose()
       texture.dispose()
+      canvas.width = 0
     }
   }
 }

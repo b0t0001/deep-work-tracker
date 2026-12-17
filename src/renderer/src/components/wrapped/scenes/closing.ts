@@ -36,7 +36,7 @@ import {
 import { rng, warmUp } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
 import { signIntroMs } from '@shared/wrappedScenes/neon'
-import { createSign } from './neon/sign'
+import { createSign, SIGN_RISE, SIGN_DROP } from './neon/sign'
 
 const INTRO_MS = 3000
 const STILL_AT = INTRO_MS + 4000
@@ -344,11 +344,13 @@ void main() {
   // Dim only the scene's own light, in a tight soft margin round each line of type.
   float m = 1.0;
   for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(screen, uLine[i])));
-  light *= mix(mix(1.0, 0.03, uDim), 1.0, m);
+  float quiet = mix(mix(1.0, 0.03, uDim), 1.0, m);
+  light *= quiet;
 
   // Additive light, rolled off so dense rays saturate rather than clip.
   vec3 col = uNight + (1.0 - exp(-light * 1.25));
-  col += uPink * (0.12 * uSpillN * max(0.0, 1.0 - length(screen - uSpill.xy) / uSpill.z));
+  float spill = max(0.0, 1.0 - length(screen - uSpill.xy) / uSpill.z);
+  col += uPink * (quiet * 0.12 * uSpillN * spill * spill);
   // Film grain: a fixed speckle per device pixel.
   col += (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.012;
   gl_FragColor = vec4(col, 1.0);
@@ -452,7 +454,6 @@ export default function closing(ctx: SceneContext): WrappedScene {
     const foot = 37 + clampPx(16, 0.03 * height, 32)
     const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
     let y = (17 + height - foot) / 2 - block / 2
-    let textEnd = left
     let foot0 = y
     lines.forEach(([text, weight, size, track, lh, margin], i) => {
       y += margin
@@ -467,24 +468,31 @@ export default function closing(ctx: SceneContext): WrappedScene {
       const pad = i === 0 ? 0.1 * size : 0.05 * size
       if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
       else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
-      textEnd = Math.max(textEnd, left + w)
       if (i === 0) foot0 = y + box
       y += box
     })
-    // The text sits on the mountain: its shoulder clears the headline and runs just past the widest line.
-    const top = uniforms.uLine.value[0].y - uniforms.uSoft.value
-    const peakY = clampPx(0.1 * height, top - 0.05 * height, 0.3 * height)
-    uniforms.uPeak.value.set(
-      clampPx(0.35, textEnd / width + 0.04, 0.7),
-      peakY,
-      peakY + 0.07 * height
-    )
-    // The sign, placed as the mockup's warp: it stands at the headline's left and foot, runs up
-    // the slope to the mountain's shoulder, and its scale follows its span (the mockup's 1300 px).
-    const span = Math.max(0.2 * width, uniforms.uPeak.value.x * width - left)
-    const m = span / 1300
-    sign.place(left, foot0, span, foot0 - 0.1 * span, m, width, height)
-    uniforms.uSpill.value.set(left + 0.495 * span, foot0 - 30 * m, 650 * m)
+    /*
+     * The sign, at the mockup's proportions (R16): from 0.035 W to about 0.85 W, its scale the
+     * mockup's (span / 1300 px), receding up the slope. It grows up from the headline's foot, raised
+     * by a comma's descent so nothing of it reaches the caption; on a window too short for that
+     * scale it is shrunk vertically to leave the crest room above it.
+     */
+    const x0 = 0.035 * width
+    const span = 0.81 * width
+    const roof = 0.2 * height
+    const m = Math.max(0.1, Math.min(span / 1300, (foot0 - roof) / (SIGN_RISE + SIGN_DROP)))
+    const base = foot0 - SIGN_DROP * m
+    sign.place(x0, base, span, base - 0.1 * span, m, width, height)
+    // The spill's centre is lifted into the sign and falls off squared, so little of it reaches the
+    // caption, where the line mask would otherwise show its box as a darker patch.
+    uniforms.uSpill.value.set(x0 + 0.495 * span, base - 150 * m, 650 * m)
+    // The mountain is shaped round the sign, so the sign stands on the hill: the crest clears the
+    // sign's near top, and the shoulder sits far enough right that the fall clears its far end.
+    const top = Math.min(base - SIGN_RISE * m, uniforms.uLine.value[0].y - uniforms.uSoft.value)
+    const peakY = clampPx(0.08 * height, top - 0.09 * height, 0.3 * height)
+    uniforms.uPeak.value.set(0.75, peakY, peakY + 0.07 * height)
+    // The headline is transparent (the sign is drawn instead), so there is no line there to quiet.
+    uniforms.uLine.value[0].set(-1e4, -1e4, -1e4, -1e4)
   }
   layout()
 
