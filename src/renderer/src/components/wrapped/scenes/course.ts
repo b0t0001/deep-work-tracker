@@ -14,9 +14,10 @@
  *
  * Under the text the art fades out in the shape of the letters (`textMask()`,
  * the stage's letter mask): wood, blossoms and petals to transparent, and the
- * beams, rays, burst and warm gain to nothing. The sky is ground and is never
- * changed there, so nothing under the words differs from elsewhere but the art
- * thinning out round each glyph. Nothing is laid over text.
+ * beams, rays, burst and warm gain to nothing. The sky lifts to at least
+ * #8cbaef there (the user chose this faint pale patch, 12/16/2026: a solid
+ * canopy otherwise shows a sky-blue hole the shape of the box). Nothing is
+ * laid over text.
  *
  * The warm light is a gain, dst x (1 + k), not an additive glow: added light
  * washed the pinks toward white, while a gain warms what is there and keeps
@@ -73,6 +74,8 @@ void main(){ gl_Position = vec4(position.xy, 0., 1.); }
 
 // The mockup's createRadialGradient(S, 0, O, .85W): circles slide from S to O while growing.
 const SKY_FRAG = /* glsl */ `
+${TEXT_MASK_GLSL}
+uniform vec3 uLift;
 uniform vec2 uRes;uniform vec2 uS;uniform vec2 uO;uniform float uR;
 uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
 void main(){
@@ -84,6 +87,8 @@ void main(){
   c=mix(c,uC2,smoothstep(.12,.4,t));
   // the deep blue held to the outer sky (was .4-1), so ink reads 4.5:1 across the middle
   c=mix(c,uC3,smoothstep(.6,1.3,t));
+  // the faint pale patch: fills the hole the canopy leaves under the text
+  c=mix(c,max(c,uLift),textMask());
   gl_FragColor=vec4(c,1.);
 }
 `
@@ -205,7 +210,9 @@ const course: SceneFactory = (ctx) => {
     uC0: { value: display('#f4f8ff') },
     uC1: { value: display('#a9d0f7') },
     uC2: { value: display('#4f8fdc') },
-    uC3: { value: display('#1c3f93') }
+    uC3: { value: display('#1c3f93') },
+    uLift: { value: display('#8cbaef') },
+    ...ctx.textMask
   }
   const warmU = {
     uRes: skyU.uRes,
