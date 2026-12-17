@@ -42,8 +42,8 @@ import { POOL, SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
 import { display } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import type { SceneFactory, SceneContext } from '../scene'
-import { TEXT_MASK_GLSL } from '../textMask'
 import { blossomAtlas } from './blossom/atlas'
+import { ART_MASK } from './blossom/trees'
 import { createPetals } from './blossom/petals'
 import { createGrove } from './blossom/trees'
 
@@ -82,19 +82,20 @@ void main(){
   float t=clamp((qd-sqrt(max(qd*qd-a*dot(q,q),0.)))/a,0.,1.);
   vec3 c=mix(uC0,uC1,smoothstep(0.,.12,t));
   c=mix(c,uC2,smoothstep(.12,.4,t));
-  c=mix(c,uC3,smoothstep(.4,1.,t));
+  // the deep blue held to the outer sky (was .4-1), so ink reads 4.5:1 across the middle
+  c=mix(c,uC3,smoothstep(.6,1.3,t));
   gl_FragColor=vec4(c,1.);
 }
 `
 
 const WARM_FRAG = /* glsl */ `
-${TEXT_MASK_GLSL}
+${ART_MASK}
 uniform vec2 uRes;uniform vec2 uS;uniform float uR;uniform float uK;uniform vec3 uC;
 void main(){
   vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
   float f=1.-clamp(length(p-uS)/uR,0.,1.);
   // blended as dst*(1+src): a warm gain per channel
-  gl_FragColor=vec4(uC*uK*f*(1.-textMask()),0.);
+  gl_FragColor=vec4(uC*uK*f*(1.-artMask()),0.);
 }
 `
 
@@ -104,9 +105,9 @@ varying float vA;varying vec3 vC;
 void main(){ vA=alpha;vC=tint;gl_Position = vec4(position.xy, 0., 1.); }
 `
 const STRAND_FRAG = /* glsl */ `
-${TEXT_MASK_GLSL}
+${ART_MASK}
 varying float vA;varying vec3 vC;
-void main(){ gl_FragColor=vec4(vC,vA*(1.-textMask())); }
+void main(){ gl_FragColor=vec4(vC,vA*(1.-artMask())); }
 `
 
 /** A fixed buffer of `n` quads (strands), each rewritten in place every frame. */
