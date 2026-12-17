@@ -80,7 +80,11 @@ through `SceneContext` as `textMask: { texture: Texture; ready: boolean }`
   rendered line (a `Range`'s client rects, or the element's line boxes), and
   the font from the element's computed style, so the mask is the words as
   laid out, not a box. Text whose computed alpha is 0 is not drawn.
-- **The halo:** the glyphs are blurred (`ctx.filter = 'blur(...)'`) by a
+- **The halo:** it must be fully 1 out to at least 2 device px beyond every
+  glyph edge, including the 13 px detail line, because that is what the
+  story check's `glyph` figure measures (*my call:* `glyph` stays the only
+  enforced contrast figure; `box` counts empty corners of the line box that a
+  letter-shaped halo by design does not clear). Then the glyphs are blurred (`ctx.filter = 'blur(...)'`) by a
   radius proportional to the line's font size, then their coverage is
   boosted so the glyph cores are 1 and the halo falls to 0. *My call:* blur
   radius about 0.22 x font size, so the headline's halo is wider than the
@@ -89,8 +93,16 @@ through `SceneContext` as `textMask: { texture: Texture; ready: boolean }`
 - **Resolution:** half the drawing size in each dimension (*my call*), one
   channel's worth of data in an RGBA8 canvas texture; under 1 MB at 2560 x
   1440. Linear filtering.
-- **When it updates:** when the text is shown (`onTextShow`), on resize, and
-  on slide change - never per frame. Measured under CLAUDE.md's two-frame
+- **It follows the text's entrance** (*my call*, from the builder check).
+  Each line rises in over about 770 ms and the headline counts up over 850 ms
+  (2,000 ms on `hours`); a halo painted at the settled layout would sit off
+  the words, or pop in at full strength, for that second - the very kind of
+  visible artefact this change removes. So while any line is animating the
+  mask is redrawn every frame (half resolution, a few lines of text: cheap),
+  each line's halo scaled by that line's own computed opacity, and the
+  redrawing stops once every line has settled.
+- **Otherwise it updates** when the text is shown (`onTextShow`), on resize,
+  and on slide change - never per frame. Measured under CLAUDE.md's two-frame
   rule: after `onTextShow`, wait two animation frames before measuring, and
   keep a follow chain that always measures at least once however late the
   frames land (the blossom walk's `follow`/`measureSoon` fix). While no text
@@ -115,9 +127,20 @@ fade that art toward transparent by it:
 - The rectangle dimming code is removed from the nine scenes that have it
   (`course`, `first`, `month`, `newprojects`, `output`, `peak`, `projects`,
   `streak`, `years`), along with `lineRects`, `capFor`, `placeRects` and the
-  `.wrapped__*` class lookups if nothing else uses them. The six scenes with
-  no dimming today (`hours`, `week`, `bigday`, `timer`, `equivalent`,
-  `closing`) apply the mask too, so the look is the same on every slide.
+  `.wrapped__*` class lookups if nothing else uses them. `week` and `closing`
+  carry their own box dimming too (`closing` through its own `uLine`, `uSoft`
+  and `uDim`), so eleven scenes lose box code; the builder confirms the list
+  against the source. Every scene applies the mask, including `hours`,
+  `bigday`, `timer` and `equivalent`, so the look is the same on every slide.
+- **What is ground and what is art** (*my call*). Ground is the flat or
+  painted backdrop a slide is set on: night, paper, the pond's white water,
+  the blossom sky. Light and objects are art: strands, sparks, stars, ink,
+  blossoms, wood, bars - **and the closing aurora**, which is light, so it
+  fades to night under the letters like every other light. Where a scene
+  computes ground and art in one expression, splitting them in the shader so
+  the art can fade to the exact ground at that pixel is in scope; fading to
+  a constant colour over a non-flat ground is the approach-A failure and is
+  not acceptable.
 - **The blossom walk's own under-text fade goes entirely.** The user, of the
   current build: *"also remove the slight fade that the blossom slide still
   does. i can see it, just barely."* That is the sky lift toward `#8cbaef`,
