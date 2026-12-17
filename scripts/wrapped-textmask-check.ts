@@ -1,6 +1,6 @@
 /**
  * Exercises the Wrapped letter mask's pure parts
- * (`src/renderer/src/components/wrapped/textMask.ts`): the halo radius, the
+ * (`src/renderer/src/components/wrapped/textMask.ts`): the box falloff, the
  * line grouping and the GLSL contract every scene includes.
  *
  *   npx esbuild scripts/wrapped-textmask-check.ts --bundle --platform=node --format=esm --external:three --outfile=out/checks/textmask.mjs
@@ -10,8 +10,9 @@
  */
 import {
   TEXT_MASK_GLSL,
-  corePx,
-  haloPx,
+  boxFalloff,
+  boxFeather,
+  boxPad,
   lineBoxes
 } from '../src/renderer/src/components/wrapped/textMask'
 
@@ -21,19 +22,21 @@ function ok(name: string, pass: boolean, detail = ''): void {
   console.log(`  ${pass ? 'ok  ' : 'FAIL'} ${name}${pass ? '' : ` -- ${detail}`}`)
 }
 
-console.log('haloPx')
-ok('headline falloff: 0.06 x font', Math.abs(haloPx(80, 0.5) - 2.4) < 1e-9, String(haloPx(80, 0.5)))
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9
+console.log('box falloff')
+ok('pad at W 1150: 28.75', near(boxPad(1150), 28.75), String(boxPad(1150)))
+ok('feather at W 1150: 4 x 16.1 = 64.4', near(boxFeather(1150), 64.4), String(boxFeather(1150)))
+ok('feather floor: 4 x 12 = 48 at W 600', near(boxFeather(600), 48), String(boxFeather(600)))
+ok('inside the box: 1', boxFalloff(0, 1150) === 1)
+ok('at the pad: 1', boxFalloff(28.75, 1150) === 1)
+ok('halfway down the feather: 0.5', near(boxFalloff(28.75 + 32.2, 1150), 0.5))
 ok(
-  'detail falloff: sigma of 2 mask px (the 8 device px falloff floor) wins',
-  haloPx(13, 0.5) === 2,
-  String(haloPx(13, 0.5))
+  'a quarter down: smoothstep 0.84375',
+  near(boxFalloff(28.75 + 16.1, 1150), 0.84375),
+  String(boxFalloff(28.75 + 16.1, 1150))
 )
-ok('headline core: 0.05 x font', Math.abs(corePx(200, 0.5) - 5) < 1e-9, String(corePx(200, 0.5)))
-ok(
-  'detail core: the 6 device px (3 mask px) floor wins',
-  corePx(13, 0.5) === 3,
-  String(corePx(13, 0.5))
-)
+ok('at pad + feather: 0', boxFalloff(28.75 + 64.4, 1150) === 0)
+ok('beyond: 0', boxFalloff(500, 1150) === 0)
 
 console.log('lineBoxes')
 const two = lineBoxes([

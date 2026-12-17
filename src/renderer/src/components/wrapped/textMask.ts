@@ -1,29 +1,21 @@
 /**
- * The letter mask: where the slide's words are, as a soft halo shaped like the
- * letters, in one texture every scene samples.
+ * The text mask: where the slide's words are, as a wide soft box per line, in
+ * one texture every scene samples.
  *
- * Scenes used to keep their art off the text by dimming rectangles round each
- * line, which left a box of quiet art around a short word. This draws the
- * words themselves - each glyph where the DOM laid it out, in its own font -
- * and blurs them into a halo, so a scene can fade its art to its own ground in
- * the shape of the letters and nowhere else.
+ * Each rendered text line's box, expanded by 2.5% of the width, is held at 1
+ * and falls to 0 over 4 x max(12, 0.014 W) CSS px with a smoothstep - the
+ * blossom slide's original `QUIET` shape, the one the user liked. A mask
+ * shaped like the letters was tried and rejected: it traced every word in the
+ * ground (*"the blue outline looks horrendous"*). The falloff is so wide that
+ * no edge reads, and a scene fades its art to its own ground by it.
  *
- * - **Half the drawing size.** A halo is soft by definition, so half
- *   resolution loses nothing and keeps the upload under 1 MB at 2560x1440.
- * - **A core and a falloff.** The core is each glyph dilated by `corePx`
- *   (at least 6 device px, about 0.05 x the font) and held at 1: that is
- *   where the story check's `glyph` contrast figure looks, so contrast comes
- *   from the core. The falloff is the dilated glyph blurred by `haloPx`
- *   (0.06 x the font, floor 2 mask px), which falls to nothing about
- *   max(0.12 x the font, 8 device px) out - a
- *   soft edge that still follows each letter rather than merging a headline
- *   into one slab.
- * - **Glyph by glyph, not line by line.** Each character is drawn at its own
- *   range rect, so letter-spacing, tabular figures and kerning cannot drift
- *   the halo off the words along a long line. `lineBoxes` groups the rects
- *   into rendered lines, which bound the blur's work.
+ * - **Half the drawing size.** The mask is soft, so half resolution loses
+ *   nothing and keeps the upload under 1 MB at 2560x1440.
+ * - **Computed per pixel**, as the GLSL did: the distance to each line box,
+ *   max over the lines, so it is exactly that smoothstep rather than a blur
+ *   approximating it.
  * - **It follows the entrance.** While a line rises in, the stage redraws this
- *   every frame and each line's halo is scaled by how far its fade has got.
+ *   every frame and each line's box is scaled by how far its fade has got.
  */
 import { CanvasTexture, LinearFilter, Vector2 } from 'three'
 import type { Texture } from 'three'
@@ -47,17 +39,20 @@ export interface TextMask {
 
 type Box = { left: number; top: number; width: number; height: number }
 
-/** The core's dilation radius in mask px; `scale` is mask px per CSS px. Floor 3 (6 device px): the core's anti-aliased edge is sampled a texel out, so 4 left wood inside the check's 2 px ring. */
-export function corePx(fontPx: number, scale: number): number {
-  return Math.max(3, 0.05 * fontPx * scale)
+/** The held margin round a line box, CSS px, for a drawing W CSS px wide. */
+export function boxPad(cssW: number): number {
+  return 0.025 * cssW
 }
 
-/**
- * The falloff's blur radius in mask px: twice the gain over it falls to ~0 at 2 sigma, so
- * max(0.12 x the font, 8 device px). The floor keeps a visible gap of ground round a caption.
- */
-export function haloPx(fontPx: number, scale: number): number {
-  return Math.max(2, 0.06 * fontPx * scale)
+/** The falloff's width beyond the margin, CSS px: 4 x the old blossom `uSoft`. */
+export function boxFeather(cssW: number): number {
+  return 4 * Math.max(12, 0.014 * cssW)
+}
+
+/** The mask at `dist` CSS px from a line box: 1 - smoothstep(pad, pad + feather, dist). */
+export function boxFalloff(dist: number, cssW: number): number {
+  const t = Math.min(1, Math.max(0, (dist - boxPad(cssW)) / boxFeather(cssW)))
+  return 1 - t * t * (3 - 2 * t)
 }
 
 /** One box per rendered line: rects sharing a line merged, empty ones dropped. */
@@ -82,8 +77,6 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
 }
 
 const LINES = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
-/** How many times the blurred glyphs are added: the halo's gain, so a glyph edge reads 1. */
-const GAIN = 2
 
 function running(el: Element): boolean {
   return el.getAnimations().some((a) => a.playState === 'running')
@@ -120,13 +113,9 @@ function colourAlpha(colour: string): number {
 
 export function createTextMask(): TextMask {
   const canvas = document.createElement('canvas')
-  const sharp = document.createElement('canvas')
-  const soft = document.createElement('canvas')
-  canvas.width = sharp.width = soft.width = 1
-  canvas.height = sharp.height = soft.height = 1
+  canvas.width = canvas.height = 1
   const ctx = canvas.getContext('2d')
-  const sharpCtx = sharp.getContext('2d')
-  const softCtx = soft.getContext('2d')
+  let pixels = ctx?.createImageData(1, 1) ?? null
   const texture = new CanvasTexture(canvas)
   texture.minFilter = LinearFilter
   texture.magFilter = LinearFilter
@@ -143,99 +132,60 @@ export function createTextMask(): TextMask {
   }
 
   const update = (root: HTMLElement | null, cssW: number, cssH: number, ratio: number): void => {
-    if (ctx === null || sharpCtx === null || softCtx === null) return
+    if (ctx === null || pixels === null) return
     const deviceW = Math.max(1, Math.round(cssW * ratio))
     const deviceH = Math.max(1, Math.round(cssH * ratio))
     const w = Math.max(1, Math.round(deviceW / 2))
     const h = Math.max(1, Math.round(deviceH / 2))
     if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = sharp.width = soft.width = w
-      canvas.height = sharp.height = soft.height = h
+      canvas.width = w
+      canvas.height = h
+      pixels = ctx.createImageData(w, h)
       // A texture's storage is fixed at its first upload; a new size needs a new one.
       texture.dispose()
     }
     uniforms.uTextMaskSize.value.set(deviceW, deviceH)
-    ctx.clearRect(0, 0, w, h)
     texture.needsUpdate = true
-    if (root === null) return
-
-    const scale = w / cssW
-    const origin = root.getBoundingClientRect()
-    for (const selector of LINES) {
-      const el = root.querySelector<HTMLElement>(selector)
-      if (el === null) continue
-      const style = getComputedStyle(el)
-      if (colourAlpha(style.color) <= 0) continue
-      const alpha = fadedIn(el, root)
-      if (alpha <= 0) continue
-      const fontPx = parseFloat(style.fontSize)
-      const sigma = haloPx(fontPx, scale)
-      const core = corePx(fontPx, scale)
-
-      // The glyphs, sharp, each at its own rect, dilated by the core radius.
-      sharpCtx.clearRect(0, 0, w, h)
-      sharpCtx.font = `${style.fontStyle} ${style.fontWeight} ${fontPx * scale}px ${style.fontFamily}`
-      sharpCtx.fillStyle = sharpCtx.strokeStyle = '#fff'
-      sharpCtx.lineWidth = 2 * core
-      sharpCtx.lineJoin = 'round'
-      sharpCtx.textBaseline = 'alphabetic'
-      const glyphs: Box[] = []
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-        const text = node.textContent ?? ''
-        let i = 0
-        for (const ch of text) {
-          const at = i
-          i += ch.length
-          if (ch.trim() === '') continue
-          range.setStart(node, at)
-          range.setEnd(node, i)
-          const r = range.getBoundingClientRect()
-          if (!(r.width > 0)) continue
-          const left = r.left - origin.left
-          const top = r.top - origin.top
-          glyphs.push({ left, top, width: r.width, height: r.height })
-          const m = sharpCtx.measureText(ch)
-          const ascent = m.fontBoundingBoxAscent
-          // A digit is centred in its DOM rect: the canvas has no font-variant-numeric, so a
-          // tabular figure is wider in the DOM than its proportional glyph here.
-          const digit = ch >= '0' && ch <= '9'
-          const x = digit ? (left + r.width / 2) * scale - m.width / 2 : left * scale
-          const y = top * scale + ascent
-          sharpCtx.fillText(ch, x, y)
-          sharpCtx.strokeText(ch, x, y)
+    const data = pixels.data
+    data.fill(0)
+    if (root !== null) {
+      const scale = w / cssW
+      const reach = boxPad(cssW) + boxFeather(cssW)
+      const origin = root.getBoundingClientRect()
+      for (const selector of LINES) {
+        const el = root.querySelector<HTMLElement>(selector)
+        if (el === null) continue
+        if (colourAlpha(getComputedStyle(el).color) <= 0) continue
+        const alpha = fadedIn(el, root)
+        if (alpha <= 0) continue
+        range.selectNodeContents(el)
+        for (const l of lineBoxes(Array.from(range.getClientRects()))) {
+          const x0 = l.left - origin.left
+          const y0 = l.top - origin.top
+          const x1 = x0 + l.width
+          const y1 = y0 + l.height
+          const px0 = Math.max(0, Math.floor((x0 - reach) * scale))
+          const px1 = Math.min(w, Math.ceil((x1 + reach) * scale))
+          const py0 = Math.max(0, Math.floor((y0 - reach) * scale))
+          const py1 = Math.min(h, Math.ceil((y1 + reach) * scale))
+          for (let py = py0; py < py1; py += 1) {
+            const y = (py + 0.5) / scale
+            const dy = Math.max(y0 - y, y - y1, 0)
+            for (let px = px0; px < px1; px += 1) {
+              const x = (px + 0.5) / scale
+              const dx = Math.max(x0 - x, x - x1, 0)
+              const v = Math.round(255 * alpha * boxFalloff(Math.hypot(dx, dy), cssW))
+              const i = (py * w + px) * 4
+              if (v > data[i + 3]) {
+                data[i] = data[i + 1] = data[i + 2] = 255
+                data[i + 3] = v
+              }
+            }
+          }
         }
       }
-
-      // Per rendered line: the blur GAIN times over, then the sharp core on top.
-      const pad = Math.ceil(3 * sigma + core + 3)
-      softCtx.clearRect(0, 0, w, h)
-      softCtx.globalCompositeOperation = 'lighter'
-      const regions = lineBoxes(glyphs).map((l) => {
-        const x = Math.max(0, Math.floor(l.left * scale) - pad)
-        const y = Math.max(0, Math.floor(l.top * scale) - pad)
-        return {
-          x,
-          y,
-          rw: Math.min(w, Math.ceil((l.left + l.width) * scale) + pad) - x,
-          rh: Math.min(h, Math.ceil((l.top + l.height) * scale) + pad) - y
-        }
-      })
-      for (const { x, y, rw, rh } of regions) {
-        if (rw <= 0 || rh <= 0) continue
-        softCtx.filter = `blur(${sigma}px)`
-        for (let k = 0; k < GAIN; k += 1) softCtx.drawImage(sharp, x, y, rw, rh, x, y, rw, rh)
-        softCtx.filter = 'none'
-        softCtx.drawImage(sharp, x, y, rw, rh, x, y, rw, rh)
-      }
-      softCtx.globalCompositeOperation = 'source-over'
-
-      ctx.globalAlpha = alpha
-      for (const { x, y, rw, rh } of regions) {
-        if (rw > 0 && rh > 0) ctx.drawImage(soft, x, y, rw, rh, x, y, rw, rh)
-      }
-      ctx.globalAlpha = 1
     }
+    ctx.putImageData(pixels, 0, 0)
   }
 
   const animating = (root: HTMLElement | null): boolean => {
@@ -251,7 +201,7 @@ export function createTextMask(): TextMask {
 
   const dispose = (): void => {
     texture.dispose()
-    canvas.width = sharp.width = soft.width = 0
+    canvas.width = 0
   }
 
   return { uniforms, update, clear, animating, dispose }
