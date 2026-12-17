@@ -10,10 +10,13 @@
  *
  * - **Half the drawing size.** A halo is soft by definition, so half
  *   resolution loses nothing and keeps the upload under 1 MB at 2560x1440.
- * - **1 out to 2 device px past every glyph edge**, which is where the story
- *   check's `glyph` contrast figure looks. A blur alone cannot promise that on
- *   a 13 px line, whose strokes are thinner than the blur, so each glyph is
- *   also drawn sharp and dilated by a stroke, and the blur only adds the fall.
+ * - **A core and a falloff.** The core is each glyph dilated by `corePx`
+ *   (at least 4 device px, about 0.05 x the font) and held at 1: that is
+ *   where the story check's `glyph` contrast figure looks, so contrast comes
+ *   from the core. The falloff is the dilated glyph blurred by `haloPx`
+ *   (0.06 x the font), which falls to nothing about 0.12 x the font out - a
+ *   soft edge that still follows each letter rather than merging a headline
+ *   into one slab.
  * - **Glyph by glyph, not line by line.** Each character is drawn at its own
  *   range rect, so letter-spacing, tabular figures and kerning cannot drift
  *   the halo off the words along a long line. `lineBoxes` groups the rects
@@ -43,9 +46,14 @@ export interface TextMask {
 
 type Box = { left: number; top: number; width: number; height: number }
 
-/** Blur radius in mask px; `scale` is mask px per CSS px. The floor is 2 device px plus one. */
+/** The core's dilation radius in mask px; `scale` is mask px per CSS px. Floor 2 (4 device px): at 3 the texture filter left wood a px off a caption glyph. */
+export function corePx(fontPx: number, scale: number): number {
+  return Math.max(2, 0.05 * fontPx * scale)
+}
+
+/** The falloff's blur radius in mask px: twice the gain over it falls to ~0 at 0.12 x the font. */
 export function haloPx(fontPx: number, scale: number): number {
-  return Math.max(0.22 * fontPx * scale, 2 * scale + 1)
+  return Math.max(0.5, 0.06 * fontPx * scale)
 }
 
 /** One box per rendered line: rects sharing a line merged, empty ones dropped. */
@@ -158,12 +166,13 @@ export function createTextMask(): TextMask {
       if (alpha <= 0) continue
       const fontPx = parseFloat(style.fontSize)
       const sigma = haloPx(fontPx, scale)
+      const core = corePx(fontPx, scale)
 
-      // The glyphs, sharp, each at its own rect, dilated 1.5 mask px (3 device px).
+      // The glyphs, sharp, each at its own rect, dilated by the core radius.
       sharpCtx.clearRect(0, 0, w, h)
       sharpCtx.font = `${style.fontStyle} ${style.fontWeight} ${fontPx * scale}px ${style.fontFamily}`
       sharpCtx.fillStyle = sharpCtx.strokeStyle = '#fff'
-      sharpCtx.lineWidth = 3
+      sharpCtx.lineWidth = 2 * core
       sharpCtx.lineJoin = 'round'
       sharpCtx.textBaseline = 'alphabetic'
       const glyphs: Box[] = []
@@ -191,7 +200,7 @@ export function createTextMask(): TextMask {
       }
 
       // Per rendered line: the blur GAIN times over, then the sharp core on top.
-      const pad = Math.ceil(3 * sigma + 3)
+      const pad = Math.ceil(3 * sigma + core + 3)
       softCtx.clearRect(0, 0, w, h)
       softCtx.globalCompositeOperation = 'lighter'
       const regions = lineBoxes(glyphs).map((l) => {

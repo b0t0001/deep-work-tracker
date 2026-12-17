@@ -303,16 +303,6 @@ export function writeTree(buffers: GroveBuffers, slot: number, t: TreeSpec): voi
 
 // ---- shaders ----
 
-/**
- * The letter mask as this scene uses it: steepened, so the art is fully gone
- * from the inner half of the halo out. The dark wood left at the plain mask's
- * soft edge sat right against the glyphs and pulled their contrast down.
- */
-export const ART_MASK = /* glsl */ `
-${TEXT_MASK_GLSL}
-float artMask(){ return smoothstep(0.,.6,textMask()); }
-`
-
 // uSlot: (x, y) of the tree's base from the camera, z = 0 empty or the sun side (+-1).
 // 384 vec3s need more than WebGL2's minimum of 256 vertex uniform vectors; ANGLE/D3D11 gives 4096.
 const PROJ = /* glsl */ `
@@ -346,7 +336,7 @@ void main(){
 `
 
 const WOOD_FRAG = /* glsl */ `
-${ART_MASK}
+${TEXT_MASK_GLSL}
 uniform vec3 uWood;uniform vec3 uDark;uniform vec3 uLight;uniform vec3 uRim;
 varying float vLat;varying float vU;varying float vSeed;varying float vSun;
 float h1(float n){ return fract(sin(n)*43758.5453); }
@@ -368,7 +358,7 @@ void main(){
   }
   float a=clamp(.5+(1.-abs(vLat))/fw,0.,1.);
   // to transparent in the shape of the letters
-  a*=1.-artMask();
+  a*=1.-textMask();
   gl_FragColor=vec4(c,a);
 }
 `
@@ -398,7 +388,7 @@ void main(){
 `
 
 const BLOSSOM_FRAG = /* glsl */ `
-${ART_MASK}
+${TEXT_MASK_GLSL}
 uniform sampler2D uAtlas;
 varying vec2 vUv;varying float vAlpha;
 void main(){
@@ -406,8 +396,8 @@ void main(){
   // the atlas is uploaded premultiplied
 #ifdef DEPTH_ONLY
   // only a truly opaque texel may block what is behind it
-  // and none where the letter mask is fading it out, or a faded bloom would occlude
-  if(t.a<.99||artMask()>.5) discard;
+  // and none anywhere the letter mask touches: a faded bloom writes no depth, alpha does the fade
+  if(t.a<.99||textMask()>.02) discard;
   gl_FragColor=t;
 #else
   if(t.a<.02) discard;
@@ -416,7 +406,7 @@ void main(){
   // depth pass blocked must be covered fully, or the sky shows through as a rim
   c=mix(c,vec3(1.),(1.-vAlpha)*.6);
   // premultiplied: faded to transparent under the text, in the letters' shape
-  gl_FragColor=vec4(c*t.a,t.a)*(1.-artMask());
+  gl_FragColor=vec4(c*t.a,t.a)*(1.-textMask());
 #endif
 }
 `

@@ -35,8 +35,8 @@ import {
 } from 'three'
 import { GUST_EXTRA, NEAR, SPECKS, beam } from '@shared/wrappedScenes/walk'
 import { display } from '../../contrast'
+import { TEXT_MASK_GLSL } from '../../textMask'
 import type { Uv } from './atlas'
-import { ART_MASK } from './trees'
 
 const N = NEAR + GUST_EXTRA
 /** Specks from here on respawn only upper-left (the mockup's `i >= 3900`). */
@@ -54,7 +54,7 @@ void main(){
 }
 `
 const SPECK_FRAG = /* glsl */ `
-${ART_MASK}
+${TEXT_MASK_GLSL}
 uniform vec3 uPink;
 varying vec4 vS;
 void main(){
@@ -62,7 +62,7 @@ void main(){
   vec2 p=(gl_PointCoord-.5)*(max(vS.x,vS.y)+2.)/(vS.xy*.5);
   float k=1.-smoothstep(.55,1.,length(p));
   if(k<=0.) discard;
-  gl_FragColor=vec4(vS.w>.5?vec3(1.):uPink,vS.z*k*(1.-artMask()));
+  gl_FragColor=vec4(vS.w>.5?vec3(1.):uPink,vS.z*k*(1.-textMask()));
 }
 `
 
@@ -88,7 +88,7 @@ void main(){
 }
 `
 const NEAR_FRAG = /* glsl */ `
-${ART_MASK}
+${TEXT_MASK_GLSL}
 uniform sampler2D uAtlas;
 varying vec2 vUv;varying vec2 vGold;varying float vAlpha;varying float vGoldA;
 void main(){
@@ -97,7 +97,7 @@ void main(){
   vec3 g=vGoldA>0.?texture2D(uAtlas,vGold).rgb*vGoldA:vec3(0.);
   float a=t.a*vAlpha;
   if(a<.004&&g.r<.004) discard;
-  gl_FragColor=vec4(t.rgb*vAlpha+g,a)*(1.-artMask());
+  gl_FragColor=vec4(t.rgb*vAlpha+g,a)*(1.-textMask());
 }
 `
 

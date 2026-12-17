@@ -8,7 +8,12 @@
  *
  * Exits 1 on any failure.
  */
-import { TEXT_MASK_GLSL, haloPx, lineBoxes } from '../src/renderer/src/components/wrapped/textMask'
+import {
+  TEXT_MASK_GLSL,
+  corePx,
+  haloPx,
+  lineBoxes
+} from '../src/renderer/src/components/wrapped/textMask'
 
 let failed = 0
 function ok(name: string, pass: boolean, detail = ''): void {
@@ -17,8 +22,10 @@ function ok(name: string, pass: boolean, detail = ''): void {
 }
 
 console.log('haloPx')
-ok('headline: 0.22 x font', Math.abs(haloPx(80, 0.5) - 8.8) < 1e-9, String(haloPx(80, 0.5)))
-ok('detail: the 2 device px floor wins', haloPx(13, 0.5) === 2, String(haloPx(13, 0.5)))
+ok('headline falloff: 0.06 x font', Math.abs(haloPx(80, 0.5) - 2.4) < 1e-9, String(haloPx(80, 0.5)))
+ok('detail falloff: the 0.5 floor wins', haloPx(13, 0.5) === 0.5, String(haloPx(13, 0.5)))
+ok('headline core: 0.05 x font', Math.abs(corePx(120, 0.5) - 3) < 1e-9, String(corePx(120, 0.5)))
+ok('detail core: the 4 device px floor wins', corePx(13, 0.5) === 2, String(corePx(13, 0.5)))
 
 console.log('lineBoxes')
 const two = lineBoxes([
