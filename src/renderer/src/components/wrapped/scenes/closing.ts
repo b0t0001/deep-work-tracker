@@ -35,6 +35,8 @@ import {
 } from 'three'
 import { rng, warmUp } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
+import { signIntroMs } from '@shared/wrappedScenes/neon'
+import { createSign, SIGN_RISE, SIGN_DROP } from './neon/sign'
 
 const INTRO_MS = 3000
 const STILL_AT = INTRO_MS + 4000
@@ -75,6 +77,9 @@ uniform vec3 uLight;
 uniform vec3 uCyan;
 uniform vec3 uCobalt;
 uniform vec3 uPink;
+// The neon sign's pink spill on the hill: centre and radius (CSS px), and the share of letters lit.
+uniform vec3 uSpill;
+uniform float uSpillN;
 
 // How grown and how bright the curtain is under this pixel, written once in
 // main from the sweep. Globals rather than two more arguments through curtain:
@@ -339,10 +344,13 @@ void main() {
   // Dim only the scene's own light, in a tight soft margin round each line of type.
   float m = 1.0;
   for (int i = 0; i < 3; i++) m = min(m, smoothstep(0.0, uSoft, boxDist(screen, uLine[i])));
-  light *= mix(mix(1.0, 0.03, uDim), 1.0, m);
+  float quiet = mix(mix(1.0, 0.03, uDim), 1.0, m);
+  light *= quiet;
 
   // Additive light, rolled off so dense rays saturate rather than clip.
   vec3 col = uNight + (1.0 - exp(-light * 1.25));
+  float spill = max(0.0, 1.0 - length(screen - uSpill.xy) / uSpill.z);
+  col += uPink * (quiet * 0.12 * uSpillN * spill * spill);
   // Film grain: a fixed speckle per device pixel.
   col += (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.012;
   gl_FragColor = vec4(col, 1.0);
@@ -350,6 +358,10 @@ void main() {
 `
 
 const clampPx = (lo: number, v: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+const smoothRange = (a: number, b: number, x: number): number => {
+  const t = clampPx(0, (x - a) / (b - a), 1)
+  return t * t * (3 - 2 * t)
+}
 
 export default function closing(ctx: SceneContext): WrappedScene {
   const { renderer, palette, slide } = ctx
@@ -377,7 +389,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uLight: { value: rgb(P.light) },
     uCyan: { value: rgb(P.cyan) },
     uCobalt: { value: rgb(P.cobalt) },
-    uPink: { value: rgb(P.pink) }
+    uPink: { value: rgb(P.pink) },
+    uSpill: { value: new Vector3(0, 0, 1) },
+    uSpillN: { value: 0 }
   }
   const material = new ShaderMaterial({
     uniforms,
@@ -389,6 +403,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
   const geometry = new PlaneGeometry(2, 2)
   const scene = new Scene()
   scene.add(new Mesh(geometry, material))
+  // The total, as a neon sign on the hill; the DOM headline is transparent (`wrapped__headline--sign`).
+  const sign = createSign(slide.headline)
+  scene.add(sign.mesh)
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
   /*
@@ -440,8 +457,13 @@ export default function closing(ctx: SceneContext): WrappedScene {
     const left = clampPx(28, 0.06 * width, 120)
     const foot = 37 + clampPx(16, 0.03 * height, 32)
     const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
-    let y = (17 + height - foot) / 2 - block / 2
+    // BASE's centred block, which the mountain is still shaped from (R17: the aurora as it was).
+    const centredTop = (17 + height - foot) / 2 - block / 2
+    // On this slide the block sits low instead (`.wrapped__slide--low`: flex-end, 6vh above the
+    // footer), so the sign has the mountain's body between the crest and the caption.
+    let y = height - foot - 0.06 * height - block
     let textEnd = left
+    let captionTop = height
     lines.forEach(([text, weight, size, track, lh, margin], i) => {
       y += margin
       let w = 0.6 * size * text.length
@@ -456,24 +478,58 @@ export default function closing(ctx: SceneContext): WrappedScene {
       if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
       else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
       textEnd = Math.max(textEnd, left + w)
+      if (i === 1) captionTop = y - pad
       y += box
     })
-    // The text sits on the mountain: its shoulder clears the headline and runs just past the widest line.
-    const top = uniforms.uLine.value[0].y - uniforms.uSoft.value
+    // The mountain exactly as at BASE, from the centred headline.
+    const top = centredTop - 0.1 * lines[0][2] - uniforms.uSoft.value
     const peakY = clampPx(0.1 * height, top - 0.05 * height, 0.3 * height)
-    uniforms.uPeak.value.set(
-      clampPx(0.35, textEnd / width + 0.04, 0.7),
-      peakY,
-      peakY + 0.07 * height
-    )
+    const peakX = clampPx(0.35, textEnd / width + 0.04, 0.7)
+    uniforms.uPeak.value.set(peakX, peakY, peakY + 0.07 * height)
+    /** The crest without its noise, as `crestSmooth` in the shader. */
+    const crest = (x: number): number => {
+      const u = x / width
+      const s1 = smoothRange(-0.1, peakX, u)
+      const fall = smoothRange(peakX, 1.1, u)
+      const c = peakY + 0.07 * height * (1 - s1)
+      return c + (0.72 * height - peakY) * fall * (0.7 + 0.3 * fall)
+    }
+    /*
+     * The sign at the mockup's proportions (R16, R17): 0.035 W to 0.85 W, its foot at 0.72 H rising
+     * 0.144 H to the right, its scale span / 1300 px. The foot is lifted if a comma's descent would
+     * reach the caption; the scale is shrunk wherever a letter's top would pass the crest (with room
+     * for the crest's noise), never the crest raised.
+     */
+    const x0 = 0.035 * width
+    const span = 0.81 * width
+    const m0 = span / 1300
+    const base = Math.min(0.722 * height, captionTop - SIGN_DROP * m0 - 8)
+    const y1 = base - 0.144 * height
+    const clear = 0.035 * height
+    let m = m0
+    for (let k = 0; k <= 12; k++) {
+      const u = (sign.uEnd * k) / 12
+      const x = x0 + (span * u * 2) / (1 + u)
+      const footAt = base + ((y1 - base) * (x - x0)) / span
+      m = Math.min(m, ((footAt - crest(x) - clear) * (1 + u)) / SIGN_RISE)
+    }
+    m = Math.max(0.05 * m0, m)
+    sign.place(x0, base, span, y1, m, width, height)
+    // The spill's centre is lifted into the sign and falls off squared, so little of it reaches the
+    // caption, where the line mask would otherwise show its box as a darker patch.
+    uniforms.uSpill.value.set(x0 + 0.495 * span, base - 150 * m, 650 * m)
+    // The headline is transparent (the sign is drawn instead), so there is no line there to quiet.
+    uniforms.uLine.value[0].set(-1e4, -1e4, -1e4, -1e4)
   }
   layout()
 
   let alive = true
-  document.fonts
-    ?.load('900 18px Archivo')
+  Promise.all([document.fonts?.load('900 18px Archivo'), document.fonts?.load('800 300px Archivo')])
     .then(() => {
-      if (alive) layout()
+      if (!alive) return
+      sign.invalidate()
+      layout()
+      ctx.redraw?.()
     })
     .catch(() => {})
 
@@ -494,9 +550,11 @@ export default function closing(ctx: SceneContext): WrappedScene {
   /** Past this the shader is linked whether the promise said so or not. */
   const COMPILE_DEADLINE_MS = 700
 
-  const draw = (t: number, grow = t): void => {
+  const draw = (t: number, grow = t, skipMs: number | null = null): void => {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
+    sign.draw(t / 1000, skipMs)
+    uniforms.uSpillN.value = sign.lit
     const q = Math.min(1, Math.max(0, grow / INTRO_MS))
     /*
      * The writing starts a beat in rather than at zero. The move that brings
@@ -521,7 +579,8 @@ export default function closing(ctx: SceneContext): WrappedScene {
   let skipAt = -1
   let skipGap = 0
   return {
-    introMs: INTRO_MS,
+    // Past the 3 s rule on purpose: the caption waits for the sign's last letter (CLAUDE.md).
+    introMs: signIntroMs(slide.headline),
     frame(t: number): void {
       if (skip) {
         skip = false
@@ -530,10 +589,11 @@ export default function closing(ctx: SceneContext): WrappedScene {
       }
       // A skip eases the rest of the rise in over SKIP_MS rather than cutting to it.
       const k = skipAt < 0 ? 0 : Math.min(1, (t - skipAt) / SKIP_MS)
-      draw(t, t + skipGap * k * k * (3 - 2 * k))
+      draw(t, t + skipGap * k * k * (3 - 2 * k), skipAt < 0 ? null : t - skipAt)
     },
     still(): void {
-      draw(STILL_AT)
+      // Every letter fully lit: a skip long since finished.
+      draw(STILL_AT, STILL_AT, 1e9)
     },
     skipIntro(): void {
       skip = true
@@ -553,6 +613,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
       clearTimeout(timer)
       geometry.dispose()
       material.dispose()
+      sign.dispose()
     }
   }
 }

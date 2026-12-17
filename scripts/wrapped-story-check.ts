@@ -191,6 +191,8 @@ interface Line {
   glyph: number
   /** Percent of the line's glyph area under 4.5. */
   share: number
+  /** A transparent line drawn by the scene instead (the closing neon sign): not measured, not a pass. */
+  sign?: boolean
 }
 interface SlideResult {
   index: number
@@ -472,6 +474,16 @@ export async function runStory(
       await page(`$('#story-mask').remove()`)
       const scale = bare.getSize().width / (lines[0]?.cssWidth ?? w)
       for (const line of lines) {
+        if (line.rgba[3] === 0) {
+          contrast.push({
+            sel: line.sel.replace('.wrapped__', ''),
+            box: NaN,
+            glyph: NaN,
+            share: 0,
+            sign: true
+          })
+          continue
+        }
         const c = boxContrast(bare, mask, scale, line.box, line.rgba)
         contrast.push({ sel: line.sel.replace('.wrapped__', ''), ...c })
         if (!(c.glyph >= MIN_CONTRAST))
@@ -493,7 +505,9 @@ export async function runStory(
       ground: groundRgb
     })
     errors = []
-    const c = contrast.map((l) => `${l.sel} ${l.glyph} (${l.share}% low)`).join(', ')
+    const c = contrast
+      .map((l) => (l.sign ? `${l.sel} sign` : `${l.sel} ${l.glyph} (${l.share}% low)`))
+      .join(', ')
     console.log(
       `  ${String(index).padStart(2)} ${info.id.padEnd(12)} cpu ${cpu ? `${cpu.median}/${cpu.p95} ms` : '-'}` +
         `  synced ${cpu ? `${cpu.syncedMedian}/${cpu.syncedP95} ms` : '-'}` +

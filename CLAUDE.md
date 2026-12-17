@@ -1260,6 +1260,13 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
 - **`introMs` is at most about 3 s**, and the text waits for it. **A skipped
   intro eases the remainder in over ~350 ms**; snapping is a visible pop and
   was a review finding on four scenes.
+- **Two recorded exceptions, both on `closing`, both asked for by the user**
+  (12/16/2026 spec): the total is a pink neon sign on the hill
+  (`scenes/neon/sign.ts`) lighting a letter a second, so its `introMs` is
+  `signIntroMs` (about 6.7 s for `1,020 h`) rather than 3 s; and the sign's
+  tube has a soft blurred halo, the one glow not drawn as dots. The DOM
+  headline stays laid out but transparent, and the story check reports it as
+  `sign` rather than measuring it.
 - **`compileAsync` only caches with a render target bound**, so every scene
   warms up through `warmUp()` in `sceneKitA.ts` rather than calling it
   directly. three.js keys a program partly on where it writes: compiled
