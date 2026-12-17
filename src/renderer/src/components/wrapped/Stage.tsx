@@ -41,6 +41,8 @@ import { PALETTE, slideLook } from '@shared/wrappedPalette'
 import { textLines } from '@shared/wrappedScenes/week'
 import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
+import { createTextMask } from './textMask'
+import type { TextMask } from './textMask'
 
 /** Chromium's own cap on this machine would be 2; soft art shows no stair-steps. */
 const MAX_PIXEL_RATIO = 1.5
@@ -312,6 +314,20 @@ export default function Stage({
     stillSoon: (() => void) | null
     stillFrame: number
     reduced: boolean
+    /**
+     * The letter mask every scene samples (`textMask.ts`). Redrawn when the
+     * text is shown, on resize, and every frame while the text's entrance
+     * runs; emptied on slide change, so no halo of the slide before reaches
+     * the next scene or the move between them.
+     */
+    mask: TextMask
+    /** Draws the mask from the text on screen now. */
+    measureMask: () => void
+    /** Measures the mask two frames after the text is shown; see `maskSoon` below. */
+    maskSoon: () => void
+    maskFrame: number
+    /** True if the last frame found the text mid-entrance, so its settled frame is measured too. */
+    maskWas: boolean
   } | null>(null)
 
   /* The renderer, made once and released on close. */
@@ -352,6 +368,7 @@ export default function Stage({
       uGlow: { value: 0 }
     })
     const fill = makePass(FILL_FRAG, { uColour: { value: new Color(PALETTE.night) } })
+    const mask = createTextMask()
 
     gl.current = {
       renderer,
@@ -379,7 +396,46 @@ export default function Stage({
       still: null,
       stillSoon: null,
       stillFrame: -1,
-      reduced: false
+      reduced: false,
+      mask,
+      measureMask: () => {
+        const state = gl.current
+        if (state === null) return
+        const root = hostRef.current?.closest<HTMLElement>('.wrapped') ?? null
+        state.mask.update(root, state.width, state.height, state.renderer.getPixelRatio())
+      },
+      /*
+       * Two frames after the text is shown, for the reason `stillFrame` gives:
+       * React commits the text through a macrotask that can land after one
+       * animation frame. It measures on the second frame whatever is there,
+       * and if the headline is still missing keeps measuring a frame at a time
+       * (up to 30) - a follow chain, so a late commit is still caught.
+       */
+      maskSoon: () => {
+        const state = gl.current
+        if (state === null) return
+        if (state.maskFrame >= 0) cancelAnimationFrame(state.maskFrame)
+        let n = 0
+        const tick = (): void => {
+          const live = gl.current
+          if (live === null) return
+          live.maskFrame = -1
+          n += 1
+          if (n >= 2) {
+            live.measureMask()
+            const found = hostRef.current?.closest('.wrapped')?.querySelector('.wrapped__headline')
+            if (found != null || n > 30) {
+              // Reduced motion has no loop to show the mask: draw the still again.
+              if (live.reduced) live.still?.()
+              return
+            }
+          }
+          live.maskFrame = requestAnimationFrame(tick)
+        }
+        state.maskFrame = requestAnimationFrame(tick)
+      },
+      maskFrame: -1,
+      maskWas: false
     }
 
     const resize = (): void => {
@@ -399,6 +455,7 @@ export default function Stage({
       state.current?.resize(w, h)
       state.outgoing?.resize(w, h)
       state.transition?.resize(w, h)
+      state.measureMask()
       // With no loop running there is nobody to redraw at the new size.
       if (state.reduced) state.still?.()
     }
@@ -411,6 +468,8 @@ export default function Stage({
       gl.current = null
       if (state === null) return
       if (state.frame >= 0) cancelAnimationFrame(state.frame)
+      if (state.maskFrame >= 0) cancelAnimationFrame(state.maskFrame)
+      state.mask.dispose()
       state.current?.dispose()
       state.outgoing?.dispose()
       state.transition?.dispose()
@@ -466,6 +525,10 @@ export default function Stage({
      */
     state.introMs = Number.POSITIVE_INFINITY
     state.introDone = false
+    // The text has gone; so has its halo, before the next scene is built.
+    if (state.maskFrame >= 0) cancelAnimationFrame(state.maskFrame)
+    state.maskFrame = -1
+    state.mask.clear()
     state.skipAsked = false
 
     void (async () => {
@@ -514,6 +577,7 @@ export default function Stage({
             year,
             palette,
             textBox: fitBox(slide, state.width, state.height, textBox),
+            textMask: state.mask.uniforms,
             redraw: () => {
               if (gl.current?.reduced) gl.current.stillSoon?.()
             }
@@ -539,7 +603,10 @@ export default function Stage({
       if (state.skipAsked) state.current?.skipIntro()
       state.introMs = wanted
       state.introDone = wanted <= 0
-      if (state.introDone) onTextShow()
+      if (state.introDone) {
+        onTextShow()
+        state.maskSoon()
+      }
       // Reduced motion draws its one frame here, the moment there is something
       // to draw, rather than hoping a timer lands after the chunk - but a frame
       // later, so the text it dims under is on screen. See `stillSoon`.
@@ -628,6 +695,14 @@ export default function Stage({
        * which looks exactly like two slides drawn on top of each other.
        */
       renderer.autoClear = true
+      /* Through the text's entrance the mask follows it every frame, before
+         the scenes draw with it, and once more on the frame it settles. */
+      const entering = state.mask.animating(
+        hostRef.current?.closest<HTMLElement>('.wrapped') ?? null
+      )
+      if (entering || state.maskWas) state.measureMask()
+      state.maskWas = entering
+
       let source: Texture
 
       if (state.transition !== null && state.movingAt !== null && state.outgoing !== null) {
@@ -677,6 +752,7 @@ export default function Stage({
       if (state.current !== null && !state.introDone && now - state.startedAt >= state.introMs) {
         state.introDone = true
         onTextShow()
+        state.maskSoon()
       }
 
       finish.material.uniforms.uTex.value = source
@@ -794,6 +870,7 @@ export default function Stage({
         state.introDone = true
         state.introMs = 0
         onTextShow()
+        state.maskSoon()
       },
       introRunning: () => {
         const state = gl.current

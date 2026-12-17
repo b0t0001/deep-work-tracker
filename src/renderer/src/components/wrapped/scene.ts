@@ -24,6 +24,7 @@ import type { Texture, WebGLRenderer } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
 import type { Ground, PALETTE } from '@shared/wrappedPalette'
+import type { TextMask } from './textMask'
 
 export interface ScenePalette {
   ground: Ground
@@ -59,6 +60,13 @@ export interface SceneContext {
    * under reduced motion, where no loop is running to draw it.
    */
   redraw?: () => void
+  /**
+   * The letter mask's uniforms (`TEXT_MASK_GLSL` in `textMask.ts`). Put these
+   * same objects into a material's uniforms rather than copies: the stage
+   * redraws the mask on text show, resize and through the text's entrance,
+   * and only a shared object carries that into every material.
+   */
+  textMask: TextMask['uniforms']
 }
 
 export interface WrappedScene {

@@ -107,7 +107,7 @@ function reducedMotion(): boolean {
  * the final figure, which is invisible: `wrapped-rise` starts the headline at
  * zero opacity, so the count has begun before there is anything to see.
  */
-function useCountUp(headline: string, duration = 850): string {
+function useCountUp(headline: string, duration = 850): [string, boolean] {
   const match = headline.includes('/') ? null : /^(\d[\d,]*(?:\.\d+)?)(.*)$/.exec(headline)
   const target = match === null ? null : Number(match[1].replace(/,/g, ''))
   const decimals = match === null ? 0 : (match[1].split('.')[1] ?? '').length
@@ -128,12 +128,13 @@ function useCountUp(headline: string, duration = 850): string {
     return () => cancelAnimationFrame(frame)
   }, [headline, target, duration])
 
-  if (match === null || shown === null) return headline
+  // The second value is true while the figure is still climbing.
+  if (match === null || shown === null) return [headline, false]
   const figure = shown.toLocaleString(undefined, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
   })
-  return `${figure}${match[2]}`
+  return [`${figure}${match[2]}`, shown !== target]
 }
 
 export function WrappedStory({
@@ -240,7 +241,7 @@ export function WrappedStory({
     () => sessionRows.filter((row) => row.date.startsWith(`${year}-`)),
     [sessionRows, year]
   )
-  const figure = useCountUp(slide.headline, slide.id === 'hours' ? 2000 : 850)
+  const [figure, counting] = useCountUp(slide.headline, slide.id === 'hours' ? 2000 : 850)
   const last = at + 1 >= slides.length
 
   return (
@@ -296,6 +297,8 @@ export function WrappedStory({
             <p
               className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
               style={{ color: headline }}
+              // Marks the count-up, so the stage's letter mask follows the changing figure.
+              data-counting={counting ? '' : undefined}
             >
               {figure}
             </p>
