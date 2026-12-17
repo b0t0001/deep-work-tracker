@@ -335,7 +335,7 @@ void main(){
 `
 
 // 1 under the measured text lines plus 2.5% W, feathered by uSoft (the sky's mask)
-const QUIET = /* glsl */ `
+export const QUIET = /* glsl */ `
 uniform vec2 uRes;uniform float uSoft;uniform vec4 uRect[${TEXT_LINES.length}];
 float quiet(){
   float pad=0.025*uRes.x,m=0.;

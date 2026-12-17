@@ -10,7 +10,7 @@
  *
  * Draw order (`renderOrder`): 0 sky, 1 beams and the sun's burst, 2 the wood,
  * 2.4-2.5 the blossoms, depth then colour (`blossom/trees.ts`), 3 the warm light over the canopy, 4 the
- * long rays.
+ * long rays, 5 the far specks and 6 the near petals (`blossom/petals.ts`).
  *
  * The text lines are measured when the text shows (from two animation frames
  * later until its entrance has settled) and on resize, then reused: a frame
@@ -20,11 +20,19 @@
  * own colour to at least `uLift` (#8cbaef: ink at the detail line's 0.75
  * opacity reads about 5:1 on it), feathered over 4 x `uSoft`, so only the
  * darker outer sky changes and no pale box reads. The wood fades there too; the
- * blossoms are light and are left alone. Nothing is laid over text.
+ * blossoms and petals are only lifted toward white. Nothing is laid over text.
+ *
+ * The warm light is a gain, dst x (1 + k), not an additive glow: added light
+ * washed the pinks toward white, while a gain warms what is there and keeps
+ * its saturation - the nearest blend to the mockup's soft-light, which WebGL
+ * cannot read back to do exactly. It only brightens, so ink keeps its contrast.
  */
 import {
   AdditiveBlending,
   BufferAttribute,
+  CustomBlending,
+  DstColorFactor,
+  OneFactor,
   BufferGeometry,
   Mesh,
   OrthographicCamera,
@@ -32,6 +40,7 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
+  Vector3,
   Vector4
 } from 'three'
 import { POOL, SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
@@ -39,6 +48,7 @@ import { TEXT_LINES, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
 import { blossomAtlas } from './blossom/atlas'
+import { createPetals } from './blossom/petals'
 import { createGrove } from './blossom/trees'
 
 const INTRO_MS = 1500
@@ -99,7 +109,8 @@ uniform vec2 uRes;uniform vec2 uS;uniform float uR;uniform float uK;uniform vec3
 void main(){
   vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
   float f=1.-clamp(length(p-uS)/uR,0.,1.);
-  gl_FragColor=vec4(uC,uK*f);
+  // blended as dst*(1+src): a warm gain per channel
+  gl_FragColor=vec4(uC*uK*f,0.);
 }
 `
 
@@ -218,7 +229,8 @@ const course: SceneFactory = (ctx) => {
     uS: skyU.uS,
     uR: { value: 1 },
     uK: { value: 0 },
-    uC: { value: display('#ffc86e') }
+    // soft-light's 2b-1 for #ffc86e, its negative blue dropped (a gain cannot go below 0)
+    uC: { value: new Vector3(1, 0.57, 0) }
   }
   const scene = new Scene()
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -231,13 +243,14 @@ const course: SceneFactory = (ctx) => {
     depthTest: false,
     depthWrite: false
   })
-  // shortcut: additive warm light, not the mockup's soft-light; revisit with the canopy in Task 5
   const warmMat = new ShaderMaterial({
     uniforms: warmU,
     vertexShader: SKY_VERT,
     fragmentShader: WARM_FRAG,
     transparent: true,
-    blending: AdditiveBlending,
+    blending: CustomBlending,
+    blendSrc: DstColorFactor,
+    blendDst: OneFactor,
     depthTest: false,
     depthWrite: false
   })
@@ -281,6 +294,10 @@ const course: SceneFactory = (ctx) => {
   grove.blossomDepth.renderOrder = 2.4
   grove.blossoms.renderOrder = 2.5
   scene.add(grove.wood, grove.blossomDepth, grove.blossoms)
+  const petals = createPetals(atlas, { uRes: skyU.uRes, uSoft: skyU.uSoft, uRect: skyU.uRect })
+  petals.specks.renderOrder = 5
+  petals.near.renderOrder = 6
+  scene.add(petals.specks, petals.near)
   {
     // every tree in reach of the start is written before the first frame, not four a frame
     const p = pathAt(0)
@@ -342,7 +359,7 @@ const course: SceneFactory = (ctx) => {
 
   /** `ms` is the slide clock, `s` how far along the path, `intro` the beams' fade-in. */
 
-  const draw = (ms: number, s: number, intro: number, budget: number): void => {
+  const draw = (ms: number, s: number, intro: number, budget: number, dt: number): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
     ready = true
     const t = ms / 1000
@@ -407,7 +424,8 @@ const course: SceneFactory = (ctx) => {
         b < 0.15 ? 0 : b * 0.05
       )
     }
-    warmU.uK.value = 0.2 * intro
+    petals.update(t, dt, at.x, at.y, th, skyU.uO.value, skyU.uS.value, F, open, g)
+    warmU.uK.value = 0.4 * intro
     light.flush()
     rays.flush()
     renderer.render(scene, camera)
@@ -416,6 +434,7 @@ const course: SceneFactory = (ctx) => {
   let skipFrom: number | null = null
   let skipStart = 0
   let lastT = 0
+  let prevMs = 0
 
   return {
     introMs: INTRO_MS,
@@ -428,12 +447,14 @@ const course: SceneFactory = (ctx) => {
           ? base
           : skipStart + (1 - skipStart) * easeOut((ms - skipFrom) / SKIP_EASE_MS)
       if (ms >= INTRO_MS) onTextShow()
-      draw(ms, (SPEED * ms) / 1000, intro, 4)
+      const dt = Math.min(0.05, Math.max(0, (ms - prevMs) / 1000))
+      prevMs = ms
+      draw(ms, (SPEED * ms) / 1000, intro, 4, dt)
     },
     // the host calls this two frames after the text is in the DOM, so measure now
     still: () => {
       measure()
-      draw(STILL_MS, STILL_S, 1, POOL)
+      draw(STILL_MS, STILL_S, 1, POOL, 0)
     },
     skipIntro: () => {
       if (skipFrom !== null) return
@@ -452,6 +473,7 @@ const course: SceneFactory = (ctx) => {
       cancelAnimationFrame(rafB)
       cancelAnimationFrame(rafC)
       grove.dispose()
+      petals.dispose()
       quadGeo.dispose()
       skyMat.dispose()
       warmMat.dispose()
