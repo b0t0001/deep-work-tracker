@@ -169,6 +169,8 @@ const PHYS: Record<number, [number, number, number, number]> = {
   [WILLOW]: [1.2, 0.07, 9, 7.0]
 }
 const RISE = 1.15
+/** How far a shell behind the words dims, as one piece. */
+const SHELL_QUIET = '0.8'
 const launchAt = (i: number): number => 0.1 + i * GAP
 
 /** The fastest star's share of the radius: `speed` in the star loop, at most. */
@@ -358,7 +360,24 @@ const STAR = /* glsl */ `
     float sp = aApex.z * k * (aDir.z > 0.5 ? 0.45 : 1.0);
     return apex + aDir.xy * sp * e - vec2(0.0, aPhys.y * (tau - e) / k);
   }
-  vec2 at(float s) { return aShell.y > 2.5 ? rocketAt(s) : starAt(s); }`
+  vec2 at(float s) { return aShell.y > 2.5 ? rocketAt(s) : starAt(s); }
+  // How far a whole shell steps back for the words: the text mask read at its
+  // break and round its rim, so a burst near the text dims as one piece
+  // instead of being cut off at the edge of a box.
+  uniform sampler2D uTextMask;
+  float maskAt(vec2 w) {
+    vec4 c = view(vec2(w.x * uRes.y, ${HORIZON.toFixed(3)} * uRes.y - w.y * uRes.y));
+    return texture2D(uTextMask, c.xy * 0.5 + 0.5).a;
+  }
+  float shellQuiet(vec2 at, float r) {
+    float q = maskAt(at);
+    q = max(q, maskAt(at + vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at - vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at + vec2(0.0, r * 0.7)));
+    q = max(q, maskAt(at - vec2(0.0, r * 0.7)));
+    return 1.0 - ${SHELL_QUIET} * q;
+  }
+`
 
 const STRAND_VERT = /* glsl */ `
   ${COMMON}
@@ -430,7 +449,7 @@ const STRAND_VERT = /* glsl */ `
       b = (0.3 + 0.7 * pow(1.0 - u, 2.0)) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
     }
     if (rocket && s0 <= 0.0 && aStrip.x > 0.5) b = 0.0;
-    vC = c * b * 1.9 * zoomDim();
+    vC = c * b * 1.9 * zoomDim() * shellQuiet(apex, aApex.z);
   }`
 const STRAND_FRAG = /* glsl */ `
   ${COMMON}
@@ -472,6 +491,7 @@ const HEAD_VERT = /* glsl */ `
       vC = mix(aHue, vec3(1.0), spark ? 0.75 : 0.8)
         * (0.8 + 0.4 * hash(floor(uTime * 30.0) + aShell.w + aDir.x * 37.0))
         * (spark ? 1.7 * (0.35 + 0.65 * heat) : 1.0) * zoomDim();
+      vC *= shellQuiet(apex, aApex.z);
       gl_PointSize = (spark ? 4.2 * (0.5 + 0.5 * heat) : 7.0) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
       return;
     }
@@ -481,7 +501,7 @@ const HEAD_VERT = /* glsl */ `
     vC = mix(mix(aHue, vec3(1.0), 0.75), aTip, 0.5 * age) * (1.0 - smoothstep(0.5, 1.0, age)) * flick;
     gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
     if (uMirror > 0.5) vC = mix(vC, aHue * min(0.8, max(vC.r, max(vC.g, vC.b))), 0.75);
-    vC *= zoomDim();
+    vC *= zoomDim() * shellQuiet(apex, aApex.z);
   }`
 const HEAD_FRAG = /* glsl */ `
   ${COMMON}
@@ -503,6 +523,22 @@ const SMOKE_VERT = /* glsl */ `
   attribute vec3 aOff;    // offset in radii, size
   attribute vec3 aHue;
   varying vec3 vC;
+  // As in STAR: how far a whole shell steps back for the words: the text mask read at its
+  // break and round its rim, so a burst near the text dims as one piece
+  // instead of being cut off at the edge of a box.
+  uniform sampler2D uTextMask;
+  float maskAt(vec2 w) {
+    vec4 c = view(vec2(w.x * uRes.y, ${HORIZON.toFixed(3)} * uRes.y - w.y * uRes.y));
+    return texture2D(uTextMask, c.xy * 0.5 + 0.5).a;
+  }
+  float shellQuiet(vec2 at, float r) {
+    float q = maskAt(at);
+    q = max(q, maskAt(at + vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at - vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at + vec2(0.0, r * 0.7)));
+    q = max(q, maskAt(at - vec2(0.0, r * 0.7)));
+    return 1.0 - ${SHELL_QUIET} * q;
+  }
   void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vC = vec3(0.0);
     float since = uTime - aShell.x;
@@ -515,7 +551,7 @@ const SMOKE_VERT = /* glsl */ `
     vec2 p = apex + aOff.xy * aShell.y * (0.35 + 0.75 * grow + 0.04 * tau) + vec2(0.012, 0.004) * tau;
     gl_Position = clip(p);
     float lit = 0.9 * exp(-tau * 1.4) + 0.16 * (1.0 - smoothstep(2.0, 9.0, tau));
-    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau) * zoomDim() / uCam.z;
+    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau) * zoomDim() / uCam.z * shellQuiet(apex, aShell.y);
     gl_PointSize = aOff.z * uPR * uRes.y / 900.0 * zoomSize();
   }`
 const SMOKE_FRAG = /* glsl */ `

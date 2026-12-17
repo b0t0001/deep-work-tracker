@@ -107,7 +107,7 @@ function strengthOf(root: HTMLElement): number {
   const slides = root.querySelectorAll('.wrapped__slide')
   const cls = slides.length === 0 ? '' : slides[slides.length - 1].className
   const id = /wrapped__slide--([a-z]+)/.exec(cls)?.[1] ?? ''
-  return STRENGTH[id] ?? 1 // course and first need the full fade
+  return STRENGTH[id] ?? 1 // course needs the full fade
 }
 
 const LINES = [
