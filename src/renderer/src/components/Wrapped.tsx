@@ -294,7 +294,7 @@ export function WrappedStory({
         {showText && (
           <div key={slide.id} className={`wrapped__slide${back ? ' is-back' : ''}`}>
             <p
-              className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
+              className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}${slide.id === 'closing' ? ' wrapped__headline--sign' : ''}`}
               style={{ color: headline }}
             >
               {figure}

@@ -35,6 +35,8 @@ import {
 } from 'three'
 import { rng, warmUp } from '../sceneKitA'
 import type { SceneContext, WrappedScene } from '../scene'
+import { signIntroMs } from '@shared/wrappedScenes/neon'
+import { createSign } from './neon/sign'
 
 const INTRO_MS = 3000
 const STILL_AT = INTRO_MS + 4000
@@ -75,6 +77,9 @@ uniform vec3 uLight;
 uniform vec3 uCyan;
 uniform vec3 uCobalt;
 uniform vec3 uPink;
+// The neon sign's pink spill on the hill: centre and radius (CSS px), and the share of letters lit.
+uniform vec3 uSpill;
+uniform float uSpillN;
 
 // How grown and how bright the curtain is under this pixel, written once in
 // main from the sweep. Globals rather than two more arguments through curtain:
@@ -343,6 +348,7 @@ void main() {
 
   // Additive light, rolled off so dense rays saturate rather than clip.
   vec3 col = uNight + (1.0 - exp(-light * 1.25));
+  col += uPink * (0.12 * uSpillN * max(0.0, 1.0 - length(screen - uSpill.xy) / uSpill.z));
   // Film grain: a fixed speckle per device pixel.
   col += (hash(floor(gl_FragCoord.xy)) - 0.5) * 0.012;
   gl_FragColor = vec4(col, 1.0);
@@ -377,7 +383,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
     uLight: { value: rgb(P.light) },
     uCyan: { value: rgb(P.cyan) },
     uCobalt: { value: rgb(P.cobalt) },
-    uPink: { value: rgb(P.pink) }
+    uPink: { value: rgb(P.pink) },
+    uSpill: { value: new Vector3(0, 0, 1) },
+    uSpillN: { value: 0 }
   }
   const material = new ShaderMaterial({
     uniforms,
@@ -389,6 +397,9 @@ export default function closing(ctx: SceneContext): WrappedScene {
   const geometry = new PlaneGeometry(2, 2)
   const scene = new Scene()
   scene.add(new Mesh(geometry, material))
+  // The total, as a neon sign on the hill; the DOM headline is transparent (`wrapped__headline--sign`).
+  const sign = createSign(slide.headline)
+  scene.add(sign.mesh)
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
   /*
@@ -442,6 +453,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
     const block = lines.reduce((s, l) => s + l[5] + l[2] * l[4], 0)
     let y = (17 + height - foot) / 2 - block / 2
     let textEnd = left
+    let foot0 = y
     lines.forEach(([text, weight, size, track, lh, margin], i) => {
       y += margin
       let w = 0.6 * size * text.length
@@ -456,6 +468,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
       if (text === '') uniforms.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
       else uniforms.uLine.value[i].set(left - 6, y - pad, left + w + 6, y + box + pad)
       textEnd = Math.max(textEnd, left + w)
+      if (i === 0) foot0 = y + box
       y += box
     })
     // The text sits on the mountain: its shoulder clears the headline and runs just past the widest line.
@@ -466,14 +479,22 @@ export default function closing(ctx: SceneContext): WrappedScene {
       peakY,
       peakY + 0.07 * height
     )
+    // The sign, placed as the mockup's warp: it stands at the headline's left and foot, runs up
+    // the slope to the mountain's shoulder, and its scale follows its span (the mockup's 1300 px).
+    const span = Math.max(0.2 * width, uniforms.uPeak.value.x * width - left)
+    const m = span / 1300
+    sign.place(left, foot0, span, foot0 - 0.1 * span, m, width, height)
+    uniforms.uSpill.value.set(left + 0.495 * span, foot0 - 30 * m, 650 * m)
   }
   layout()
 
   let alive = true
-  document.fonts
-    ?.load('900 18px Archivo')
+  Promise.all([document.fonts?.load('900 18px Archivo'), document.fonts?.load('800 300px Archivo')])
     .then(() => {
-      if (alive) layout()
+      if (!alive) return
+      layout()
+      sign.invalidate()
+      ctx.redraw?.()
     })
     .catch(() => {})
 
@@ -494,9 +515,11 @@ export default function closing(ctx: SceneContext): WrappedScene {
   /** Past this the shader is linked whether the promise said so or not. */
   const COMPILE_DEADLINE_MS = 700
 
-  const draw = (t: number, grow = t): void => {
+  const draw = (t: number, grow = t, skipMs: number | null = null): void => {
     if (!ready && t < COMPILE_DEADLINE_MS) return
     ready = true
+    sign.draw(t / 1000, skipMs)
+    uniforms.uSpillN.value = sign.lit
     const q = Math.min(1, Math.max(0, grow / INTRO_MS))
     /*
      * The writing starts a beat in rather than at zero. The move that brings
@@ -521,7 +544,8 @@ export default function closing(ctx: SceneContext): WrappedScene {
   let skipAt = -1
   let skipGap = 0
   return {
-    introMs: INTRO_MS,
+    // Past the 3 s rule on purpose: the caption waits for the sign's last letter (CLAUDE.md).
+    introMs: signIntroMs(slide.headline),
     frame(t: number): void {
       if (skip) {
         skip = false
@@ -530,10 +554,11 @@ export default function closing(ctx: SceneContext): WrappedScene {
       }
       // A skip eases the rest of the rise in over SKIP_MS rather than cutting to it.
       const k = skipAt < 0 ? 0 : Math.min(1, (t - skipAt) / SKIP_MS)
-      draw(t, t + skipGap * k * k * (3 - 2 * k))
+      draw(t, t + skipGap * k * k * (3 - 2 * k), skipAt < 0 ? null : t - skipAt)
     },
     still(): void {
-      draw(STILL_AT)
+      // Every letter fully lit: a skip long since finished.
+      draw(STILL_AT, STILL_AT, 1e9)
     },
     skipIntro(): void {
       skip = true
@@ -553,6 +578,7 @@ export default function closing(ctx: SceneContext): WrappedScene {
       clearTimeout(timer)
       geometry.dispose()
       material.dispose()
+      sign.dispose()
     }
   }
 }
