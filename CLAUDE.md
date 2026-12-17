@@ -1369,7 +1369,10 @@ and shoves the specks, then drizzle with no lull and a big drop every 6-9 s.
 On 12/17 it became a marsh (*"make this look more like a swamp/marsh. add some
 grass"*): forty ink reed clumps on the water plane, some with cattails, each
 with a faint reflection broken into dashes, and a line of grass in uneven
-clumps along the far shore. A clump near the words dims as one piece rather
+clumps along the far shore. The reeds bend to wind from the left in gusts that
+travel across the marsh, and the water's tilt at each clump's foot rocks it,
+so a passing ripple - January's front most of all - moves the reeds it
+reaches (*"they should also be affected by the rain"*). A clump near the words dims as one piece rather
 than being cut by the mask; `first` does the same with whole firework shells
 (*"tf is this"* - a mask box truncating bursts reads as a hole). It shows no
 data. One full-screen draw; cheap by three rules the user gave -

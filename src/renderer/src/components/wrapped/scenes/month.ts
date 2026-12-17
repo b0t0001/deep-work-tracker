@@ -125,7 +125,7 @@ float blade(float d,float ww,float px){
   // a tapering stroke, antialiased down to a hairline tip
   return min(1.,2.*ww/px)*clamp((max(ww,0.5*px)-d)/px+0.5,0.,1.);
 }
-float reeds(vec2 p){
+float reeds(vec2 p,vec2 pg){
   float a=0.,px=1./uRes.y;
   for(int i=0;i<${REEDS};i++){
     vec4 r=uR[i];
@@ -138,11 +138,17 @@ float reeds(vec2 p){
     vec2 m0=(b+vec2(0.,h*0.5))*uRes.y/uRes+0.5,m1=(b+vec2(0.,h))*uRes.y/uRes+0.5;
     float quiet=1.-0.85*max(texture2D(uTextMask,m0).a,texture2D(uTextMask,m1).a);
     float ca=0.;
+    // Wind from the left in slow gusts that travel across the marsh, and the
+    // rain: the water's tilt at the clump's foot pushes it, so a ripple
+    // passing through (January's front most of all) rocks the whole clump.
+    float gust=0.5+0.5*sin(uT*0.35-b.x*1.6+0.7*sin(uT*0.13));
+    vec2 wg=grad(r.xy);
+    float rock=clamp(wg.x*0.9-wg.y*0.25,-0.6,0.6);
     for(int j=0;j<9;j++){
       float fj=float(j);
       float hj=h*(0.45+0.55*hash(vec2(r.z,fj)));
       float ox=(hash(vec2(fj,r.z))-0.5)*0.22*h;
-      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*1.3+0.025*sin(uT*0.5+r.z*6.+fj);
+      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*1.1+0.12+gust*(0.22+0.12*sin(uT*1.7-b.x*3.+fj*0.6+r.z))+rock;
       float t=(p.y-b.y)/hj;
       if(t>=0.&&t<=1.){
         float x=b.x+ox+lean*hj*t*t*0.6;
@@ -150,7 +156,7 @@ float reeds(vec2 p){
       }else if(t<0.&&t>-0.6){
         // the reflection, broken into the same horizontal dashes as the water
         float tt=-t;
-        float x=b.x+ox+lean*hj*tt*tt*0.6+sin(p.y*140.+uT*1.3+r.z)*1.2*w;
+        float x=b.x+ox+lean*hj*tt*tt*0.6+sin(p.y*140.+uT*1.3+r.z)*1.2*w+clamp(pg.x,-1.,1.)*0.012*h;
         float dash=step(0.35,hash(vec2(floor(p.y/(2.5*px)),r.z+fj)));
         ca=max(ca,0.28*(1.-tt/0.6)*dash*blade(abs(p.x-x),w*(1.-tt),px));
       }
@@ -210,7 +216,7 @@ void main(){
   vec3 ground=smoothstep(vec3(0.10),vec3(0.90),mix(PAPER,vec3(1.),haze));
   // specks: ink, drawn after the tone crush, faded by the same haze
   col=mix(col,INK,db.x*(1.-haze));
-  col=mix(col,INK,reeds(p)*(1.-haze*0.6));
+  col=mix(col,INK,reeds(p,gr)*(1.-haze*0.6));
   col=mix(col,FAR,shore(p));
   col=mix(col,ground,textMask());
   gl_FragColor=vec4(clamp(col,0.,1.),1.);
