@@ -25,8 +25,8 @@
  * The ribbon and the label layout read the same `pathAt` - one table of sine
  * terms in `@shared/wrappedScenes/race`, which also generates the GLSL.
  *
- * Under the slide's text the strands and dust fade to the night in the shape
- * of the letters (`textMask()`, per fragment, so a sprite's glow is handled
+ * Under the slide's text the strands and dust fade to the night in a wide soft
+ * box round each line (`textMask()`, per fragment, so a sprite's glow is handled
  * where it lands). No plate, no scrim.
  *
  * Draw calls: 5 (strands, heads, dust, label connectors, labels).

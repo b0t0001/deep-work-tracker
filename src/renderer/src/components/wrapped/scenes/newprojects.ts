@@ -18,7 +18,7 @@
  * The hero lanterns' motion is computed on the CPU (at most forty) and handed
  * to all three shaders as uniforms, so the dust round a lantern cannot drift
  * away from it. Under the slide's text the lanterns and dust fade to the night
- * in the shape of the letters (`textMask()`); nothing is laid over the words.
+ * in a wide soft box round each line (`textMask()`), the footer controls too; nothing is laid over the words.
  */
 import {
   BufferAttribute,

@@ -447,8 +447,15 @@ export async function runStory(
       const lines = await page<{ sel: string; box: DOMRect; rgba: number[]; cssWidth: number }[]>(`
         const r = document.createRange();
         const out = [];
-        for (const sel of ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']) {
-          const el = $(sel); if (!el) continue;
+        // The footer controls and Close have no fill of their own, so their text is
+        // measured against the scene behind it like the slide's lines. A disabled
+        // control (Back on the first slide) is exempt, as WCAG exempts inactive UI.
+        const chrome = [...document.querySelectorAll('.wrapped__foot > *'), $('.wrapped__close')]
+          .filter((el) => el && !el.disabled)
+          .map((el) => [el.classList.contains('wrapped__count') ? '.wrapped__count' : el.classList.contains('wrapped__close') ? '.wrapped__close' : el.getAttribute('aria-label') === 'Previous' ? '.wrapped__back' : '.wrapped__next', el]);
+        const text = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail'].map((sel) => [sel, $(sel)]);
+        for (const [sel, el] of [...text, ...chrome]) {
+          if (!el) continue;
           r.selectNodeContents(el);
           const b = r.getBoundingClientRect();
           const m = getComputedStyle(el).color.match(/[0-9.]+/g).map(Number);
@@ -457,14 +464,18 @@ export async function runStory(
           out.push({ sel, box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
         }
         $('.wrapped__slide').style.visibility = 'hidden';
+        $('.wrapped__foot').style.visibility = 'hidden';
+        $('.wrapped__close').style.visibility = 'hidden';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         return out;
       `)
       const bare = await wc.capturePage()
       await page(`
         $('.wrapped__slide').style.visibility = '';
+        $('.wrapped__foot').style.visibility = '';
+        $('.wrapped__close').style.visibility = '';
         const m = document.createElement('style'); m.id = 'story-mask';
-        m.textContent = '.wrapped__stage{visibility:hidden!important}.wrapped{background:#000!important}.wrapped::before,.wrapped::after{display:none!important}.wrapped__slide,.wrapped__slide *{color:#fff!important;opacity:1!important;text-shadow:none!important;animation:none!important}';
+        m.textContent = '.wrapped__stage{visibility:hidden!important}.wrapped{background:#000!important}.wrapped::before,.wrapped::after{display:none!important}.wrapped__slide,.wrapped__slide *{color:#fff!important;opacity:1!important;text-shadow:none!important;animation:none!important}.wrapped__foot *,.wrapped__close{color:#fff!important;opacity:1!important;border-color:transparent!important}';
         document.head.append(m);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       `)

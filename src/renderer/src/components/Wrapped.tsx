@@ -297,7 +297,7 @@ export function WrappedStory({
             <p
               className={`wrapped__headline${slide.headline.length > 12 ? ' is-long' : ''}`}
               style={{ color: headline }}
-              // Marks the count-up, so the stage's letter mask follows the changing figure.
+              // Marks the count-up, so the stage's text mask follows the changing figure.
               data-counting={counting ? '' : undefined}
             >
               {figure}

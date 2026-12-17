@@ -12,7 +12,7 @@
  * 2.4-2.5 the blossoms, depth then colour (`blossom/trees.ts`), 3 the warm light over the canopy, 4 the
  * long rays, 5 the far specks and 6 the near petals (`blossom/petals.ts`).
  *
- * Under the text the art fades out in the shape of the letters (`textMask()`,
+ * Under the text the art fades out in a wide soft box round each line (`textMask()`,
  * the stage's text mask): the wood to transparent, blossoms and petals lifted toward white, and the
  * beams, rays, burst and warm gain to nothing. The sky lifts to at least
  * #8cbaef there (the user chose this faint pale patch, 12/16/2026: a solid

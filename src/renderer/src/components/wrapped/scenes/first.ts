@@ -22,7 +22,7 @@
  * frame costs the CPU a few uniforms. Stars burn long and shells come 0.85 s
  * apart, so four or more breaks overlap and the show fills the frame edge to
  * edge, the lake under all of it. Under the text the scene's light fades to
- * the night in the shape of the letters (`textMask()`), and only once the text
+ * the night in a wide soft box round each line (`textMask()`), and only once the text
  * is on screen; nothing is drawn dark behind the words.
  */
 import {
@@ -112,7 +112,7 @@ export interface Plan {
  * left for the words. Successive shells are spread so each break lands on its
  * own ground and no two neighbours share a hue. Break centres keep out of the
  * band the headline sits in on the left - a core there would be the one thing
- * the letters would have to clear a hole in - but the embers cross it freely.
+ * the text's box would have to clear a hole in - but the embers cross it freely.
  *
  * The last entry is the one the drone opens on (see HERO): the lowest of the
  * big shells and right of the type, so the pull-back is a move up and out

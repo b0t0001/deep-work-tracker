@@ -92,8 +92,8 @@ const rgba = (c: Rgb, a: number): string => `rgba(${c[0]},${c[1]},${c[2]},${a})`
 
 /*
  * The exposure. Everything in it is light added to a flat night, so under the
- * text it fades back to that night in the shape of the letters (`textMask()`):
- * a strand runs up to a letter and goes quiet round it, with no box.
+ * text it fades back to that night in a wide soft box round each line
+ * (`textMask()`): a strand runs up to the words and goes quiet well short of them.
  */
 const FRAG = `
 precision highp float;

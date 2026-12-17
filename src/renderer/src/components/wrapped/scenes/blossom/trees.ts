@@ -357,7 +357,7 @@ void main(){
     c=mix(c,uRim,line(.88*vSun,max(.07,fw*.5),fw)*.4);
   }
   float a=clamp(.5+(1.-abs(vLat))/fw,0.,1.);
-  // to transparent in the shape of the letters
+  // to transparent in the soft box round each line
   a*=1.-textMask();
   gl_FragColor=vec4(c,a);
 }
@@ -425,7 +425,7 @@ export type Grove = {
 
 /**
  * `shared` carries the uniforms the grove reads from the scene: uRes, uO, uS
- * (sun, device px y down), the letter mask's, uF, uT, uA, uGx. They are set by the
+ * (sun, device px y down), the text mask's, uF, uT, uA, uGx. They are set by the
  * scene each frame; the grove sets uSlot and uCS.
  */
 export function createGrove(

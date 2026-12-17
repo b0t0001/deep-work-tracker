@@ -61,7 +61,7 @@ export interface SceneContext {
    */
   redraw?: () => void
   /**
-   * The letter mask's uniforms (`TEXT_MASK_GLSL` in `textMask.ts`). Put these
+   * The text mask's uniforms (`TEXT_MASK_GLSL` in `textMask.ts`). Put these
    * same objects into a material's uniforms rather than copies: the stage
    * redraws the mask on text show, resize and through the text's entrance,
    * and only a shared object carries that into every material.

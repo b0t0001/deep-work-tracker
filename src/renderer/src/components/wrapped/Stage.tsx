@@ -315,7 +315,7 @@ export default function Stage({
     stillFrame: number
     reduced: boolean
     /**
-     * The letter mask every scene samples (`textMask.ts`). Redrawn when the
+     * The text mask every scene samples (`textMask.ts`). Redrawn when the
      * text is shown, on resize, and every frame while the text's entrance
      * runs; emptied on slide change, so no halo of the slide before reaches
      * the next scene or the move between them.

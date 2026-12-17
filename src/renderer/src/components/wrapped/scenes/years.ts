@@ -52,7 +52,7 @@
  * light away as they do, and a cell too small to draw is not drawn: **the far
  * end is the deep dark at the vanishing point.** The vanishing point sits right
  * of the text column, so the left wall runs behind the words and fades out
- * round the letters there.
+ * round the text there.
  *
  * ### Strands, not glow
  *
@@ -285,7 +285,7 @@ void main() {
     float glint = 0.24 * exp(-dPx / (1.4 * uPR));
     light += (core + glint) * uAmp[l];
   }
-  /* Under the text the light fades to the night in the shape of the letters. */
+  /* Under the text the light fades to the night in the soft box round each line. */
   col += hue * light * vis * (1.0 - textMask());
 
   gl_FragColor = vec4(col, 1.0);

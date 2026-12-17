@@ -16,7 +16,7 @@
  *
  * Draw calls: the sky and water (one full-screen triangle) and the glade (one
  * instanced draw). Under the text the art fades to the sky or water beneath it
- * in the shape of the letters (`textMask()`); the ground is left alone. No
+ * in a wide soft box round each line (`textMask()`); the ground is left alone. No
  * plate or veil.
  */
 import {

@@ -10,7 +10,7 @@
  * no edge reads, and a scene fades its art to its own ground by it.
  *
  * - **Half the drawing size.** The mask is soft, so half resolution loses
- *   nothing and keeps the upload under 1 MB at 2560x1440.
+ *   nothing and quarters the upload (3.7 MB at 2560x1440 and DPR 1).
  * - **Computed per pixel**, as the GLSL did: the distance to each line box,
  *   max over the lines, so it is exactly that smoothstep rather than a blur
  *   approximating it.
@@ -76,7 +76,18 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
   return lines
 }
 
-const LINES = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']
+/**
+ * The slide's lines, then the controls over the scene: Back, the count, Next
+ * and Close have no fill of their own, so the art fades under them the same
+ * way (the scene caps they had were replaced by this).
+ */
+const LINES = [
+  '.wrapped__headline',
+  '.wrapped__caption',
+  '.wrapped__detail',
+  '.wrapped__foot > *',
+  '.wrapped__close'
+]
 
 function running(el: Element): boolean {
   return el.getAnimations().some((a) => a.playState === 'running')
@@ -152,9 +163,7 @@ export function createTextMask(): TextMask {
       const scale = w / cssW
       const reach = boxPad(cssW) + boxFeather(cssW)
       const origin = root.getBoundingClientRect()
-      for (const selector of LINES) {
-        const el = root.querySelector<HTMLElement>(selector)
-        if (el === null) continue
+      for (const el of root.querySelectorAll<HTMLElement>(LINES.join(','))) {
         if (colourAlpha(getComputedStyle(el).color) <= 0) continue
         const alpha = fadedIn(el, root)
         if (alpha <= 0) continue

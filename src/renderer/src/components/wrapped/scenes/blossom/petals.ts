@@ -132,7 +132,7 @@ export type Petals = {
   dispose(): void
 }
 
-/** `shared` carries uRes and the letter mask's uniforms from the scene. */
+/** `shared` carries uRes and the text mask's uniforms from the scene. */
 export function createPetals(
   atlas: { texture: Texture; uv: Record<string, Uv> },
   shared: Record<string, IUniform>
