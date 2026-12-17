@@ -1,5 +1,18 @@
 # Wrapped: the text clears the art in the shape of the letters
 
+> **Revised 12/16/2026, after building it: the shape is a wide soft box per
+> line, not the letters.** On the blossom slide the letter-shaped clearing
+> traced every word in blue sky - *"the blue outline looks horrendous"*. A
+> clearing that follows the letters always draws their outline in the
+> ground. The user chose instead the blossom slide's original shape, the one
+> they had praised: each text line's box plus 2.5% of the width held fully
+> clear, fading to nothing over 4 x max(12, 0.014 W) px - so gradual no edge
+> reads - applied to every slide, the art fading to the slide's own ground
+> (never to black). Everything else below stands: one shared mask texture,
+> each scene fading its own art by it, following the entrance, the blossom
+> slide's sky lift and lightening still removed. Where this document says
+> "letters" or "glyphs", read "the line's box".
+
 **Date:** 2026-12-16
 **Branch:** `wrapped-rev2`
 

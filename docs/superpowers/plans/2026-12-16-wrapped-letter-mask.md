@@ -10,6 +10,18 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-wrapped-letter-mask-design.md`
 
+## Revision (12/16/2026)
+
+The letter-shaped mask was built (Tasks 1-3) and rejected on sight: it traced
+each word in sky. **Task 2b** replaces what `textMask.ts` draws: per text line,
+the line's DOM box expanded by `0.025 * W` held at 1, fading to 0 over
+`4 * max(12, 0.014 * W)` CSS px (the old blossom `QUIET` shape), drawn on the
+mask canvas as a filled rounded box blurred to that falloff. Glyph drawing,
+`corePx` and per-glyph placement go. Everything bound to the mask (course,
+the Task 3 scenes) picks it up unchanged. Verify on course first and show the
+user before Tasks 3-6 continue; Task 3's commit (093f83f) is kept and
+verified after.
+
 ## Global Constraints
 
 - The art fades to **transparent** (to the slide's own ground); never darkened on a light ground or lightened on a dark one; no plates, scrims, vignettes, text shadows, boxes or straight edges near text.
