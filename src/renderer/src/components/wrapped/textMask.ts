@@ -11,7 +11,7 @@
  * - **Half the drawing size.** A halo is soft by definition, so half
  *   resolution loses nothing and keeps the upload under 1 MB at 2560x1440.
  * - **A core and a falloff.** The core is each glyph dilated by `corePx`
- *   (at least 4 device px, about 0.05 x the font) and held at 1: that is
+ *   (at least 6 device px, about 0.05 x the font) and held at 1: that is
  *   where the story check's `glyph` contrast figure looks, so contrast comes
  *   from the core. The falloff is the dilated glyph blurred by `haloPx`
  *   (0.06 x the font, floor 2 mask px), which falls to nothing about
@@ -47,9 +47,9 @@ export interface TextMask {
 
 type Box = { left: number; top: number; width: number; height: number }
 
-/** The core's dilation radius in mask px; `scale` is mask px per CSS px. Floor 2 (4 device px): at 3 the texture filter left wood a px off a caption glyph. */
+/** The core's dilation radius in mask px; `scale` is mask px per CSS px. Floor 3 (6 device px): the core's anti-aliased edge is sampled a texel out, so 4 left wood inside the check's 2 px ring. */
 export function corePx(fontPx: number, scale: number): number {
-  return Math.max(2, 0.05 * fontPx * scale)
+  return Math.max(3, 0.05 * fontPx * scale)
 }
 
 /**
@@ -195,8 +195,12 @@ export function createTextMask(): TextMask {
           const left = r.left - origin.left
           const top = r.top - origin.top
           glyphs.push({ left, top, width: r.width, height: r.height })
-          const ascent = sharpCtx.measureText(ch).fontBoundingBoxAscent
-          const x = left * scale
+          const m = sharpCtx.measureText(ch)
+          const ascent = m.fontBoundingBoxAscent
+          // A digit is centred in its DOM rect: the canvas has no font-variant-numeric, so a
+          // tabular figure is wider in the DOM than its proportional glyph here.
+          const digit = ch >= '0' && ch <= '9'
+          const x = digit ? (left + r.width / 2) * scale - m.width / 2 : left * scale
           const y = top * scale + ascent
           sharpCtx.fillText(ch, x, y)
           sharpCtx.strokeText(ch, x, y)
