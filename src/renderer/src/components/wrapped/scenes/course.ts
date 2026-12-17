@@ -12,15 +12,11 @@
  * 2.4-2.5 the blossoms, depth then colour (`blossom/trees.ts`), 3 the warm light over the canopy, 4 the
  * long rays, 5 the far specks and 6 the near petals (`blossom/petals.ts`).
  *
- * The text lines are measured when the text shows (from two animation frames
- * later until its entrance has settled) and on resize, then reused: a frame
- * measures nothing. The wood fades under them; the blossoms do not.
- *
- * Contrast: under every measured text line plus 2.5% W the sky shader lifts its
- * own colour to at least `uLift` (#8cbaef: ink at the detail line's 0.75
- * opacity reads about 5:1 on it), feathered over 4 x `uSoft`, so only the
- * darker outer sky changes and no pale box reads. The wood fades there too; the
- * blossoms and petals are only lifted toward white. Nothing is laid over text.
+ * Under the text the art fades out in the shape of the letters (`textMask()`,
+ * the stage's letter mask): wood, blossoms and petals to transparent, and the
+ * beams, rays, burst and warm gain to nothing. The sky is ground and is never
+ * changed there, so nothing under the words differs from elsewhere but the art
+ * thinning out round each glyph. Nothing is laid over text.
  *
  * The warm light is a gain, dst x (1 + k), not an additive glow: added light
  * washed the pinks toward white, while a gain warms what is there and keeps
@@ -40,13 +36,13 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector3,
-  Vector4
+  Vector3
 } from 'three'
 import { POOL, SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
-import { TEXT_LINES, display, lineRects, placeRects } from '../contrast'
+import { display } from '../contrast'
 import { warmUp } from '../sceneKitA'
-import type { SceneFactory } from '../scene'
+import type { SceneFactory, SceneContext } from '../scene'
+import { TEXT_MASK_GLSL } from '../textMask'
 import { blossomAtlas } from './blossom/atlas'
 import { createPetals } from './blossom/petals'
 import { createGrove } from './blossom/trees'
@@ -54,8 +50,6 @@ import { createGrove } from './blossom/trees'
 const INTRO_MS = 1500
 const SKIP_EASE_MS = 350
 const COMPILE_DEADLINE_MS = 700
-/** How long after the text shows its lines are followed while they settle. */
-const FOLLOW_MS = 1200
 /** The reduced-motion still: walked eight units, beams at 4 s. */
 const STILL_S = 8
 const STILL_MS = 4000
@@ -79,18 +73,8 @@ void main(){ gl_Position = vec4(position.xy, 0., 1.); }
 
 // The mockup's createRadialGradient(S, 0, O, .85W): circles slide from S to O while growing.
 const SKY_FRAG = /* glsl */ `
-uniform vec2 uRes;uniform vec2 uS;uniform vec2 uO;uniform float uR;uniform float uSoft;
-uniform vec3 uLift;uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
-uniform vec4 uRect[${TEXT_LINES.length}];
-float quiet(){
-  float pad=0.025*uRes.x,m=0.;
-  for(int i=0;i<${TEXT_LINES.length};i++){
-    vec4 r=uRect[i];
-    vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(pad,pad+4.*uSoft,length(o)));
-  }
-  return m;
-}
+uniform vec2 uRes;uniform vec2 uS;uniform vec2 uO;uniform float uR;
+uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
 void main(){
   vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
   vec2 d=uO-uS,q=p-uS;
@@ -99,18 +83,18 @@ void main(){
   vec3 c=mix(uC0,uC1,smoothstep(0.,.12,t));
   c=mix(c,uC2,smoothstep(.12,.4,t));
   c=mix(c,uC3,smoothstep(.4,1.,t));
-  c=mix(c,max(c,uLift),quiet());
   gl_FragColor=vec4(c,1.);
 }
 `
 
 const WARM_FRAG = /* glsl */ `
+${TEXT_MASK_GLSL}
 uniform vec2 uRes;uniform vec2 uS;uniform float uR;uniform float uK;uniform vec3 uC;
 void main(){
   vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
   float f=1.-clamp(length(p-uS)/uR,0.,1.);
   // blended as dst*(1+src): a warm gain per channel
-  gl_FragColor=vec4(uC*uK*f,0.);
+  gl_FragColor=vec4(uC*uK*f*(1.-textMask()),0.);
 }
 `
 
@@ -120,14 +104,16 @@ varying float vA;varying vec3 vC;
 void main(){ vA=alpha;vC=tint;gl_Position = vec4(position.xy, 0., 1.); }
 `
 const STRAND_FRAG = /* glsl */ `
+${TEXT_MASK_GLSL}
 varying float vA;varying vec3 vC;
-void main(){ gl_FragColor=vec4(vC,vA); }
+void main(){ gl_FragColor=vec4(vC,vA*(1.-textMask())); }
 `
 
 /** A fixed buffer of `n` quads (strands), each rewritten in place every frame. */
 function strands(
   n: number,
-  colour: (i: number) => string
+  colour: (i: number) => string,
+  mask: SceneContext['textMask']
 ): {
   mesh: Mesh
   put: (i: number, x0: number, y0: number, x1: number, y1: number, w: number, a: number) => void
@@ -155,6 +141,7 @@ function strands(
   geo.setAttribute('tint', new BufferAttribute(tint, 3))
   geo.setIndex(new BufferAttribute(index, 1))
   const mat = new ShaderMaterial({
+    uniforms: { ...mask },
     vertexShader: STRAND_VERT,
     fragmentShader: STRAND_FRAG,
     transparent: true,
@@ -209,20 +196,15 @@ const course: SceneFactory = (ctx) => {
   const { renderer } = ctx
   let width = Math.max(1, ctx.width)
   let height = Math.max(1, ctx.height)
-  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
   const skyU = {
     uRes: { value: new Vector2() },
     uS: { value: new Vector2() },
     uO: { value: new Vector2() },
     uR: { value: 1 },
-    uSoft: { value: 12 },
     uC0: { value: display('#f4f8ff') },
     uC1: { value: display('#a9d0f7') },
     uC2: { value: display('#4f8fdc') },
-    uC3: { value: display('#1c3f93') },
-    // ink holds 4.5:1 here at the detail line's 0.75 opacity: 0.65 of the way from #4f8fdc to #a9d0f7
-    uLift: { value: display('#8cbaef') },
-    uRect: { value: rects }
+    uC3: { value: display('#1c3f93') }
   }
   const warmU = {
     uRes: skyU.uRes,
@@ -230,7 +212,8 @@ const course: SceneFactory = (ctx) => {
     uR: { value: 1 },
     uK: { value: 0 },
     // soft-light's 2b-1 for #ffc86e, its negative blue dropped (a gain cannot go below 0)
-    uC: { value: new Vector3(1, 0.57, 0) }
+    uC: { value: new Vector3(1, 0.57, 0) },
+    ...ctx.textMask
   }
   const scene = new Scene()
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
@@ -269,8 +252,8 @@ const course: SceneFactory = (ctx) => {
     { length: BURST },
     (_, i) => 0.02 + 0.03 * Math.abs(Math.sin(i * 1.7))
   )
-  const light = strands(BEAMS + BURST, (i) => (i < BEAMS ? '#ffd48a' : '#fffbe8'))
-  const rays = strands(RAYS, () => '#ffe0a0')
+  const light = strands(BEAMS + BURST, (i) => (i < BEAMS ? '#ffd48a' : '#fffbe8'), ctx.textMask)
+  const rays = strands(RAYS, () => '#ffe0a0', ctx.textMask)
   light.mesh.renderOrder = 1
   rays.mesh.renderOrder = 4
   scene.add(sky, light.mesh, warm, rays.mesh)
@@ -282,8 +265,7 @@ const course: SceneFactory = (ctx) => {
     uRes: skyU.uRes,
     uO: skyU.uO,
     uS: skyU.uS,
-    uSoft: skyU.uSoft,
-    uRect: skyU.uRect,
+    ...ctx.textMask,
     uF: { value: 1 },
     uT: { value: 0 },
     uA: { value: 0 },
@@ -294,7 +276,7 @@ const course: SceneFactory = (ctx) => {
   grove.blossomDepth.renderOrder = 2.4
   grove.blossoms.renderOrder = 2.5
   scene.add(grove.wood, grove.blossomDepth, grove.blossoms)
-  const petals = createPetals(atlas, { uRes: skyU.uRes, uSoft: skyU.uSoft, uRect: skyU.uRect })
+  const petals = createPetals(atlas, { uRes: skyU.uRes, ...ctx.textMask })
   petals.specks.renderOrder = 5
   petals.near.renderOrder = 6
   scene.add(petals.specks, petals.near)
@@ -311,7 +293,6 @@ const course: SceneFactory = (ctx) => {
     skyU.uRes.value.set(w, h)
     skyU.uO.value.set(0.58 * w, 0.45 * h)
     skyU.uR.value = 0.85 * w
-    skyU.uSoft.value = Math.max(12, 0.014 * w)
     groveU.uF.value = 0.33 * w
     warmU.uR.value = 0.45 * w
     light.size(w, h)
@@ -324,38 +305,6 @@ const course: SceneFactory = (ctx) => {
     ready = true
   }
   warmUp(renderer, [[scene, camera]]).then(done, done)
-
-  // The text's lines, measured off the frame path (lineRects allocates).
-  const measure = (): void => placeRects(renderer, width, height, lineRects(), rects)
-  // rafA: the entrance follow chain; rafB/rafC: a two-frame measure after a resize.
-  let rafA = 0
-  let rafB = 0
-  let rafC = 0
-  // Two frames: React commits the text through its scheduler, which can land after one.
-  // It leaves a running follow chain alone.
-  const measureSoon = (): void => {
-    cancelAnimationFrame(rafB)
-    cancelAnimationFrame(rafC)
-    rafB = requestAnimationFrame(() => {
-      rafC = requestAnimationFrame(measure)
-    })
-  }
-  let shown = false
-  const onTextShow = (): void => {
-    if (shown) return
-    shown = true
-    // The lines slide and rise in for up to ~800 ms after they show: follow them on
-    // animation frames (not in frame()) until they rest. The first measure is two
-    // frames on, for the reason at measureSoon.
-    const until = performance.now() + FOLLOW_MS
-    let n = 0
-    const follow = (): void => {
-      if (++n >= 2) measure()
-      // at least two frames whatever the clock says: a hidden window's frames come ~1 s apart
-      if (n < 2 || performance.now() < until) rafA = requestAnimationFrame(follow)
-    }
-    rafA = requestAnimationFrame(follow)
-  }
 
   /** `ms` is the slide clock, `s` how far along the path, `intro` the beams' fade-in. */
 
@@ -447,32 +396,24 @@ const course: SceneFactory = (ctx) => {
         skipFrom === null
           ? base
           : skipStart + (1 - skipStart) * easeOut((ms - skipFrom) / SKIP_EASE_MS)
-      if (ms >= INTRO_MS) onTextShow()
       const dt = Math.min(0.05, Math.max(0, (ms - prevMs) / 1000))
       prevMs = ms
       draw(ms, (SPEED * ms) / 1000, intro, 4, dt)
     },
-    // the host calls this two frames after the text is in the DOM, so measure now
     still: () => {
-      measure()
       draw(STILL_MS, STILL_S, 1, POOL, 0)
     },
     skipIntro: () => {
       if (skipFrom !== null) return
       skipFrom = lastT
       skipStart = smooth(lastT / INTRO_MS)
-      onTextShow()
     },
     resize: (w, h) => {
       width = Math.max(1, w)
       height = Math.max(1, h)
       layout()
-      measureSoon()
     },
     dispose: () => {
-      cancelAnimationFrame(rafA)
-      cancelAnimationFrame(rafB)
-      cancelAnimationFrame(rafC)
       grove.dispose()
       petals.dispose()
       quadGeo.dispose()

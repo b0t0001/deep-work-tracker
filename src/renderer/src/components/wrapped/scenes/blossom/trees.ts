@@ -38,7 +38,8 @@ import {
   type Texture
 } from 'three'
 import { BLOSSOMS_PER_TREE, POOL, retained, type TreeSpec } from '@shared/wrappedScenes/walk'
-import { TEXT_LINES, display } from '../../contrast'
+import { display } from '../../contrast'
+import { TEXT_MASK_GLSL } from '../../textMask'
 import type { Uv } from './atlas'
 
 const TRUNK = 15
@@ -334,22 +335,8 @@ void main(){
 }
 `
 
-// 1 under the measured text lines plus 2.5% W, feathered by uSoft (the sky's mask)
-export const QUIET = /* glsl */ `
-uniform vec2 uRes;uniform float uSoft;uniform vec4 uRect[${TEXT_LINES.length}];
-float quiet(){
-  float pad=0.025*uRes.x,m=0.;
-  for(int i=0;i<${TEXT_LINES.length};i++){
-    vec4 r=uRect[i];
-    vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(pad,pad+4.*uSoft,length(o)));
-  }
-  return m;
-}
-`
-
 const WOOD_FRAG = /* glsl */ `
-${QUIET}
+${TEXT_MASK_GLSL}
 uniform vec3 uWood;uniform vec3 uDark;uniform vec3 uLight;uniform vec3 uRim;
 varying float vLat;varying float vU;varying float vSeed;varying float vSun;
 float h1(float n){ return fract(sin(n)*43758.5453); }
@@ -370,9 +357,8 @@ void main(){
     c=mix(c,uRim,line(.88*vSun,max(.07,fw*.5),fw)*.4);
   }
   float a=clamp(.5+(1.-abs(vLat))/fw,0.,1.);
-  // the mockup faded the wood as one layer (x0.08); here every overlapping branch
-  // would keep its own 8% and they stack dark behind the type, so it goes entirely
-  a*=1.-quiet();
+  // to transparent in the shape of the letters
+  a*=1.-textMask();
   gl_FragColor=vec4(c,a);
 }
 `
@@ -402,7 +388,7 @@ void main(){
 `
 
 const BLOSSOM_FRAG = /* glsl */ `
-${QUIET}
+${TEXT_MASK_GLSL}
 uniform sampler2D uAtlas;
 varying vec2 vUv;varying float vAlpha;
 void main(){
@@ -410,19 +396,17 @@ void main(){
   // the atlas is uploaded premultiplied
 #ifdef DEPTH_ONLY
   // only a truly opaque texel may block what is behind it
-  if(t.a<.99) discard;
+  // and none where the letter mask is fading it out, or a faded bloom would occlude
+  if(t.a<.99||textMask()>.5) discard;
   gl_FragColor=t;
 #else
   if(t.a<.02) discard;
-  // Not faded under the text, but a bloom's darker centre or a leaf is lifted toward
-  // white there, to a display luma of 0.78, so the 0.75-opacity detail line holds 4.5:1.
   vec3 c=t.rgb/max(t.a,1e-4);
   // the per-bloom variation is a lift toward white, not transparency: a pixel the
   // depth pass blocked must be covered fully, or the sky shows through as a rim
   c=mix(c,vec3(1.),(1.-vAlpha)*.6);
-  float L=dot(c,vec3(.2126,.7152,.0722));
-  c=mix(c,vec3(1.),quiet()*clamp((.78-L)/max(1.-L,1e-4),0.,1.));
-  gl_FragColor=vec4(c*t.a,t.a);
+  // premultiplied: faded to transparent under the text, in the letters' shape
+  gl_FragColor=vec4(c*t.a,t.a)*(1.-textMask());
 #endif
 }
 `
@@ -439,7 +423,7 @@ export type Grove = {
 
 /**
  * `shared` carries the uniforms the grove reads from the scene: uRes, uO, uS
- * (sun, device px y down), uSoft, uRect, uF, uT, uA, uGx. They are set by the
+ * (sun, device px y down), the letter mask's, uF, uT, uA, uGx. They are set by the
  * scene each frame; the grove sets uSlot and uCS.
  */
 export function createGrove(

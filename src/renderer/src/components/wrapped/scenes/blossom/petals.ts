@@ -15,9 +15,8 @@
  * the world that projects to screen upper-left (behind and to the left): the
  * user's standing request, the mirror of the mockup's flipped region.
  *
- * Contrast: under the measured text lines (`quiet()`) a petal's own colour is
- * lifted toward white to a display luma of 0.78, the blossoms' rule, so the
- * 0.75-opacity detail line holds 4.5:1. Nothing is laid over the text.
+ * Under the text a petal fades to transparent in the shape of the letters
+ * (`textMask()`). Nothing is laid over the text.
  */
 import {
   BufferAttribute,
@@ -36,19 +35,12 @@ import {
 } from 'three'
 import { GUST_EXTRA, NEAR, SPECKS, beam } from '@shared/wrappedScenes/walk'
 import { display } from '../../contrast'
+import { TEXT_MASK_GLSL } from '../../textMask'
 import type { Uv } from './atlas'
-import { QUIET } from './trees'
 
 const N = NEAR + GUST_EXTRA
 /** Specks from here on respawn only upper-left (the mockup's `i >= 3900`). */
 const UL_FROM = SPECKS - 1100
-
-const LIFT = /* glsl */ `
-vec3 lift(vec3 c){
-  float L=dot(c,vec3(.2126,.7152,.0722));
-  return mix(c,vec3(1.),quiet()*clamp((.78-L)/max(1.-L,1e-4),0.,1.));
-}
-`
 
 const SPECK_VERT = /* glsl */ `
 uniform vec2 uRes;
@@ -62,8 +54,7 @@ void main(){
 }
 `
 const SPECK_FRAG = /* glsl */ `
-${QUIET}
-${LIFT}
+${TEXT_MASK_GLSL}
 uniform vec3 uPink;
 varying vec4 vS;
 void main(){
@@ -71,7 +62,7 @@ void main(){
   vec2 p=(gl_PointCoord-.5)*(max(vS.x,vS.y)+2.)/(vS.xy*.5);
   float k=1.-smoothstep(.55,1.,length(p));
   if(k<=0.) discard;
-  gl_FragColor=vec4(lift(vS.w>.5?vec3(1.):uPink),vS.z*k);
+  gl_FragColor=vec4(vS.w>.5?vec3(1.):uPink,vS.z*k*(1.-textMask()));
 }
 `
 
@@ -97,8 +88,7 @@ void main(){
 }
 `
 const NEAR_FRAG = /* glsl */ `
-${QUIET}
-${LIFT}
+${TEXT_MASK_GLSL}
 uniform sampler2D uAtlas;
 varying vec2 vUv;varying vec2 vGold;varying float vAlpha;varying float vGoldA;
 void main(){
@@ -107,7 +97,7 @@ void main(){
   vec3 g=vGoldA>0.?texture2D(uAtlas,vGold).rgb*vGoldA:vec3(0.);
   float a=t.a*vAlpha;
   if(a<.004&&g.r<.004) discard;
-  gl_FragColor=vec4(lift(t.rgb/max(t.a,1e-4))*a+g,a);
+  gl_FragColor=vec4(t.rgb*vAlpha+g,a)*(1.-textMask());
 }
 `
 
@@ -134,7 +124,7 @@ export type Petals = {
   dispose(): void
 }
 
-/** `shared` carries uRes, uSoft and uRect from the scene. */
+/** `shared` carries uRes and the letter mask's uniforms from the scene. */
 export function createPetals(
   atlas: { texture: Texture; uv: Record<string, Uv> },
   shared: Record<string, IUniform>
