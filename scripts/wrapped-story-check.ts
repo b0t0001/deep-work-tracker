@@ -191,8 +191,6 @@ interface Line {
   glyph: number
   /** Percent of the line's glyph area under 4.5. */
   share: number
-  /** A transparent line drawn by the scene instead (the closing neon sign): not measured, not a pass. */
-  sign?: boolean
 }
 interface SlideResult {
   index: number
@@ -456,7 +454,7 @@ export async function runStory(
           const m = getComputedStyle(el).color.match(/[0-9.]+/g).map(Number);
           let a = m[3] ?? 1;
           for (let n = el; n; n = n.parentElement) a *= Number(getComputedStyle(n).opacity);
-          out.push({ sel, isSign: el.classList.contains('wrapped__headline--sign'), box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
+          out.push({ sel, box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
         }
         $('.wrapped__slide').style.visibility = 'hidden';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -474,15 +472,9 @@ export async function runStory(
       await page(`$('#story-mask').remove()`)
       const scale = bare.getSize().width / (lines[0]?.cssWidth ?? w)
       for (const line of lines) {
+        // A line nobody can read is a failure, not a pass.
         if (line.rgba[3] === 0) {
-          if (!line.isSign) failures.push(`${index} ${line.sel} transparent`)
-          contrast.push({
-            sel: line.sel.replace('.wrapped__', ''),
-            box: NaN,
-            glyph: NaN,
-            share: 0,
-            sign: true
-          })
+          failures.push(`${index} ${line.sel} transparent`)
           continue
         }
         const c = boxContrast(bare, mask, scale, line.box, line.rgba)
@@ -506,9 +498,7 @@ export async function runStory(
       ground: groundRgb
     })
     errors = []
-    const c = contrast
-      .map((l) => (l.sign ? `${l.sel} sign` : `${l.sel} ${l.glyph} (${l.share}% low)`))
-      .join(', ')
+    const c = contrast.map((l) => `${l.sel} ${l.glyph} (${l.share}% low)`).join(', ')
     console.log(
       `  ${String(index).padStart(2)} ${info.id.padEnd(12)} cpu ${cpu ? `${cpu.median}/${cpu.p95} ms` : '-'}` +
         `  synced ${cpu ? `${cpu.syncedMedian}/${cpu.syncedP95} ms` : '-'}` +
