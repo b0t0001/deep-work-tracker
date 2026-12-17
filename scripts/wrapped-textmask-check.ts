@@ -23,7 +23,7 @@ function ok(name: string, pass: boolean, detail = ''): void {
 
 console.log('haloPx')
 ok('headline falloff: 0.06 x font', Math.abs(haloPx(80, 0.5) - 2.4) < 1e-9, String(haloPx(80, 0.5)))
-ok('detail falloff: the 0.5 floor wins', haloPx(13, 0.5) === 0.5, String(haloPx(13, 0.5)))
+ok('detail falloff: the 8 device px floor wins', haloPx(13, 0.5) === 2, String(haloPx(13, 0.5)))
 ok('headline core: 0.05 x font', Math.abs(corePx(120, 0.5) - 3) < 1e-9, String(corePx(120, 0.5)))
 ok('detail core: the 4 device px floor wins', corePx(13, 0.5) === 2, String(corePx(13, 0.5)))
 

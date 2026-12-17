@@ -14,7 +14,8 @@
  *   (at least 4 device px, about 0.05 x the font) and held at 1: that is
  *   where the story check's `glyph` contrast figure looks, so contrast comes
  *   from the core. The falloff is the dilated glyph blurred by `haloPx`
- *   (0.06 x the font), which falls to nothing about 0.12 x the font out - a
+ *   (0.06 x the font, floor 2 mask px), which falls to nothing about
+ *   max(0.12 x the font, 8 device px) out - a
  *   soft edge that still follows each letter rather than merging a headline
  *   into one slab.
  * - **Glyph by glyph, not line by line.** Each character is drawn at its own
@@ -51,9 +52,12 @@ export function corePx(fontPx: number, scale: number): number {
   return Math.max(2, 0.05 * fontPx * scale)
 }
 
-/** The falloff's blur radius in mask px: twice the gain over it falls to ~0 at 0.12 x the font. */
+/**
+ * The falloff's blur radius in mask px: twice the gain over it falls to ~0 at 2 sigma, so
+ * max(0.12 x the font, 8 device px). The floor keeps a visible gap of ground round a caption.
+ */
 export function haloPx(fontPx: number, scale: number): number {
-  return Math.max(0.5, 0.06 * fontPx * scale)
+  return Math.max(2, 0.06 * fontPx * scale)
 }
 
 /** One box per rendered line: rects sharing a line merged, empty ones dropped. */
