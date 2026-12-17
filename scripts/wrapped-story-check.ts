@@ -456,7 +456,7 @@ export async function runStory(
           const m = getComputedStyle(el).color.match(/[0-9.]+/g).map(Number);
           let a = m[3] ?? 1;
           for (let n = el; n; n = n.parentElement) a *= Number(getComputedStyle(n).opacity);
-          out.push({ sel, box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
+          out.push({ sel, isSign: el.classList.contains('wrapped__headline--sign'), box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
         }
         $('.wrapped__slide').style.visibility = 'hidden';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -475,6 +475,7 @@ export async function runStory(
       const scale = bare.getSize().width / (lines[0]?.cssWidth ?? w)
       for (const line of lines) {
         if (line.rgba[3] === 0) {
+          if (!line.isSign) failures.push(`${index} ${line.sel} transparent`)
           contrast.push({
             sel: line.sel.replace('.wrapped__', ''),
             box: NaN,

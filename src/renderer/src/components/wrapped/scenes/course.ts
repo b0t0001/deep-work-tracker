@@ -359,11 +359,12 @@ const course: SceneFactory = (ctx) => {
 
   /** `ms` is the slide clock, `s` how far along the path, `intro` the beams' fade-in. */
 
+  const atBuf = { x: 0, y: 0, heading: 0 }
   const draw = (ms: number, s: number, intro: number, budget: number, dt: number): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
     ready = true
     const t = ms / 1000
-    const at = pathAt(s)
+    const at = pathAt(s, atBuf)
     const th = at.heading + 0.0024 * Math.sin(3.6 * t)
     const g = gust(t)
     const w = skyU.uRes.value.x
@@ -480,6 +481,7 @@ const course: SceneFactory = (ctx) => {
       light.dispose()
       rays.dispose()
       atlas.texture.dispose()
+      atlas.canvas.width = 0
     }
   }
 }

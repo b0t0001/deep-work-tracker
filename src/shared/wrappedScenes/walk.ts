@@ -79,17 +79,28 @@ function legIndex(s: number): number {
   return lo
 }
 
-export function pathAt(s: number): { x: number; y: number; heading: number } {
+type PathPoint = { x: number; y: number; heading: number }
+
+/** Writes into `out` when given, so a per-frame caller allocates nothing. */
+export function pathAt(s: number, out: PathPoint = { x: 0, y: 0, heading: 0 }): PathPoint {
   const g = legAt(legIndex(s))
   const d = s - g.s0
-  if (d <= g.L) return { x: g.x + Math.cos(g.h) * d, y: g.y + Math.sin(g.h) * d, heading: g.h }
+  if (d <= g.L) {
+    out.x = g.x + Math.cos(g.h) * d
+    out.y = g.y + Math.sin(g.h) * d
+    out.heading = g.h
+    return out
+  }
   const a = (d - g.L) / RAD
   const ex = g.x + Math.cos(g.h) * g.L
   const ey = g.y + Math.sin(g.h) * g.L
   const cx = ex - Math.sin(g.h) * RAD * g.turn
   const cy = ey + Math.cos(g.h) * RAD * g.turn
   const h = g.h + g.turn * a
-  return { x: cx + Math.sin(h) * RAD * g.turn, y: cy - Math.cos(h) * RAD * g.turn, heading: h }
+  out.x = cx + Math.sin(h) * RAD * g.turn
+  out.y = cy - Math.cos(h) * RAD * g.turn
+  out.heading = h
+  return out
 }
 
 function arcMiddle(g: Leg): number {

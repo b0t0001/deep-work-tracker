@@ -2072,7 +2072,11 @@ app.whenReady().then(async () => {
       trips: Number(arg('trips') ?? 0),
       hold: arg('hold')
         ? ((): { slide: number; seconds: number } => {
-            const [slide, seconds] = (arg('hold') as string).split(':').map(Number)
+            const [a, b] = (arg('hold') as string).split(':')
+            const slide = Number(a)
+            const seconds = b === undefined ? 60 : Number(b)
+            if (!Number.isFinite(slide) || !Number.isFinite(seconds))
+              throw new Error(`--hold expects <slide>[:seconds], got ${arg('hold')}`)
             return { slide, seconds }
           })()
         : null,

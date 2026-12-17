@@ -3018,9 +3018,10 @@ than no spec.
   `setBackupDirectory` and its `app_settings` key work; no picker calls them.
   The automatic default is what matters and it is correct, so this is a
   convenience, not a hole.
-- **Three night slides ground at (1,1,1), not (11,12,16).** `week`, `output`
-  and `timer`, at every window size; the other six night slides are correct.
-  (1,1,1) is night's own *linear* value, so something in those three scenes
+- **Two night slides ground at (1,1,1), not (11,12,16).** `week` and `timer`,
+  at every window size; `output` now grounds elsewhere (reported as art to
+  the edges) and the other night slides are correct.
+  (1,1,1) is night's own *linear* value, so something in those two scenes
   reaches the screen having been sRGB-converted twice. `SLIDE_LOOK` gives all
   nine the same `ground: 'night'`, so it is scene-local, and removing
   `output.ts`'s `scene.background = new Color(...)` does **not** fix it -

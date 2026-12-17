@@ -73,7 +73,11 @@ function lobe(q: CanvasRenderingContext2D, kind: Kind, col: Stops, blur: number)
   q.fill()
 }
 
-export function blossomAtlas(): { texture: CanvasTexture; uv: Record<Name, Uv> } {
+export function blossomAtlas(): {
+  texture: CanvasTexture
+  uv: Record<Name, Uv>
+  canvas: HTMLCanvasElement
+} {
   const w = CELL * COLS
   const h = CELL * ROWS
   const canvas = document.createElement('canvas')
@@ -92,5 +96,5 @@ export function blossomAtlas(): { texture: CanvasTexture; uv: Record<Name, Uv> }
     // canvas rows run down, texture v runs up
     uv[name] = [x / w, 1 - (y + CELL) / h, (x + CELL) / w, 1 - y / h]
   })
-  return { texture: new CanvasTexture(canvas), uv }
+  return { texture: new CanvasTexture(canvas), uv, canvas }
 }
