@@ -162,9 +162,14 @@ these limits are part of done:
   holds the bloom, petal, leaf and gold variants, plus the pre-blurred near
   versions.
 - **Fixed buffers, sized once when the scene is made.** The sizes are:
-  - the tree pool (about 48 slots);
-  - blossom instances (at most 40,000);
-  - specks (5,000) and near petals (360).
+  - the tree pool, `POOL = 384`;
+  - blossom instances, `BLOSSOMS_PER_TREE = 320` a tree, 122,880 in all
+    (28 bytes each, about 3.4 MB);
+  - specks (5,000), near petals (280) and gust extras (80).
+
+  Why not 48 slots: about 150 or more trees stand within the radius a
+  crown can project from, and the measured maximum in range is 347. 384 is
+  that times 1.1, rounded up to 32.
 
   Walking recycles slots. Nothing grows with time on the slide, and nothing
   is allocated per frame.

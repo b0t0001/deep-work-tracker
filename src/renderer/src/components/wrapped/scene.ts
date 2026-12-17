@@ -108,8 +108,6 @@ export type TransitionFactory = (context: {
 export interface SceneModule {
   default: SceneFactory
   transitionIn?: string
-  /** Start expensive work at the stage's device size before the slide is reached. */
-  prepare?: (width: number, height: number) => void
 }
 
 const sceneModules = import.meta.glob<SceneModule>('./scenes/*.ts')
@@ -124,13 +122,6 @@ export async function loadScene(slide: Slide, unitKey?: string): Promise<SceneMo
     if (load) return load()
   }
   return null
-}
-
-/** Scenes slow enough to build that they start when Wrapped opens: course's scroll. */
-const PREPARED = ['course']
-export function prepareScenes(width: number, height: number): void {
-  for (const name of PREPARED)
-    void sceneModules[`./scenes/${name}.ts`]?.().then((m) => m.prepare?.(width, height))
 }
 
 /** A transition by name, falling back to `match`, then to none (a cut). */

@@ -39,7 +39,7 @@ import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
 import { PALETTE, slideLook } from '@shared/wrappedPalette'
 import { textLines } from '@shared/wrappedScenes/week'
-import { loadScene, loadTransition, prepareScenes } from './scene'
+import { loadScene, loadTransition } from './scene'
 import type { ScenePalette, WrappedScene, WrappedTransition } from './scene'
 
 /** Chromium's own cap on this machine would be 2; soft art shows no stair-steps. */
@@ -396,7 +396,6 @@ export default function Stage({
         t.setSize(Math.round(w * ratio), Math.round(h * ratio))
       }
       state.finish.material.uniforms.uTexel.value = [1 / w, 1 / h]
-      prepareScenes(Math.round(w * ratio), Math.round(h * ratio))
       state.current?.resize(w, h)
       state.outgoing?.resize(w, h)
       state.transition?.resize(w, h)

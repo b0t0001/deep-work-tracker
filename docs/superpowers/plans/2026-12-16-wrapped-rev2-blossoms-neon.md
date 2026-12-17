@@ -58,14 +58,15 @@ The mockups it names are the reference for the look:
   - JS heap within 2 MB of its start value after 60 s on the course slide.
 - Pool sizes, a **ruling against the spec's "about 48 slots / at most
   40,000"**:
-  - the tree pool is `POOL = 192` and blossom instances
-    `BLOSSOMS_PER_TREE = 320` (61,440 in all);
+  - the tree pool is `POOL = 384` and blossom instances
+    `BLOSSOMS_PER_TREE = 320` (122,880 in all);
   - specks `SPECKS = 5000`, near petals `NEAR = 280`, gust extras
     `GUST_EXTRA = 80`.
 
   Why: at the mockup's density, about 150 trees stand within the radius
-  from which a crown can project on screen, so 48 slots would pop. At 28
-  bytes an instance this is still about 1.7 MB. Task 4 updates the spec's
+  from which a crown can project on screen, so 48 slots would pop; the
+  measured maximum in range is 347 (x1.1, rounded up to 32, is 384). At 28
+  bytes an instance this is about 3.4 MB. Task 4 updates the spec's
   numbers to match.
 - Screen mapping, taken from the approved mockup:
   - the camera looks straight up, with `O = (0.58W, 0.45H)` and focal
@@ -135,7 +136,7 @@ The mockups it names are the reference for the look:
     - a tree whose nearest path point within ±30 is under 3.6 is dropped.
   - `visibleRadius(height: number): number`, which is `1.3·W/F·height`, that
     is `3.94·height`.
-  - `RETAIN = 40`, `POOL = 192`, `BLOSSOMS_PER_TREE = 320`, `SPECKS = 5000`,
+  - `RETAIN = 40`, `POOL = 384`, `BLOSSOMS_PER_TREE = 320`, `SPECKS = 5000`,
     `NEAR = 280`, `GUST_EXTRA = 80`, `SPEED = 1.25`.
   - `gust(t: number): number`. The mockup's formula with the Global
     Constraints values.

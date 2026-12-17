@@ -27,6 +27,12 @@ for (const id of Object.keys(SLIDE_LOOK)) {
   check(`${id} headline`, contrast(look.headline, look.background) >= 4.5)
   check(`${id} text`, contrast(look.text, look.background) >= 4.5)
 }
+check(
+  'course is ink on sky',
+  SLIDE_LOOK.course.ground === 'sky' &&
+    SLIDE_LOOK.course.headline === 'ink' &&
+    contrast(PALETTE.ink, PALETTE.sky) >= 4.5
+)
 const unknown = slideLook('nope')
 check('unknown is night', unknown.ground === 'night' && unknown.background === PALETTE.night)
 check('unknown is yellow', unknown.headline === PALETTE.yellow)

@@ -1341,28 +1341,7 @@ and packing are pure in `shared/wrappedScenes/month.ts`, pinned by
 0.9 of the way to white inside each measured line plus 2.5% W - the art goes
 quiet, nothing is laid over it.
 
-**The scroll (`course`, 12/05/2026).** Five rounds of hand-drawn shanshui
-read as imitations; the slide is now Lingdong Huang's procedural generator
-**shan-shui-inf (MIT, 2018)**, seed `20261205`, frame A1 of
-`shanshui-inf-A2.html` - white ground `#fbfbf9` (`Ground` gained `white`),
-strokes 1.7x darker, far ink blue-grey, near ink near-black. The generator is
-**vendored as JavaScript** in `scenes/shanshui/gen.js`, MIT notice at the top:
-~3,900 lines of dense geometry, where a TypeScript port would only be a place
-for the picture to drift from the approved still. It runs inside one function
-with `Math` shadowed locally, so its `Math.random` draws from its own seeded
-PRNG and the global is never touched; eslint skips it and `gen.d.ts` types
-it. The A1 recolour and depth bands are pure in
-`shared/wrappedScenes/course.ts` (`wrapped-course-check`). **All of it runs
-in a worker** (`scenes/shanshui/worker.ts`): generating took ~0.9 s and
-rasterising ~0.9 s, and on the main thread that one task froze the ink
-transition. The worker is started when Wrapped opens (`SceneModule.prepare`,
-called by the Stage at its size), parses once per run, and answers a size
-with four premultiplied layers (water, far, middle, near), capped at
-2560 px; the last size is cached, so a revisit costs four texture uploads,
-one a frame. Until they land the slide is paper and the text still comes at
-`introMs`; under reduced motion the scene asks for a redraw (`ctx.redraw`)
-when they do. Laid in far to near over 2.3 s; then two mist bands
-drift across the ridge feet and the water shimmers.
+**The course slide** is being rebuilt as the blossom walk (a walk under cherry blossoms, looking straight up); the design is `docs/superpowers/specs/2026-12-16-wrapped-rev2-blossoms-neon-design.md`.
 
 **Verifying a scene without the preview: the shoot harness.**
 `npx electron-vite build`, then

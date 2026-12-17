@@ -1,330 +1,369 @@
 /**
- * `course`: a hand-scroll landscape from Lingdong Huang's shan-shui-inf (MIT),
- * seed 20261205, frame A1 of the approved mockup
- * (`.superpowers/brainstorm/573-1796494276/content/shanshui-inf-A2.html`).
+ * `course`: a walk under cherry blossoms, looking straight up. This file is the
+ * sky and its light; the trees (Task 5) and petals (Task 6) are drawn between
+ * and over them. The approved mockup is `notes/wrapped-frames/proto/12-course-
+ * blossom-walk.html`.
  *
- * The generator (`shanshui/gen.js`, vendored as JavaScript) writes the scroll
- * as SVG polylines in greys; `@shared/wrappedScenes/course` recolours each
- * chunk by depth. All of that, and drawing it onto four layers - water, far,
- * middle and near - happens in a worker (`shanshui/worker.ts`): about 1.8 s of
- * work that on the main thread stalled the transition into the slide. It is
- * started when Wrapped opens (`prepare`), the layers for the last size asked
- * for are kept, so a revisit costs four texture uploads, one a frame. One
- * full-screen draw composites them over white and multiplies by the paper,
- * as the mockup's `mix-blend-mode: multiply` does.
+ * The sun is fixed in the world, so its screen position S swings round the view
+ * as the path turns. Everything is derived from the camera's walk (`pathAt`),
+ * nothing is stepped per frame.
  *
- * Motion: once the layers land the scroll is laid in far to near, one layer
- * after another; then two mist bands drift across the ridge feet at two speeds
- * and the water strokes shimmer. Until they land the slide is paper, and the
- * text does not wait for them past `introMs`.
+ * Draw order (`renderOrder`): 0 sky, 1 beams and the sun's burst, [2 canopy,
+ * Task 5], 3 the warm light over the canopy, 4 the long rays.
  *
- * Contrast: the left of the slide fades to paper as mist (the mockup's), so
- * does the strip under the footer's buttons, and the ink fades 0.9 of the way
- * to paper inside each measured text line plus 2.5% W. No plate. Arrives by
- * the ink transition.
+ * Contrast: under every measured text line plus 2.5% W the sky shader mixes its
+ * own colour toward the pale stop, feathered by `uSoft`, so ink holds 4.5:1 over
+ * the dark outer stops. The scene changes its own art; nothing is laid over text.
  */
 import {
-  DataTexture,
-  LinearFilter,
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
   Mesh,
   OrthographicCamera,
   PlaneGeometry,
-  RGBAFormat,
   Scene,
   ShaderMaterial,
   Vector2,
-  Vector4,
-  type Texture
+  Vector4
 } from 'three'
-import { VIEW } from '@shared/wrappedScenes/course'
-import type { LayerReply, LayerRequest } from './shanshui/worker'
-import { TEXT_LINES, lineRects, placeRects } from '../contrast'
+import { SPEED, beam, gust, pathAt } from '@shared/wrappedScenes/walk'
+import { TEXT_LINES, display, lineRects, placeRects } from '../contrast'
 import { warmUp } from '../sceneKitA'
 import type { SceneFactory } from '../scene'
+import { blossomAtlas } from './blossom/atlas'
 
-export const transitionIn = 'ink'
-
-const INTRO_MS = 2300
-/** When each layer starts, after the layers land: water and far together, then middle, then near. */
-const LAYER_START = [0, 0, 650, 1300]
-const LAYER_MS = 1000
+const INTRO_MS = 1500
 const SKIP_EASE_MS = 350
-const RESIZE_DEBOUNCE_MS = 200
 const COMPILE_DEADLINE_MS = 700
-/** Raster is capped here on its long side: four layers at 4K would be 130 MB for no visible gain. */
-const MAX_RASTER = 2560
+/** The reduced-motion still: walked eight units, beams at 4 s. */
+const STILL_S = 8
+const STILL_MS = 4000
+/** The sun in the world, as (ahead, left) of the camera at heading 0. */
+const SUN: [number, number] = [0.55, -0.25]
+const BEAMS = 230
+const BURST = 48
+const RAYS = 40
+const TAU = 6.2832
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x))
+const easeOut = (x: number): number => 1 - Math.pow(1 - clamp01(x), 3)
 const smooth = (x: number): number => {
   x = clamp01(x)
   return x * x * (3 - 2 * x)
 }
-const easeOut = (x: number): number => 1 - Math.pow(1 - clamp01(x), 3)
 
-/** The raster size for a drawing of device size dw x dh. */
-const rasterSize = (dw: number, dh: number): [number, number] => {
-  const k = Math.min(1, MAX_RASTER / Math.max(dw, dh, 1))
-  return [Math.max(1, Math.round(dw * k)), Math.max(1, Math.round(dh * k))]
-}
-
-let worker: Worker | null = null
-let nextId = 0
-const waiting = new Map<
-  number,
-  { resolve: (r: LayerReply) => void; reject: (e: unknown) => void }
->()
-/** One size is kept: the last one asked for, which is the stage's. */
-let cache: { key: string; layers: Promise<LayerReply> } | null = null
-
-function layersFor(w: number, h: number): Promise<LayerReply> {
-  const key = `${w}x${h}`
-  if (cache?.key === key) return cache.layers
-  if (worker === null) {
-    worker = new Worker(new URL('./shanshui/worker.ts', import.meta.url), { type: 'module' })
-    worker.onmessage = (e: MessageEvent<LayerReply>) => {
-      const r = e.data
-      console.info(
-        `[course] ${r.w}x${r.h}: generated in ${r.generateMs} ms, rasterised in ${r.rasteriseMs} ms (worker)`
-      )
-      waiting.get(r.id)?.resolve(r)
-      waiting.delete(r.id)
-    }
-    worker.onerror = (e) => {
-      console.error('course: the scroll worker failed', e.message)
-      for (const w of waiting.values()) w.reject(e)
-      waiting.clear()
-      cache = null
-    }
-  }
-  const id = nextId++
-  const layers = new Promise<LayerReply>((resolve, reject) => waiting.set(id, { resolve, reject }))
-  worker.postMessage({ id, w, h } satisfies LayerRequest)
-  cache = { key, layers }
-  return layers
-}
-
-let prepTimer: ReturnType<typeof setTimeout> | null = null
-/** Wrapped calls this when it opens and on resize, with the stage's device size. */
-export function prepare(dw: number, dh: number): void {
-  if (prepTimer !== null) clearTimeout(prepTimer)
-  prepTimer = setTimeout(() => {
-    prepTimer = null
-    void layersFor(...rasterSize(dw, dh)).catch(() => undefined)
-  }, RESIZE_DEBOUNCE_MS)
-}
-
-const VERT = /* glsl */ `
-varying vec2 vUv;
-void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }
+const SKY_VERT = /* glsl */ `
+void main(){ gl_Position = vec4(position.xy, 0., 1.); }
 `
 
-const FRAG = /* glsl */ `
-varying vec2 vUv;
-uniform sampler2D uL0;uniform sampler2D uL1;uniform sampler2D uL2;uniform sampler2D uL3;
-uniform vec4 uFade;uniform vec2 uRes;uniform vec2 uYMap;uniform float uT;uniform float uMotion;
+// The mockup's createRadialGradient(S, 0, O, .85W): circles slide from S to O while growing.
+const SKY_FRAG = /* glsl */ `
+uniform vec2 uRes;uniform vec2 uS;uniform vec2 uO;uniform float uR;uniform float uSoft;
+uniform vec3 uC0;uniform vec3 uC1;uniform vec3 uC2;uniform vec3 uC3;
 uniform vec4 uRect[${TEXT_LINES.length}];
-const vec3 PAPER=vec3(251.,251.,249.)/255.;
-float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float vnoise(vec2 p){
-  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-  return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
-}
-float fbm(vec2 p){float a=0.,w=.5;for(int i=0;i<3;i++){a+=w*vnoise(p);p*=2.1;w*=.5;}return a;}
-/** 1 on a measured text line, easing to 0 across 2.5% of the width around it. */
 float quiet(){
   float pad=0.025*uRes.x,m=0.;
   for(int i=0;i<${TEXT_LINES.length};i++){
     vec4 r=uRect[i];
     vec2 o=max(max(r.xy-gl_FragCoord.xy,gl_FragCoord.xy-r.zw),0.);
-    m=max(m,1.-smoothstep(0.,pad,length(o)));
+    m=max(m,1.-smoothstep(pad,pad+uSoft,length(o)));
   }
   return m;
 }
-/** A soft band of mist along scroll height y0, drifting at speed v. */
-float mist(float sy,float x,float y0,float hw,float v,float seed){
-  float d=(sy-y0)/hw;
-  return exp(-d*d)*smoothstep(.3,.75,fbm(vec2(x*2.2-uT*v,sy/hw*.8+seed)));
-}
 void main(){
-  // the layers arrive top row first
-  vec2 uv=vec2(vUv.x,1.-vUv.y);
-  vec3 col=vec3(1.);
-  // the water shimmers: a small sideways wobble on its own layer only
-  vec2 wuv=uv+vec2(0.0011*uMotion*sin(uv.y*620.+uT*1.3),0.);
-  vec4 c=texture2D(uL0,wuv)*uFade.x;col=c.rgb+col*(1.-c.a);
-  c=texture2D(uL1,uv)*uFade.y;col=c.rgb+col*(1.-c.a);
-  c=texture2D(uL2,uv)*uFade.z;col=c.rgb+col*(1.-c.a);
-  c=texture2D(uL3,uv)*uFade.w;col=c.rgb+col*(1.-c.a);
-  col*=PAPER;
-  float sy=uYMap.x+uv.y*uYMap.y;
-  float x=uv.x*uRes.x/uRes.y;
-  float m=max(.5*mist(sy,x,470.,34.,.012,0.),.4*mist(sy,x,575.,40.,.024,7.));
-  col=mix(col,PAPER,m*uFade.w);
-  // the mockup's left mist: paper at .97, .9 by 30%, gone by 52%
-  float a=uv.x<.3?mix(.97,.9,uv.x/.3):mix(.9,0.,clamp((uv.x-.3)/.22,0.,1.));
-  col=mix(col,PAPER,a);
-  // the footer's Back / Next sit on the foreground trees: their feet go to mist
-  col=mix(col,PAPER,0.85*(1.-smoothstep(.04,.15,vUv.y)));
-  col=mix(col,PAPER,0.9*quiet());
-  gl_FragColor=vec4(col,1.);
+  vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
+  vec2 d=uO-uS,q=p-uS;
+  float a=dot(d,d)-uR*uR,qd=dot(q,d);
+  float t=clamp((qd-sqrt(max(qd*qd-a*dot(q,q),0.)))/a,0.,1.);
+  vec3 c=mix(uC0,uC1,smoothstep(0.,.12,t));
+  c=mix(c,uC2,smoothstep(.12,.4,t));
+  c=mix(c,uC3,smoothstep(.4,1.,t));
+  c=mix(c,uC1,quiet());
+  gl_FragColor=vec4(c,1.);
 }
 `
+
+const WARM_FRAG = /* glsl */ `
+uniform vec2 uRes;uniform vec2 uS;uniform float uR;uniform float uK;uniform vec3 uC;
+void main(){
+  vec2 p=vec2(gl_FragCoord.x,uRes.y-gl_FragCoord.y);
+  float f=1.-clamp(length(p-uS)/uR,0.,1.);
+  gl_FragColor=vec4(uC,uK*f);
+}
+`
+
+const STRAND_VERT = /* glsl */ `
+attribute float alpha;attribute vec3 tint;
+varying float vA;varying vec3 vC;
+void main(){ vA=alpha;vC=tint;gl_Position = vec4(position.xy, 0., 1.); }
+`
+const STRAND_FRAG = /* glsl */ `
+varying float vA;varying vec3 vC;
+void main(){ gl_FragColor=vec4(vC,vA); }
+`
+
+/** A fixed buffer of `n` quads (strands), each rewritten in place every frame. */
+function strands(
+  n: number,
+  colour: (i: number) => string
+): {
+  mesh: Mesh
+  put: (i: number, x0: number, y0: number, x1: number, y1: number, w: number, a: number) => void
+  size: (w: number, h: number) => void
+  dispose: () => void
+} {
+  const pos = new Float32Array(n * 12)
+  const alpha = new Float32Array(n * 4)
+  const tint = new Float32Array(n * 12)
+  const index = new Uint16Array(n * 6)
+  for (let i = 0; i < n; i++) {
+    const c = display(colour(i))
+    for (let v = 0; v < 4; v++) tint.set([c.r, c.g, c.b], (i * 4 + v) * 3)
+    index.set(
+      [0, 1, 2, 0, 2, 3].map((k) => k + i * 4),
+      i * 6
+    )
+  }
+  const geo = new BufferGeometry()
+  const pa = new BufferAttribute(pos, 3)
+  const aa = new BufferAttribute(alpha, 1)
+  geo.setAttribute('position', pa)
+  geo.setAttribute('alpha', aa)
+  geo.setAttribute('tint', new BufferAttribute(tint, 3))
+  geo.setIndex(new BufferAttribute(index, 1))
+  const mat = new ShaderMaterial({
+    vertexShader: STRAND_VERT,
+    fragmentShader: STRAND_FRAG,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthTest: false,
+    depthWrite: false
+  })
+  const mesh = new Mesh(geo, mat)
+  mesh.frustumCulled = false
+  let dw = 1
+  let dh = 1
+  return {
+    mesh,
+    size: (w, h) => {
+      dw = w
+      dh = h
+    },
+    // device pixels, y down; `w` is the stroke width in device pixels
+    put: (i, x0, y0, x1, y1, w, a) => {
+      const dx = x1 - x0
+      const dy = y1 - y0
+      const k = w / 2 / (Math.hypot(dx, dy) || 1)
+      const nx = -dy * k
+      const ny = dx * k
+      const xs = [x0 + nx, x0 - nx, x1 - nx, x1 + nx]
+      const ys = [y0 + ny, y0 - ny, y1 - ny, y1 + ny]
+      for (let v = 0; v < 4; v++) {
+        pos[(i * 4 + v) * 3] = (xs[v] / dw) * 2 - 1
+        pos[(i * 4 + v) * 3 + 1] = 1 - (ys[v] / dh) * 2
+        alpha[i * 4 + v] = a
+      }
+      pa.needsUpdate = true
+      aa.needsUpdate = true
+    },
+    dispose: () => {
+      geo.dispose()
+      mat.dispose()
+    }
+  }
+}
 
 const course: SceneFactory = (ctx) => {
   const { renderer } = ctx
   let width = Math.max(1, ctx.width)
   let height = Math.max(1, ctx.height)
   const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
-  const uniforms = {
-    uL0: { value: null as Texture | null },
-    uL1: { value: null as Texture | null },
-    uL2: { value: null as Texture | null },
-    uL3: { value: null as Texture | null },
-    uFade: { value: new Vector4() },
+  const skyU = {
     uRes: { value: new Vector2() },
-    uYMap: { value: new Vector2() },
-    uT: { value: 0 },
-    uMotion: { value: 1 },
+    uS: { value: new Vector2() },
+    uO: { value: new Vector2() },
+    uR: { value: 1 },
+    uSoft: { value: 12 },
+    uC0: { value: display('#f4f8ff') },
+    uC1: { value: display('#a9d0f7') },
+    uC2: { value: display('#4f8fdc') },
+    uC3: { value: display('#1c3f93') },
     uRect: { value: rects }
   }
-  const slots = [uniforms.uL0, uniforms.uL1, uniforms.uL2, uniforms.uL3]
-  let disposed = false
-  /** Textures on screen, and the set still being uploaded one a frame. */
-  let shown: DataTexture[] = []
-  let incoming: DataTexture[] = []
-  let uploaded = 0
-  /** Host time the layers first went on screen; the laying-in runs from here. */
-  let readyAt: number | null = null
-  let reduced = false
-
-  const request = (): void => {
-    const ratio = renderer.getPixelRatio()
-    const [w, h] = rasterSize(Math.round(width * ratio), Math.round(height * ratio))
-    layersFor(w, h).then(
-      (r) => {
-        if (disposed || r.w !== w || r.h !== h) return
-        for (const t of incoming) t.dispose()
-        incoming = r.layers.map((d) => {
-          const tex = new DataTexture(d, r.w, r.h, RGBAFormat)
-          tex.minFilter = LinearFilter
-          tex.magFilter = LinearFilter
-          tex.needsUpdate = true
-          return tex
-        })
-        uploaded = 0
-        // with no loop running, nobody else would draw what just landed
-        if (reduced) ctx.redraw?.()
-      },
-      () => undefined
-    )
+  const warmU = {
+    uRes: skyU.uRes,
+    uS: skyU.uS,
+    uR: { value: 1 },
+    uK: { value: 0 },
+    uC: { value: display('#ffc86e') }
   }
-  /** Upload the incoming layers, `perCall` at a time; swap them in when all are up. */
-  const upload = (perCall: number): boolean => {
-    if (incoming.length === 0) return false
-    for (let n = 0; n < perCall && uploaded < incoming.length; n++)
-      renderer.initTexture(incoming[uploaded++])
-    if (uploaded < incoming.length) return false
-    for (const t of shown) t.dispose()
-    shown = incoming
-    incoming = []
-    shown.forEach((t, i) => (slots[i].value = t))
-    return true
-  }
+  const scene = new Scene()
+  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
-  const layout = (): void => {
-    const ratio = renderer.getPixelRatio()
-    uniforms.uRes.value.set(Math.round(width * ratio), Math.round(height * ratio))
-    // slice: the scroll's visible height, and where it starts, in scroll units
-    const span = Math.min(VIEW.h, (VIEW.w * height) / width)
-    uniforms.uYMap.value.set(VIEW.y + (VIEW.h - span) / 2, span)
-  }
-  layout()
-  request()
-
-  const geo = new PlaneGeometry(2, 2)
-  const mat = new ShaderMaterial({
-    uniforms,
-    vertexShader: VERT,
-    fragmentShader: FRAG,
+  const quadGeo = new PlaneGeometry(2, 2)
+  const skyMat = new ShaderMaterial({
+    uniforms: skyU,
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
     depthTest: false,
     depthWrite: false
   })
-  const quad = new Mesh(geo, mat)
-  quad.frustumCulled = false
-  const scene = new Scene()
-  scene.add(quad)
-  const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  // shortcut: additive warm light, not the mockup's soft-light; revisit with the canopy in Task 5
+  const warmMat = new ShaderMaterial({
+    uniforms: warmU,
+    vertexShader: SKY_VERT,
+    fragmentShader: WARM_FRAG,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthTest: false,
+    depthWrite: false
+  })
+  const sky = new Mesh(quadGeo, skyMat)
+  const warm = new Mesh(quadGeo, warmMat)
+  sky.frustumCulled = warm.frustumCulled = false
+  sky.renderOrder = 0
+  warm.renderOrder = 3
 
-  let compiled = false
+  const beamLen = Array.from(
+    { length: BEAMS },
+    (_, i) => 0.4 + 0.35 * Math.abs(Math.sin(i * 12.9898))
+  )
+  const beamW = Array.from({ length: BEAMS }, (_, i) => 1.5 + 2.5 * Math.abs(Math.sin(i * 78.2)))
+  const burstLen = Array.from(
+    { length: BURST },
+    (_, i) => 0.02 + 0.03 * Math.abs(Math.sin(i * 1.7))
+  )
+  const light = strands(BEAMS + BURST, (i) => (i < BEAMS ? '#ffd48a' : '#fffbe8'))
+  const rays = strands(RAYS, () => '#ffe0a0')
+  light.mesh.renderOrder = 1
+  rays.mesh.renderOrder = 4
+  scene.add(sky, light.mesh, warm, rays.mesh)
+
+  // Built, not yet drawn from: Task 5 binds it to the blossoms.
+  const atlas = blossomAtlas()
+
+  const layout = (): void => {
+    const ratio = renderer.getPixelRatio()
+    const w = Math.round(width * ratio)
+    const h = Math.round(height * ratio)
+    skyU.uRes.value.set(w, h)
+    skyU.uO.value.set(0.58 * w, 0.45 * h)
+    skyU.uR.value = 0.85 * w
+    skyU.uSoft.value = Math.max(12, 0.014 * w)
+    warmU.uR.value = 0.45 * w
+    light.size(w, h)
+    rays.size(w, h)
+  }
+  layout()
+
+  let ready = false
   const done = (): void => {
-    compiled = true
+    ready = true
   }
   warmUp(renderer, [[scene, camera]]).then(done, done)
 
-  /** `ms` is time since the layers went on screen, or null while they have not. */
-  const draw = (ms: number | null, motion: number, t: number): void => {
-    if (!compiled && t < COMPILE_DEADLINE_MS) return
-    compiled = true
+  /** `ms` is the slide clock, `s` how far along the path, `intro` the beams' fade-in. */
+  const draw = (ms: number, s: number, intro: number): void => {
+    if (!ready && ms < COMPILE_DEADLINE_MS) return
+    ready = true
     placeRects(renderer, width, height, lineRects(), rects)
-    const f = LAYER_START.map((s) => (ms === null ? 0 : smooth((ms - s) / LAYER_MS)))
-    uniforms.uFade.value.set(f[0], f[1], f[2], f[3])
-    uniforms.uT.value = motion * (t / 1000)
-    uniforms.uMotion.value = motion
+    const t = ms / 1000
+    const th = pathAt(s).heading + 0.0024 * Math.sin(3.6 * t)
+    const w = skyU.uRes.value.x
+    const ratio = renderer.getPixelRatio()
+    const F = 0.33 * w
+    // the sun's (ahead, left) components along the heading and its left normal
+    const c = Math.cos(th)
+    const sn = Math.sin(th)
+    const ahead = SUN[0] * c + SUN[1] * sn
+    const left = -SUN[0] * sn + SUN[1] * c
+    const sx = skyU.uO.value.x + left * F
+    const sy = skyU.uO.value.y + ahead * F
+    skyU.uS.value.set(sx, sy)
+    const open =
+      Math.min(1, 0.55 + 0.3 * Math.sin(t * 0.9 + 1.2) + 0.15 * gust(t) * Math.sin(t * 7)) * intro
+    for (let i = 0; i < BEAMS; i++) {
+      const a0 = (i / BEAMS) * TAU
+      const a = a0 + th
+      const b = beam(a0, t) * open
+      const len = w * beamLen[i]
+      light.put(
+        i,
+        sx + Math.cos(a) * w * 0.015,
+        sy + Math.sin(a) * w * 0.015,
+        sx + Math.cos(a) * len,
+        sy + Math.sin(a) * len,
+        beamW[i] * ratio,
+        b < 0.03 ? 0 : b * 0.13
+      )
+    }
+    for (let i = 0; i < BURST; i++) {
+      const a = (i / BURST) * TAU + t * 0.05
+      const l = w * burstLen[i]
+      light.put(
+        BEAMS + i,
+        sx,
+        sy,
+        sx + Math.cos(a) * l,
+        sy + Math.sin(a) * l,
+        1.3 * ratio,
+        (0.3 + 0.3 * Math.sin(i * 3.1 + t * 2)) * open
+      )
+    }
+    for (let i = 0; i < RAYS; i++) {
+      const a0 = (i / RAYS) * TAU + 0.07
+      const b = beam(a0, t) * open
+      rays.put(
+        i,
+        sx,
+        sy,
+        sx + Math.cos(a0 + th) * w * 0.7,
+        sy + Math.sin(a0 + th) * w * 0.7,
+        4 * ratio,
+        b < 0.15 ? 0 : b * 0.05
+      )
+    }
+    warmU.uK.value = 0.2 * intro
     renderer.render(scene, camera)
   }
 
-  let skipped = false
-  let skipFrom = 0
-  let skipNeed = 0
+  let skipFrom: number | null = null
+  let skipStart = 0
   let lastT = 0
-  let pending: ReturnType<typeof setTimeout> | null = null
 
   return {
     introMs: INTRO_MS,
-    frame: (t) => {
-      lastT = t
-      if (upload(1) && readyAt === null) {
-        readyAt = t
-        if (skipped) {
-          skipFrom = t
-          skipNeed = INTRO_MS
-        }
-      }
-      // A skip eases the remainder of the laying-in rather than cutting to it.
-      const offset = skipped ? skipNeed * easeOut((t - skipFrom) / SKIP_EASE_MS) : 0
-      draw(readyAt === null ? null : t - readyAt + offset, 1, t)
+    frame: (ms) => {
+      lastT = ms
+      // A skip eases the rest of the beams in rather than cutting to them.
+      const base = smooth(ms / INTRO_MS)
+      const intro =
+        skipFrom === null
+          ? base
+          : skipStart + (1 - skipStart) * easeOut((ms - skipFrom) / SKIP_EASE_MS)
+      draw(ms, (SPEED * ms) / 1000, intro)
     },
-    still: () => {
-      reduced = true
-      upload(slots.length)
-      if (shown.length > 0) readyAt ??= 0
-      draw(readyAt === null ? null : INTRO_MS + LAYER_MS, 0, COMPILE_DEADLINE_MS)
-    },
+    still: () => draw(STILL_MS, STILL_S, 1),
     skipIntro: () => {
-      if (skipped) return
-      skipped = true
-      if (readyAt === null) return // eased in from when the layers land
+      if (skipFrom !== null) return
       skipFrom = lastT
-      skipNeed = Math.max(0, INTRO_MS - (lastT - readyAt))
+      skipStart = smooth(lastT / INTRO_MS)
     },
     resize: (w, h) => {
       width = Math.max(1, w)
       height = Math.max(1, h)
       layout()
-      // the old layers stretch until the new ones land
-      if (pending !== null) clearTimeout(pending)
-      pending = setTimeout(() => {
-        pending = null
-        request()
-      }, RESIZE_DEBOUNCE_MS)
     },
     dispose: () => {
-      disposed = true
-      if (pending !== null) clearTimeout(pending)
-      for (const t of [...shown, ...incoming]) t.dispose()
-      geo.dispose()
-      mat.dispose()
+      quadGeo.dispose()
+      skyMat.dispose()
+      warmMat.dispose()
+      light.dispose()
+      rays.dispose()
+      atlas.texture.dispose()
     }
   }
 }
+
 export default course
