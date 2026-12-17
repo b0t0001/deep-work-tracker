@@ -110,6 +110,7 @@ function strands(
 ): {
   mesh: Mesh
   put: (i: number, x0: number, y0: number, x1: number, y1: number, w: number, a: number) => void
+  flush: () => void
   size: (w: number, h: number) => void
   dispose: () => void
 } {
@@ -157,13 +158,22 @@ function strands(
       const k = w / 2 / (Math.hypot(dx, dy) || 1)
       const nx = -dy * k
       const ny = dx * k
-      const xs = [x0 + nx, x0 - nx, x1 - nx, x1 + nx]
-      const ys = [y0 + ny, y0 - ny, y1 - ny, y1 + ny]
-      for (let v = 0; v < 4; v++) {
-        pos[(i * 4 + v) * 3] = (xs[v] / dw) * 2 - 1
-        pos[(i * 4 + v) * 3 + 1] = 1 - (ys[v] / dh) * 2
-        alpha[i * 4 + v] = a
-      }
+      const sx = 2 / dw
+      const sy = 2 / dh
+      const p = i * 12
+      pos[p] = (x0 + nx) * sx - 1
+      pos[p + 1] = 1 - (y0 + ny) * sy
+      pos[p + 3] = (x0 - nx) * sx - 1
+      pos[p + 4] = 1 - (y0 - ny) * sy
+      pos[p + 6] = (x1 - nx) * sx - 1
+      pos[p + 7] = 1 - (y1 - ny) * sy
+      pos[p + 9] = (x1 + nx) * sx - 1
+      pos[p + 10] = 1 - (y1 + ny) * sy
+      const q = i * 4
+      alpha[q] = alpha[q + 1] = alpha[q + 2] = alpha[q + 3] = a
+    },
+    // once per frame, after every put
+    flush: () => {
       pa.needsUpdate = true
       aa.needsUpdate = true
     },
@@ -325,6 +335,8 @@ const course: SceneFactory = (ctx) => {
       )
     }
     warmU.uK.value = 0.2 * intro
+    light.flush()
+    rays.flush()
     renderer.render(scene, camera)
   }
 
