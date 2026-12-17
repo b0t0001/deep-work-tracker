@@ -8,6 +8,7 @@ import {
   DEEP,
   GRID,
   blendAt,
+  flatAt,
   pickPair,
   zoomAt
 } from '../src/renderer/src/components/wrapped/transitions/match'
@@ -38,6 +39,13 @@ ok(
   String(zoomAt(0.5 - BLEND))
 )
 
+ok('no flat colour at either end', flatAt(0) === 0 && flatAt(1) === 0)
+ok(
+  'solid colour across the swap',
+  flatAt(0.5 - BLEND) === 1 && flatAt(0.5) === 1 && flatAt(0.5 + BLEND) === 1
+)
+ok('flat rises with the zoom', flatAt(0.25) > 0 && flatAt(0.25) < 1)
+
 // Pairing: a 2*GRID x GRID RGBA map, left half outgoing, right half incoming.
 const map = (fill: (half: number, tx: number, ty: number) => number[]): Uint8Array => {
   const out = new Uint8Array(GRID * 2 * GRID * 4)
@@ -66,6 +74,11 @@ const detailed = map((h, x, y) =>
     : [11, 12, 16, 0]
 )
 const p1 = pickPair(pink)
+ok(
+  'the flat colour is the mean of the paired tiles',
+  p1.colour.every((c, k) => Math.abs(c - [11, 12, 16][k] / 255) < 1e-9),
+  JSON.stringify(p1.colour)
+)
 ok('black against black is a match', p1.distance < 0.01, String(p1.distance))
 const p2 = pickPair(detailed)
 ok(

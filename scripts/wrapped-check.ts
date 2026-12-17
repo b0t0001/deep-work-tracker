@@ -15,6 +15,7 @@
  */
 import { buildWrapped, wrappedYear, yearlyHours } from '../src/shared/wrapped'
 import type { SessionRow } from '../src/shared/analytics'
+import { DURATION_MS } from '../src/renderer/src/components/wrapped/transitions/match'
 import {
   CLIMB,
   GAP,
@@ -614,7 +615,7 @@ eq(
  * going on"* - jerky is a discontinuity, so the two halves must meet in the
  * same place at the same speed. Sampled at 1 ms, finer than any frame.
  */
-eq('the hero breaks as the 1500 ms transition clears', CLIMB, 1.5)
+eq('the hero breaks 500 ms after the transition clears', CLIMB, DURATION_MS / 1000 + 0.5)
 const CAM_W = 1600
 const CAM_H = 900
 const cam = (ms: number): [number, number, number] =>

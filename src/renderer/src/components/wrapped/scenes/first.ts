@@ -64,12 +64,12 @@ const INTRO = 3.5
  * pull-back starts: *"change it to the first 500 ms to just following a
  * firework trail up into the sky, and only then does it zoom out during the
  * explosion"*. It only reads if the transition into this slide is off screen
- * by then: `match` takes 1000 ms, so the drone rides the trail unobstructed
+ * by then: `match` takes 1500 ms, so the drone rides the trail unobstructed
  * for the last 500. If the move ever runs longer, raise this single number
  * and the rest of the shot - `PRE`, the handover, the pull-back's length -
  * follows it.
  */
-export const CLIMB = 1.5
+export const CLIMB = 2.0
 /** How far in the break is: the shell fills the frame at this zoom. */
 const ZOOM = 4.2
 /**

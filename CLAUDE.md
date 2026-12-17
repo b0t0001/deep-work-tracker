@@ -1320,13 +1320,16 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
 - **Back does not reverse a transition** - a slide arrives from the side it
   was stepped to, but the scene transition itself always plays forward.
 - **The move between slides (`transitions/match.ts`, 12/16/2026) is a
-  physical zoom**: 500 ms into the patch of the outgoing frame whose colour
+  physical zoom**: 750 ms into the patch of the outgoing frame whose colour
   is closest (Oklab) to a patch of the incoming one, ties broken toward
-  detail, a blend only at full magnification where both are near-flat, then
-  500 ms out of the incoming patch. No flat colour layer and no brightness
-  ceiling: the pairing is what keeps the handover from jumping. `first`'s
-  `CLIMB` and `streak`'s burn hold are timed against its `DURATION_MS`
-  (1000). The outgoing scene keeps its own clock through the move
+  detail, then 750 ms out of the incoming patch (*"right now it's too
+  fast"*). The zoom magnifies a screenshot, so it blurs: as it deepens the
+  picture fades into one flat colour, the mean of the two paired tiles, solid
+  across the deepest stretch, and the next slide opens out of that same
+  colour - *"when it's all the way zoomed in, the colors should match
+  exactly."* No brightness ceiling, and no colour neither slide contains.
+  `first`'s `CLIMB` and `streak`'s burn hold are timed against its
+  `DURATION_MS` (1500). The outgoing scene keeps its own clock through the move
   (`outgoingAt` in `Stage.tsx`); it used to restart at 0 under the zoom.
 - **Back and Next hand focus back to the stage** after a click, or the next
   arrow key lights the button's focus ring.

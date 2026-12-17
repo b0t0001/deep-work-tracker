@@ -19,7 +19,8 @@
  *   patch of nearly one colour, so the blend has nothing busy to double.
  * - The 12/05 version pushed through a flat colour layer (the next slide's
  *   accent) under a brightness ceiling. Both are gone: the layer was a third
- *   picture neither slide contained, and the ceiling pinned the push near 1 on
+ *   picture neither slide contained (the flat colour now is the paired
+ *   patch's own, which both contain), and the ceiling pinned the push near 1 on
  *   most pairs, so it never read as a zoom. The brightness rule it served -
  *   *"it's too like flashy"* - is met by the pairing instead: the two patches
  *   are chosen for being the same colour, so the handover has no jump, and the
@@ -48,13 +49,25 @@
  * patch the zoom-out opens from half a second later, and a ground stays a
  * ground.
  *
+ * ### Into one colour
+ *
+ * The frame is a screenshot, so magnifying it 12x blurs it - the user,
+ * 12/16/2026: *"there's significant loss in quality of the scene as you zoom
+ * in ... when it's all the way zoomed in, the colors should match exactly."*
+ * So as the zoom deepens the picture fades into one flat colour, the mean of
+ * the two paired tiles, and is entirely that colour at the deepest point; the
+ * incoming slide opens out of the same colour. The blur is never seen at the
+ * magnifications where it would show, and the handover is an exact match. It
+ * is the patch's own colour, not a third picture: both slides contain it.
+ *
  * ### The duration
  *
- * **1000 ms: 500 in, 500 out** (12/16/2026; it was 1500, and 500 before that).
+ * **1500 ms: 750 in, 750 out** (12/16/2026: *"right now it's too fast"*; it
+ * was 1000, 1500 and 500 before that).
  * Zoom is eased on its logarithm, so the move reads as a constant physical
  * approach rather than a lurch at the end, and each leg eases in and out. The
- * incoming scene is first on screen at 460 ms (the blend) and unobstructed at
- * 1000 ms. Two scenes are timed against this: `first`'s `CLIMB` (the rocket
+ * incoming scene emerges from the flat colour from about 1000 ms and is
+ * unobstructed at 1500 ms. Two scenes are timed against this: `first`'s `CLIMB` (the rocket
  * still has 500 ms of climb after the move) and `streak`, whose burn is held
  * for `DURATION_MS` so its start is not spent behind the zoom.
  *
@@ -67,13 +80,14 @@ import {
   Scene,
   ShaderMaterial,
   Vector2,
+  Vector3,
   WebGLRenderTarget
 } from 'three'
 import type { Texture } from 'three'
 import type { TransitionFactory } from '../scene'
 
 /** The whole move. `streak` holds its burn for this long. */
-export const DURATION_MS = 1000
+export const DURATION_MS = 1500
 /** Tiles per side of the one-off search. */
 export const GRID = 16
 /** Taps per side inside a tile, so a tile's value is its mean and not a point. */
@@ -130,12 +144,14 @@ uniform vec2 uCFrom;
 uniform vec2 uCTo;
 uniform float uZoom;
 uniform float uBlend;
+uniform float uFlat;
+uniform vec3 uFlatColour;
 varying vec2 vUv;
 
 void main() {
   vec3 a = texture2D(uFrom, uCFrom + (vUv - uCFrom) / uZoom).rgb;
   vec3 b = texture2D(uTo, uCTo + (vUv - uCTo) / uZoom).rgb;
-  gl_FragColor = vec4(mix(a, b, uBlend), 1.0);
+  gl_FragColor = vec4(mix(mix(a, b, uBlend), uFlatColour, uFlat), 1.0);
 }
 `
 
@@ -148,6 +164,16 @@ const smooth = (k: number): number => {
 export function zoomAt(p: number): number {
   const leg = p < 0.5 ? p / 0.5 : (1 - p) / 0.5
   return Math.pow(DEEP, smooth(leg))
+}
+
+/**
+ * How far the picture has faded into the paired colour at `p`: 0 at both ends,
+ * rising with the zoom's own (log) progress and solid from 85% of the way in,
+ * so the deepest stretch - and the swap inside it - is one exact colour.
+ */
+export function flatAt(p: number): number {
+  const leg = p < 0.5 ? p / 0.5 : (1 - p) / 0.5
+  return smooth((smooth(leg) - 0.2) / 0.65)
 }
 
 /** How much of the incoming frame is on screen at `p`. */
@@ -170,6 +196,8 @@ export interface Pair {
   from: [number, number]
   to: [number, number]
   distance: number
+  /** The colour the zoom fades into: the mean of the two tiles, as stored (0-1). */
+  colour: [number, number, number]
 }
 
 /**
@@ -210,11 +238,19 @@ export function pickPair(pixels: ArrayLike<number>): Pair {
       pick = k
     }
   }
+  const fi = Math.floor(pick / n)
+  const ti = pick % n
+  const at = (half: number, i: number): number =>
+    (Math.floor(i / GRID) * GRID * 2 + half * GRID + (i % GRID)) * 4
+  const [oa, ob] = [at(0, fi), at(1, ti)]
+  const colour: [number, number, number] = [0, 1, 2].map(
+    (k) => (pixels[oa + k] + pixels[ob + k]) / 2 / 255
+  ) as [number, number, number]
   const centre = (i: number): [number, number] => [
     ((i % GRID) + 0.5) / GRID,
     (Math.floor(i / GRID) + 0.5) / GRID
   ]
-  return { from: centre(Math.floor(pick / n)), to: centre(pick % n), distance: dist[pick] }
+  return { from: centre(fi), to: centre(ti), distance: dist[pick], colour }
 }
 
 const match: TransitionFactory = (ctx) => {
@@ -224,7 +260,10 @@ const match: TransitionFactory = (ctx) => {
     uCFrom: { value: new Vector2(0.5, 0.5) },
     uCTo: { value: new Vector2(0.5, 0.5) },
     uZoom: { value: 1 },
-    uBlend: { value: 0 }
+    uBlend: { value: 0 },
+    uFlat: { value: 0 },
+    // Black until the search runs; a failed search keeps it and zooms into black.
+    uFlatColour: { value: new Vector3(0, 0, 0) }
   }
   const shader = (fragmentShader: string): ShaderMaterial =>
     new ShaderMaterial({
@@ -266,6 +305,7 @@ const match: TransitionFactory = (ctx) => {
       const pair = pickPair(pixels)
       uniforms.uCFrom.value.set(pair.from[0], pair.from[1])
       uniforms.uCTo.value.set(pair.to[0], pair.to[1])
+      uniforms.uFlatColour.value.set(pair.colour[0], pair.colour[1], pair.colour[2])
     } catch (error) {
       console.error('wrapped: the match transition could not read the frames', error)
     } finally {
@@ -283,6 +323,7 @@ const match: TransitionFactory = (ctx) => {
       look()
       uniforms.uZoom.value = zoomAt(progress)
       uniforms.uBlend.value = blendAt(progress)
+      uniforms.uFlat.value = flatAt(progress)
       ctx.renderer.render(scene, camera)
     },
     // The move is in uv about fixed points, so it is the same at every aspect.
