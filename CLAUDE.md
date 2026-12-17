@@ -1382,6 +1382,10 @@ which is the spec for the look; the design is
 - The warm light is a gain, `dst * (1 + k)`, not additive, so it warms the
   pinks without washing them to white.
 
+**The closing headline stays type.** A pink neon sign standing on the hill
+was built from the same spec on 12/16/2026 and reverted the same day: *"undo
+the neon sign it lowk looks atrocious"*. Do not bring it back.
+
 **Verifying a scene without the preview: the shoot harness.**
 `npx electron-vite build`, then
 `npx esbuild scripts/shoot.ts --bundle --platform=node --format=cjs --external:electron --outfile=out/shoot/index.js`
