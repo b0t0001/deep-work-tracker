@@ -22,7 +22,15 @@
  * the footer controls) the ripples, rain and specks fade to the water's own
  * ground at that pixel - no plate, the art itself goes quiet under the words.
  */
-import { Mesh, OrthographicCamera, PlaneGeometry, Scene, ShaderMaterial, Vector2, Vector4 } from 'three'
+import {
+  Mesh,
+  OrthographicCamera,
+  PlaneGeometry,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector4
+} from 'three'
 import {
   N,
   FRONTS,
@@ -64,7 +72,7 @@ uniform vec2 uRes;uniform float uT;uniform float uZoom;
 uniform vec4 uD[${N}];uniform vec4 uP[${N}];uniform int uN;
 uniform vec4 uB[${FRONTS}];uniform int uNB;uniform vec2 uShake;
 uniform vec4 uE[${N}];uniform vec4 uF[${FRONTS}];uniform float uFL[${FRONTS}];uniform int uNF;
-uniform vec4 uR[${REEDS}];
+uniform vec4 uR[${REEDS}];uniform vec2 uL[${REEDS}];
 ${TEXT_MASK_GLSL}
 vec2 shove(vec2 q){
   vec2 d=vec2(0.);
@@ -136,41 +144,47 @@ float reeds(vec2 p,vec2 pg){
     float w=0.011*h;
     // a clump near the words steps back as one piece rather than being cut
     vec2 m0=(b+vec2(0.,h*0.5))*uRes.y/uRes+0.5,m1=(b+vec2(0.,h))*uRes.y/uRes+0.5;
-    float quiet=1.-0.85*max(texture2D(uTextMask,m0).a,texture2D(uTextMask,m1).a);
+    // blades fan out and swing, so look across the whole reach of the tips
+    vec2 sp=vec2(h*0.7,0.)*uRes.y/uRes;
+    float mk=max(max(texture2D(uTextMask,m0).a,texture2D(uTextMask,m1).a),
+                 max(texture2D(uTextMask,m1-sp).a,texture2D(uTextMask,m1+sp).a));
+    float quiet=1.-0.9*mk;
     float ca=0.;
     // Wind from the left in slow gusts that travel across the marsh, and the
     // rain: the water's tilt at the clump's foot pushes it, so a ripple
     // passing through (January's front most of all) rocks the whole clump.
-    // Slow and wide: each blade follows the gust a beat late by its height
-    // and place in the clump, so a clump ripples rather than tilting as a board.
-    float gt=uT*0.42-b.x*1.6+0.7*sin(uT*0.11);
-    vec2 wg=grad(r.xy);
-    float rock=clamp(wg.x*0.9-wg.y*0.25,-0.6,0.6)*0.8;
+    // uL is the clump's sway, two soft springs run on the CPU (see sway()),
+    // so a gust or a passing ripple bends it and it swings back slowly.
+    vec2 L=uL[i];
     for(int j=0;j<9;j++){
       float fj=float(j);
       float hj=h*(0.45+0.55*hash(vec2(r.z,fj)));
       float ox=(hash(vec2(fj,r.z))-0.5)*0.22*h;
-      float lag=fj*0.45+(hj/h)*0.9;
-      float gust=0.5+0.5*sin(gt-lag);
-      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*0.8+0.1+gust*0.55+0.14*sin(uT*0.8+fj*1.3+r.z)+rock;
+      // each blade stands at its own angle, and the taller ones ride the
+      // slower spring, so a clump never moves as one board
+      float rest=(hash(vec2(r.z+fj,3.1))-0.5)*1.7;
+      float k=hash(vec2(fj,r.z+7.));
+      float lean=mix(L.y,L.x,k)+0.07*sin(uT*0.7+fj*1.3+r.z);
       float t=(p.y-b.y)/hj;
       if(t>=0.&&t<=1.){
-        float x=b.x+ox+lean*hj*pow(t,1.7)*0.8;
+        float x=b.x+ox+rest*hj*t*0.4+lean*hj*pow(t,1.7)*0.8;
         ca=max(ca,blade(abs(p.x-x),w*(1.-t),px));
       }else if(t<0.&&t>-0.6){
         // the reflection, broken into the same horizontal dashes as the water
         float tt=-t;
-        float x=b.x+ox+lean*hj*pow(tt,1.7)*0.8+sin(p.y*140.+uT*1.3+r.z)*1.2*w+clamp(pg.x,-1.,1.)*0.012*h;
+        float x=b.x+ox+rest*hj*tt*0.4+lean*hj*pow(tt,1.7)*0.8+sin(p.y*140.+uT*1.3+r.z)*1.2*w+clamp(pg.x,-1.,1.)*0.012*h;
         float dash=step(0.35,hash(vec2(floor(p.y/(2.5*px)),r.z+fj)));
         ca=max(ca,0.28*(1.-tt/0.6)*dash*blade(abs(p.x-x),w*(1.-tt),px));
       }
       if(j==0&&hash(vec2(r.z,9.))>0.45){
-        vec2 c=vec2(b.x+ox+lean*hj*0.59,b.y+hj*0.84);
+        vec2 c=vec2(b.x+ox+rest*hj*0.34+lean*hj*0.59,b.y+hj*0.84);
         vec2 o=(p-c)/vec2(w*1.5+0.6*px,hj*0.085);
         ca=max(ca,smoothstep(1.,0.55,dot(o,o)));
       }
     }
-    a=max(a,ca*quiet);
+    // a dimmed clump also clears the letters themselves; at a tenth of its
+    // ink the cut cannot be seen, and an undimmed clump is never cut
+    a=max(a,ca*quiet*(1.-(1.-quiet)*textMask()));
   }
   return a;
 }
@@ -247,6 +261,7 @@ const month: SceneFactory = (ctx) => {
     uFL: { value: out.fl },
     uNF: { value: 0 },
     uR: { value: Array.from({ length: REEDS }, () => new Vector4()) },
+    uL: { value: Array.from({ length: REEDS }, () => new Vector2()) },
     ...ctx.textMask
   }
   const geo = new PlaneGeometry(2, 2)
@@ -298,12 +313,77 @@ const month: SceneFactory = (ctx) => {
   }
   placeReeds()
 
+  // The reeds' sway: per clump, two damped springs (a slow one for the tall
+  // stems, a quicker one for the short) pulled toward the wind and kicked by
+  // each ripple front as it reaches the clump. Lightly damped, so a reed
+  // swings past rest and settles over a few seconds instead of snapping back.
+  const SWAY_DT = 1 / 120
+  const SPRINGS: [number, number][] = [
+    [1.1, 0.1],
+    [1.7, 0.14]
+  ]
+  const sway = new Float32Array(REEDS * 4) // a1, v1, a2, v2
+  let swayT = 0
+  const wind = (t: number, x: number): number =>
+    0.28 +
+    0.3 * Math.sin(t * 0.37 - x * 0.9 + 0.8 * Math.sin(t * 0.11)) +
+    0.12 * Math.sin(t * 0.83 - x * 1.7 + 2.1)
+  const front = (b: number): number => (b > 0.5 ? 0.34 + 0.12 * b : 0.4)
+  const kick = (b: number): number => (b >= 1 ? 1.6 : b > 0.5 ? 1.0 : b === 0 ? 0.35 : 0.12)
+  const stepSway = (t0: number, t1: number, drops: Float32Array): void => {
+    const R = uniforms.uR.value
+    for (let i = 0; i < REEDS; i++) {
+      const qx = R[i].x
+      const qy = R[i].y
+      const sx = (qx * 1.1) / (qy * 0.6875) // screen x, for the gust's travel
+      // ripple fronts crossing the clump this frame
+      let imp = 0
+      for (let d = 0; d < drops.length; d += 4) {
+        const s0 = drops[d + 2]
+        if (s0 < 0 || s0 > t1) continue
+        const b = drops[d + 3]
+        const dx = qx - drops[d]
+        const dist = Math.hypot(dx, qy - drops[d + 1])
+        const v = front(b)
+        if (v * (t0 - s0) < dist && v * (t1 - s0) >= dist) {
+          imp += (Math.sign(dx || 1) * kick(b)) / (1 + dist * 1.5)
+        }
+      }
+      for (let k = 0; k < 2; k++) {
+        const o = i * 4 + k * 2
+        sway[o + 1] += imp * (k === 0 ? 0.8 : 1.2)
+      }
+      for (let t = t0; t < t1; t += SWAY_DT) {
+        const target = wind(t, sx)
+        for (let k = 0; k < 2; k++) {
+          const [w, z] = SPRINGS[k]
+          const o = i * 4 + k * 2
+          const acc = -w * w * (sway[o] - target) - 2 * z * w * sway[o + 1]
+          sway[o + 1] += acc * SWAY_DT
+          sway[o] = Math.max(-1.4, Math.min(1.4, sway[o] + sway[o + 1] * SWAY_DT))
+        }
+      }
+      uniforms.uL.value[i].set(sway[i * 4], sway[i * 4 + 2])
+    }
+  }
+  const advanceSway = (t: number, drops: Float32Array): void => {
+    if (t < swayT) {
+      sway.fill(0)
+      swayT = 0
+    }
+    // a long gap (a hidden window) is caught up in whole, capped at 10 s
+    if (t - swayT > 10) swayT = t - 10
+    if (t > swayT) stepSway(swayT, t, drops)
+    swayT = t
+  }
+
   const draw = (ms: number, state: { pond: Pond; rand: () => number }): void => {
     if (!ready && ms < COMPILE_DEADLINE_MS) return
     ready = true
     const t = ms / 1000
     advance(state.pond, t, state.rand, width / height)
     pack(state.pond, t, out)
+    advanceSway(t, state.pond.drops)
     uniforms.uT.value = t
     uniforms.uZoom.value = 2.6 - 1.6 * smooth(ms / ZOOM_MS)
     uniforms.uN.value = out.n
@@ -327,6 +407,8 @@ const month: SceneFactory = (ctx) => {
     },
     still: () => {
       live = fresh()
+      sway.fill(0)
+      swayT = 0
       draw(STILL_S * 1000, live)
     },
     skipIntro: () => {
