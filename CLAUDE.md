@@ -1370,9 +1370,13 @@ On 12/17 it became a marsh (*"make this look more like a swamp/marsh. add some
 grass"*): forty ink reed clumps on the water plane, some with cattails, each
 with a faint reflection broken into dashes, and a line of grass in uneven
 clumps along the far shore. The reeds bend to wind from the left in gusts that
-travel across the marsh, and the water's tilt at each clump's foot rocks it,
-so a passing ripple - January's front most of all - moves the reeds it
-reaches (*"they should also be affected by the rain"*). A clump near the words dims as one piece rather
+travel across the marsh, and each ripple front kicks the clumps it
+reaches - January's most of all (*"they should also be affected by the
+rain"*). The sway is two lightly damped springs per clump, run on the CPU
+(`stepSway`), so a reed swings past upright and settles over seconds:
+*"they go back to their equilibrium position too quickly"* was the
+verdict on driving the bend straight from the wind and the water. Blades
+stand at their own angles, fanning both ways. A clump near the words dims as one piece rather
 than being cut by the mask; `first` does the same with whole firework shells
 (*"tf is this"* - a mask box truncating bursts reads as a hole). It shows no
 data. One full-screen draw; cheap by three rules the user gave -
