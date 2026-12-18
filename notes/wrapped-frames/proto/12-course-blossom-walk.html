@@ -1,0 +1,130 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Course slide - walking under the blossoms</title>
+<style>
+body{margin:0;background:#16181c;color:#ddd;font-family:Archivo,system-ui,sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:16px}
+.card{border:1px solid #333;border-radius:8px;overflow:hidden;background:#222}
+.slide{position:relative;aspect-ratio:16/9}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.txt{position:absolute;left:6.5%;top:36%;color:#16181c;pointer-events:none}
+.txt h1{margin:0;font-size:min(8vw,100px);font-weight:800;letter-spacing:-.02em;line-height:1}
+.txt p{margin:.45em 0 0;font-size:min(2.3vw,28px);font-weight:600}
+.txt small{display:block;margin-top:1.2em;font-size:min(1.25vw,15px);font-weight:600}
+.cap{padding:8px 12px;font-size:13px}.cap b{color:#fff}
+.fps{position:absolute;right:8px;top:6px;font:11px monospace;color:#fff;opacity:.5}
+</style></head><body><div class="wrap">
+<div class="card"><div class="slide"><canvas id="c"></canvas><div class="txt"><h1>CIS 1200</h1><p>was your biggest course</p><small>212 h of output, more than any other</small></div><div class="fps"></div></div>
+<div class="cap"><b>Walking under the blossoms.</b> Still looking straight up, now walking a winding path: trees line both sides and lean over it so a strip of sky stays open; the canopy slides past overhead, trunks sweep in from the edges and out behind, and the view turns as the path bends, the sun swinging with it. Petals hang in the air where they are, so you walk through them.</div></div>
+</div>
+<script>
+const c=document.getElementById('c'),fpsEl=document.querySelector('.fps');let g,W,H,O,F,PPU,spr={},lines=[],textMask,wood,wg;
+function rng(seed){let s=(seed*9301+49297)%2147483647||7;return()=>(s=(s*16807)%2147483647)/2147483647}
+const R=rng(5);
+function beam(a,t){return Math.max(0,.45*Math.sin(a*7+t*.25)+.35*Math.sin(a*13-t*.4+1)+.3*Math.sin(a*3+t*.15+2)-.05)}
+function gust(t){const P=11.5,k=Math.floor(t/P),p=t-k*P-2,str=.7+.3*Math.abs(Math.sin(k*91.7));if(p<0)return 0;const up=Math.min(1,p/1.1),e=up*up*(3-2*up),down=p<2.6?1:Math.max(0,1-(p-2.6)/2.6);return e*down*down*str}
+function lobeSprite(kind,col){const S2=96,m=document.createElement('canvas');m.width=m.height=S2;const q=m.getContext('2d');q.translate(S2/2,S2/2);q.filter='blur(.8px)';q.beginPath();
+ for(let i=0;i<=200;i++){const th=i/200*6.2832;const r=kind==='bloom'?40*(.55+.45*Math.pow(Math.abs(Math.cos(2.5*th)),.7)):40*(1/(1+.9*Math.abs(Math.sin(th))))*(th<3.14?1:.92);const x=Math.cos(th)*r,y=Math.sin(th)*r*(kind==='bloom'?1:.62);i?q.lineTo(x,y):q.moveTo(x,y)}
+ const gr=q.createRadialGradient(0,0,0,0,0,40);gr.addColorStop(0,col[0]);gr.addColorStop(.6,col[1]);gr.addColorStop(1,col[2]);q.fillStyle=gr;q.fill();return m}
+function soft(m,b){const n=document.createElement('canvas');n.width=n.height=96;const q=n.getContext('2d');q.filter=`blur(${b}px)`;q.drawImage(m,0,0);return n}
+// the path: a winding line in the ground plane; you walk it at a steady pace
+const SPEED=1.25;
+const LEGS=[];{const r=rng(3);let x=0,y=0,h=0,s0=-60;x=-60;for(let i=0;i<120;i++){const L=16+r()*12,turn=(r()<.5?-1:1),rad=2.8;LEGS.push({s0,x,y,h,L,turn,rad});x+=Math.cos(h)*L;y+=Math.sin(h)*L;
+  const cx=x-Math.sin(h)*rad*turn,cy=y+Math.cos(h)*rad*turn;const h2=h+turn*Math.PI/2;x=cx+Math.sin(h2)*rad*turn;y=cy-Math.cos(h2)*rad*turn;s0+=L+rad*Math.PI/2;h=h2}}
+function leg(s){let lo=0,hi=LEGS.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(LEGS[m].s0<=s)lo=m;else hi=m-1}return LEGS[lo]}
+function pathH(s){const g=leg(s),d=s-g.s0;if(d<=g.L)return[g.x+Math.cos(g.h)*d,g.y+Math.sin(g.h)*d,g.h];
+ const a=(d-g.L)/g.rad,ex=g.x+Math.cos(g.h)*g.L,ey=g.y+Math.sin(g.h)*g.L,cx=ex-Math.sin(g.h)*g.rad*g.turn,cy=ey+Math.cos(g.h)*g.rad*g.turn,h=g.h+g.turn*a;return[cx+Math.sin(h)*g.rad*g.turn,cy-Math.cos(h)*g.rad*g.turn,h]}
+function path(s){const p=pathH(s);return[p[0],p[1]]}
+function heading(s){return pathH(s)[2]}
+// camera: forward is screen-up, left of the path is screen-left
+let cam=[0,0],th=0;
+function proj(x,y,h){const dx=x-cam[0],dy=y-cam[1],c0=Math.cos(th),s0=Math.sin(th),lx=dx*c0+dy*s0,ly=-dx*s0+dy*c0,s=F/h;return[O[0]+ly*s,O[1]+lx*s,s]}
+// trees are generated per stretch of path, deterministically, both sides, denser on the left; they lean in over the path
+const trees=new Map();
+function makeTree(r,px,py,side,k){const ht=5.4+r()*2.6,lean=.6+r()*.9,[nx,ny]=[-Math.sin(heading(k)),Math.cos(heading(k))],top=[px-nx*side*lean,py-ny*side*lean],wb=.32+r()*.18;
+ const segs=[[],[],[],[]],cls=[],full=.3+r()*.7;
+ function br(x,y,h,a,len,d){const ex=x+Math.cos(a)*len,ey=y+Math.sin(a)*len,eh=h+len*(.2+r()*.35);segs[3-d].push([x,y,h,ex,ey,eh]);
+  if(d<=1)for(let i=0;i<2;i++){const u=.3+r()*.7;cl(x+(ex-x)*u,y+(ey-y)*u,h+(eh-h)*u,1)}
+  if(d>0){const n=r()<.35*full?3:2;for(let i=0;i<n;i++){if(d<3&&r()<(1-full)*.5)continue;br(ex,ey,eh,a+(i-(n-1)/2)*(.55+r()*.4),len*(.62+r()*.15),d-1)}}else cl(ex,ey,eh,1.3)}
+ function cl(x,y,h,kk){const n=Math.max(2,(5*kk*(.45+.55*full))|0),items=[];for(let i=0;i<n;i++){const a=r()*6.3,rr=Math.sqrt(r())*.42*kk;items.push([Math.cos(a)*rr,Math.sin(a)*rr,r()*6.3,.17*(.7+r()*.6),.8+r()*.2,r()<.12?3:r()*3|0])}cls.push({x,y,h,items})}
+ const nb=2+Math.round(full*4)+(r()<.3?1:0);for(let j=0;j<nb;j++){const u=.55+r()*.4,h=ht*u,bx=px+(top[0]-px)*Math.pow(u,1.3),by=py+(top[1]-py)*Math.pow(u,1.3);br(bx,by,h,j/nb*6.2832+r()*.8,.9+r()*.9,3)}
+ for(let i=0;i<3;i++)cl(top[0]+(r()-.5)*1.2,top[1]+(r()-.5)*1.2,ht+.2,1.4);
+ // neighbouring clusters share a patch, baked in ground-plane units so it can be drawn at any position and heading
+ const buckets=new Map();for(const C of cls){const key=Math.floor(C.x/1.1)+','+Math.floor(C.y/1.1)+','+Math.floor(C.h/1.5);if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(C)}
+ const patches=[...buckets.values()].map(G=>{let hx=0,hy=0,hh=0;for(const C of G){hx+=C.x;hy+=C.y;hh+=C.h}hx/=G.length;hy/=G.length;hh/=G.length;let ext=0;for(const C of G)ext=Math.max(ext,Math.hypot(C.x-hx,C.y-hy)+1.0);
+return{G,ext,m:null,x:hx,y:hy,h:hh,ph:r()*6.3,f1:1.6+r()*1.4,f2:3+r()*2.5,ph2:r()*6.3}});
+ const grooves=[];for(let i=0;i<5;i++)grooves.push([(r()-.5)*1.5,r()*.3,.4+r()*.5,r()<.6]);
+ return{px,py,top,ht,wb,segs,patches,grooves,side,baked:false}}
+// blossoms are drawn into patch canvases only near you, a few trees a frame, and freed once far behind
+function bake(T){for(const p of T.patches){const sz=Math.ceil(p.ext*2*PPU)+4,m=document.createElement('canvas');m.width=m.height=sz;const q=m.getContext('2d');q.translate(sz/2,sz/2);q.scale(PPU,PPU);
+ for(const C of p.G)for(const [x,y,rot,s2,a,sp] of C.items){q.save();q.translate(C.x-p.x+x,C.y-p.y+y);q.rotate(rot);q.globalAlpha=a;q.drawImage(sp===3?spr.leaf:spr.bloom[sp],-s2,-s2,s2*2,s2*2);q.restore()}p.m=m}T.baked=true}
+function unbake(T){for(const p of T.patches)p.m=null;T.baked=false}
+function seg(k){if(trees.has(k))return trees.get(k);const r=rng(k*7919+17),out=[];const sm=k*3+1.5,gl=leg(sm),pl=LEGS[LEGS.indexOf(gl)-1];let corner=Math.abs(sm-(gl.s0+gl.L+gl.rad*.785))<9||(pl&&Math.abs(sm-(pl.s0+pl.L+pl.rad*.785))<9);for(const side of[1,-1]){const n=(side>0?3:2)+(corner?2:0);for(let i=0;i<n;i++){const s0=k*3+r()*3,[x,y]=path(s0),h=heading(s0),off=side*(4.7+r()*5.2),tx=x-Math.sin(h)*off,ty=y+Math.cos(h)*off;let near=1e9;for(let q=s0-30;q<=s0+30;q+=1){const pp=path(q);near=Math.min(near,Math.hypot(pp[0]-tx,pp[1]-ty))}if(near<3.6)continue;out.push(makeTree(r,tx,ty,side,s0))}}trees.set(k,out);return out}
+function setup(){const r=c.getBoundingClientRect();W=c.width=r.width*devicePixelRatio;H=c.height=r.height*devicePixelRatio;g=c.getContext('2d');O=[W*.58,H*.45];F=W*.33;PPU=W*.035;
+ spr.bloom=[['#e58bb3','#f6b7d2','#fff0f6'],['#de7fab','#f3acc9','#ffe6f1'],['#ea97bd','#f9c3da','#fff5f9']].map(cl=>lobeSprite('bloom',cl));
+ spr.petal=[['#ea8fb7','#f7bcd5','#fff1f7'],['#e283ae','#f4aecb','#ffe9f2']].map(cl=>lobeSprite('petal',cl));spr.leaf=lobeSprite('petal',['#7fae5a','#a9cf7c','#e2f5c4']);
+ spr.gold=lobeSprite('petal',['#ffd27a','#ffe3a8','#fff6dc']);spr.goldB=lobeSprite('bloom',['#ffd27a','#ffe3a8','#fff6dc']);spr.soft=spr.petal.map(m=>soft(m,5));spr.softB=spr.bloom.map(m=>soft(m,5));
+ const sc=W/r.width;lines=[...document.querySelectorAll('.txt h1,.txt p,.txt small')].map(el=>{const rg=document.createRange();rg.selectNodeContents(el);const t=rg.getBoundingClientRect();const pad=.025*r.width;return[(t.left-r.left-pad)*sc,(t.top-r.top)*sc,(t.right-r.left+pad)*sc,(t.bottom-r.top)*sc]});
+ // where the ink text sits, wood is wiped out, softly
+ textMask=document.createElement('canvas');textMask.width=W;textMask.height=H;const tm=textMask.getContext('2d');tm.filter=`blur(${W*.012|0}px)`;tm.fillStyle='rgba(0,0,0,.92)';for(const L of lines)tm.fillRect(L[0],L[1],L[2]-L[0],L[3]-L[1]);
+ wood=document.createElement('canvas');wood.width=W;wood.height=H;wg=wood.getContext('2d')}
+// petals live in the world, so you walk through them; far ones are specks, near ones whole petals and blossoms
+const P=[],N=[];
+function spawn(p,top,ul){const a=R()*6.3,rad=Math.sqrt(R())*14,lx=ul?2+R()*12:Math.cos(a)*rad,ly=ul?2+R()*14:Math.sin(a)*rad,c0=Math.cos(th),s0=Math.sin(th);
+ p.x=cam[0]+lx*c0-ly*s0;p.y=cam[1]+lx*s0+ly*c0;p.z=top?7+R()*3:.4+R()*9.5}
+for(let i=0;i<5000;i++){const p={v:.9+R()*1.1,w:R()<.22,ph:R()*6.3,tw:R()*6.3,gk:.6+R()*.8,ul:i>=3900};spawn(p,false,p.ul);P.push(p)}
+for(let i=0;i<360;i++){const p={v:.45+R()*.8,ph:R()*6.3,fq:.5+R()*1.4,rot:R()*6.3,spin:(R()-.5)*2.4,tilt:R()*6.3,tsp:.6+R()*1.6,bloom:R()<.45,k:i%2,gk:.6+R()*.8,extra:i>=280,ul:i%4===0};spawn(p,false,p.ul);p.z=.4+R()*6;N.push(p)}
+let fr=0,fa=0,cost=0,nf=0,last=0;
+function frame(ms){const t0=performance.now(),t=ms/1000,dt=Math.min(.05,t-last);last=t;if(!g)setup();
+ const G=gust(t),sAlong=t*SPEED;cam=path(sAlong);th=heading(sAlong)+.0024*Math.sin(t*3.6);// a faint step sway
+ const k0=Math.floor(sAlong/3);const live=[];for(let k=k0-14;k<=k0+14;k++)live.push(...seg(k));for(const key of trees.keys())if(key<k0-16||key>k0+16)trees.delete(key);
+ {let budget=4;const near=live.map(T=>[Math.hypot(T.top[0]-cam[0],T.top[1]-cam[1]),T]).sort((a,b)=>a[0]-b[0]);for(const [d,T] of near){if(d<26&&!T.baked&&budget-->0)bake(T);else if(d>34&&T.baked)unbake(T)}for(const T of trees.values())for(const U of T)if(U.baked&&!live.includes(U))unbake(U)}
+ const vis=live.filter(T=>{const [x,y]=proj(T.top[0],T.top[1],T.ht);return Math.hypot(x-O[0],y-O[1])<W*1.3});
+ // the sun stays put in the sky, so it swings round the view as the path turns
+ const sun=[.55,-.25],c0=Math.cos(th),s0=Math.sin(th),slx=sun[0]*c0+sun[1]*s0,sly=-sun[0]*s0+sun[1]*c0,S=[O[0]+sly*F,O[1]+slx*F];
+ const sg=g.createRadialGradient(S[0],S[1],0,O[0],O[1],W*.85);sg.addColorStop(0,'#f4f8ff');sg.addColorStop(.12,'#a9d0f7');sg.addColorStop(.4,'#4f8fdc');sg.addColorStop(1,'#1c3f93');g.globalAlpha=1;g.fillStyle=sg;g.fillRect(0,0,W,H);
+ const open=Math.min(1,.55+.3*Math.sin(t*.9+1.2)+.15*G*Math.sin(t*7));
+ g.globalCompositeOperation='lighter';
+ for(let i=0;i<230;i++){const a=i/230*6.2832+th;const b=beam(a-th,t)*open;if(b<.03)continue;const len=W*(.4+.35*Math.abs(Math.sin(i*12.9898)));g.globalAlpha=b*.13;g.strokeStyle='#ffd48a';g.lineWidth=(1.5+2.5*Math.abs(Math.sin(i*78.2)))*devicePixelRatio;g.beginPath();g.moveTo(S[0]+Math.cos(a)*W*.015,S[1]+Math.sin(a)*W*.015);g.lineTo(S[0]+Math.cos(a)*len,S[1]+Math.sin(a)*len);g.stroke()}
+ for(let i=0;i<48;i++){const a=i/48*6.2832+t*.05;g.globalAlpha=(.3+.3*Math.sin(i*3.1+t*2))*open;g.strokeStyle='#fffbe8';g.lineWidth=1.3*devicePixelRatio;const l=W*(.02+.03*Math.abs(Math.sin(i*1.7)));g.beginPath();g.moveTo(S[0],S[1]);g.lineTo(S[0]+Math.cos(a)*l,S[1]+Math.sin(a)*l);g.stroke()}
+ g.globalCompositeOperation='source-over';g.globalAlpha=1;
+ // wood: trunks rise from beyond the edge of the view to their crowns; drawn to its own layer so it can be kept off the text
+ wg.clearRect(0,0,W,H);
+ for(const T of vis){const pts=[];for(let i=0;i<=14;i++){const u=i/14,h=T.ht*(.07+.93*Math.pow(u,.8)),f=Math.pow(h/T.ht,1.3),x=T.px+(T.top[0]-T.px)*f,y=T.py+(T.top[1]-T.py)*f;const [sx,sy,s]=proj(x,y,h);pts.push([sx,sy,T.wb*(1-.65*u)*s])}
+  if(Math.hypot(pts[14][0]-O[0],pts[14][1]-O[1])>W*1.4)continue;
+  const L=[],Rr=[];for(let i=0;i<pts.length;i++){const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l,w=pts[i][2]/2;L.push([pts[i][0]+nx*w,pts[i][1]+ny*w,nx,ny,w]);Rr.push([pts[i][0]-nx*w,pts[i][1]-ny*w])}
+  wg.fillStyle='#1d1733';wg.beginPath();L.forEach((p,i)=>i?wg.lineTo(p[0],p[1]):wg.moveTo(p[0],p[1]));for(let i=Rr.length-1;i>=0;i--)wg.lineTo(Rr[i][0],Rr[i][1]);wg.closePath();wg.fill();
+  for(const [off,s0g,len,dark] of T.grooves){wg.strokeStyle=dark?'rgba(10,6,20,.55)':'rgba(90,80,140,.25)';wg.lineWidth=Math.max(1,pts[2][2]*.05);wg.beginPath();let first=true;
+   for(let i=0;i<pts.length;i++){const u=i/14;if(u<s0g||u>s0g+len)continue;const [x,y,nx,ny,w]=[pts[i][0],pts[i][1],L[i][2],L[i][3],L[i][4]];const X=x+nx*w*off*.9,Y=y+ny*w*off*.9;first?wg.moveTo(X,Y):wg.lineTo(X,Y);first=false}wg.stroke()}
+  const sunSide=Math.sign((S[0]-pts[14][0])*L[7][2]+(S[1]-pts[14][1])*L[7][3])||1;wg.strokeStyle='rgba(255,195,165,.4)';wg.lineWidth=Math.max(1,pts[4][2]*.07);wg.beginPath();
+  L.forEach((p,i)=>{const X=pts[i][0]+p[2]*p[4]*.88*sunSide,Y=pts[i][1]+p[3]*p[4]*.88*sunSide;i?wg.lineTo(X,Y):wg.moveTo(X,Y)});wg.stroke();
+  wg.strokeStyle='#1d1733';wg.lineCap='round';for(let d=0;d<4;d++){const ww=T.wb*.32*Math.pow(.62,d);for(const [x,y,h,ex,ey,eh] of T.segs[d]){const a=proj(x,y,h),b=proj(ex,ey,eh);wg.lineWidth=Math.max(1,ww*(a[2]+b[2])/2);wg.beginPath();wg.moveTo(a[0],a[1]);wg.lineTo(b[0],b[1]);wg.stroke()}}}
+ wg.globalCompositeOperation='destination-out';wg.drawImage(textMask,0,0);wg.globalCompositeOperation='source-over';g.drawImage(wood,0,0);
+ // blossom patches, far (high) first; each rustles on its own, harder in a gust
+ const all=[];for(const T of vis)for(const p of T.patches)if(p.m)all.push(p);all.sort((a,b)=>b.h-a.h);
+ const A=W*.0022*(1+2.5*G);
+ for(const p of all){if(!p.m)continue;const [sx,sy,s]=proj(p.x,p.y,p.h),half=p.m.width/2*s/PPU;if(sx+half<0||sx-half>W||sy+half<0||sy-half>H)continue;
+  const dx=A*(Math.sin(t*p.f1+p.ph)+.5*Math.sin(t*p.f2+p.ph2))+G*W*.004,dy=A*.7*Math.cos(t*p.f1*1.1+p.ph2),k=s/PPU;
+  g.setTransform(-k*s0,k*c0,k*c0,k*s0,sx+dx,sy+dy);g.drawImage(p.m,-p.m.width/2,-p.m.height/2)}
+ g.setTransform(1,0,0,1,0,0);
+ // the canopy nearest the sun is warmed from behind
+ g.globalCompositeOperation='soft-light';const wgr=g.createRadialGradient(S[0],S[1],0,S[0],S[1],W*.45);wgr.addColorStop(0,'rgba(255,200,110,.9)');wgr.addColorStop(1,'rgba(255,200,110,0)');g.fillStyle=wgr;g.fillRect(0,0,W,H);
+ g.globalCompositeOperation='lighter';for(let i=0;i<40;i++){const a=i/40*6.2832+.07+th;const b=beam(a-th,t)*open;if(b<.15)continue;g.globalAlpha=b*.05;g.strokeStyle='#ffe0a0';g.lineWidth=4*devicePixelRatio;g.beginPath();g.moveTo(S[0],S[1]);g.lineTo(S[0]+Math.cos(a)*W*.7,S[1]+Math.sin(a)*W*.7);g.stroke()}
+ g.globalCompositeOperation='source-over';
+ // wind carries petals in one world direction during a gust
+ const wx=G*1.6*dt,wy=G*.6*dt;
+ for(const q of P){q.z-=q.v*dt;q.x+=wx*q.gk;q.y+=wy*q.gk;const [sx,sy,s]=proj(q.x+.3*Math.sin(t*1.5+q.ph),q.y,q.z);
+  if(q.z<.4||sx<-W*.5||sx>W*1.5||sy<-H*.6||sy>H*1.6){spawn(q,true,q.ul);continue}const sz=s*.06;if(sz<.6||sx<0||sx>W||sy<0||sy>H)continue;
+  g.globalAlpha=Math.min(.9,(10-q.z)/2.5)*Math.min(1,(q.z-.4)/.8);g.fillStyle=q.w?'#fff':'#ffa3c9';g.fillRect(sx,sy,sz*(.7+.9*Math.abs(Math.cos(t*2.3+q.tw))),sz*.7)}
+ for(const p of N){p.z-=p.v*dt;p.x+=wx*p.gk*1.3;p.y+=wy*p.gk*1.3;}
+ const NN=N.slice().sort((a,b)=>b.z-a.z);
+ for(const p of NN){const [sx,sy,s]=proj(p.x+.25*Math.sin(t*p.fq+p.ph),p.y+.2*Math.cos(t*p.fq*1.2+p.ph),p.z);
+  if(p.z<.35||sx<-W*.6||sx>W*1.6||sy<-H*.7||sy>H*1.7){spawn(p,true,p.ul);p.z=5+R()*2;continue}
+  const vis=p.extra?Math.min(1,G*1.6):1;if(vis<.02)continue;const r=s*(p.bloom?.2:.11);if(r<2.5||sx<-r||sx>W+r||sy<-r||sy>H+r)continue;
+  const a=vis*Math.min(1,(7-p.z)/1.5)*Math.min(1,p.z/.7);if(a<.02)continue;
+  const sa=Math.atan2(sy-S[1],sx-S[0]),gold=beam(sa-th,t)*open*Math.max(0,1-Math.hypot(sx-S[0],sy-S[1])/(W*.7));
+  g.save();g.translate(sx,sy);g.rotate(p.rot+t*p.spin*(1+.5*G));g.scale(1,.25+.75*Math.abs(Math.cos(t*p.tsp*(1+.5*G)+p.tilt)));
+  g.globalAlpha=a*.92;g.drawImage(p.z<1.2?(p.bloom?spr.softB[p.k]:spr.soft[p.k]):(p.bloom?spr.bloom[p.k]:spr.petal[p.k]),-r,-r,r*2,r*2);
+  if(gold>.05){g.globalCompositeOperation='lighter';g.globalAlpha=a*Math.min(1,gold*1.4);g.drawImage(p.bloom?spr.goldB:spr.gold,-r,-r,r*2,r*2);g.globalCompositeOperation='source-over'}
+  g.restore()}
+ g.globalAlpha=1;cost+=performance.now()-t0;nf++;window.__cost=cost/nf;fr++;if(ms-fa>1000){fpsEl.textContent=fr+' fps';fr=0;fa=ms}requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body></html>

@@ -21,9 +21,9 @@
  * Everything else is placed by the vertex shader from the time alone, so a
  * frame costs the CPU a few uniforms. Stars burn long and shells come 0.85 s
  * apart, so four or more breaks overlap and the show fills the frame edge to
- * edge, the lake under all of it. Over the text the scene holds its own light
- * down to where the headline still reads, with a wide soft falloff and only
- * once the text is on screen; nothing is drawn dark behind the words.
+ * edge, the lake under all of it. Under the text the scene's light fades to
+ * the night in a wide soft box round each line (`textMask()`), and only once the text
+ * is on screen; nothing is drawn dark behind the words.
  */
 import {
   AdditiveBlending,
@@ -42,20 +42,8 @@ import {
   Vector3,
   Vector4
 } from 'three'
-import { textLines } from '@shared/wrappedScenes/week'
-import { capFor } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
-
-/**
- * How deep the scene's light piles on one pixel under a word: six additive
- * draws of thousands of overlapping strands, heads and motes, so a fragment
- * gets a quarter of the budget and the core of a break lands on it. Both
- * numbers are read back out of the story check rather than reasoned about -
- * see `cap`.
- */
-const STACK = 4
-/** What that core piles up to out of the shader, which the multiply divides. */
-const PILE = 1.35
 
 /** Seconds: the drone shot and the pull-back, which the text waits for. */
 const INTRO = 3.5
@@ -64,10 +52,12 @@ const INTRO = 3.5
  * pull-back starts: *"change it to the first 500 ms to just following a
  * firework trail up into the sky, and only then does it zoom out during the
  * explosion"*. It only reads if the transition into this slide is off screen
- * by then; if one ever runs longer, raise this single number and the rest of
- * the shot - `PRE`, the handover, the pull-back's length - follows it.
+ * by then: `match` takes 1500 ms, so the drone rides the trail unobstructed
+ * for the last 500. If the move ever runs longer, raise this single number
+ * and the rest of the shot - `PRE`, the handover, the pull-back's length -
+ * follows it.
  */
-export const CLIMB = 1.5
+export const CLIMB = 2.0
 /** How far in the break is: the shell fills the frame at this zoom. */
 const ZOOM = 4.2
 /**
@@ -122,7 +112,7 @@ export interface Plan {
  * left for the words. Successive shells are spread so each break lands on its
  * own ground and no two neighbours share a hue. Break centres keep out of the
  * band the headline sits in on the left - a core there would be the one thing
- * the light cap could not hold down quietly - but the embers cross it freely.
+ * the text's box would have to clear a hole in - but the embers cross it freely.
  *
  * The last entry is the one the drone opens on (see HERO): the lowest of the
  * big shells and right of the type, so the pull-back is a move up and out
@@ -179,6 +169,8 @@ const PHYS: Record<number, [number, number, number, number]> = {
   [WILLOW]: [1.2, 0.07, 9, 7.0]
 }
 const RISE = 1.15
+/** How far a shell behind the words dims, as one piece. */
+const SHELL_QUIET = '0.8'
 const launchAt = (i: number): number => 0.1 + i * GAP
 
 /** The fastest star's share of the radius: `speed` in the star loop, at most. */
@@ -286,13 +278,10 @@ type Rgb = [number, number, number]
 const rgb = (hex: string): Rgb =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as Rgb
 
-/** Shared GLSL: the clock, the frame and the light cap over the type. */
+/** Shared GLSL: the clock and the frame. */
 const COMMON = /* glsl */ `
-  uniform float uTime, uPR, uMirror, uCapK;
+  uniform float uTime, uPR, uMirror;
   uniform vec2 uRes;
-  uniform vec4 uLine[3];  // the three text lines, device px, y up (placeRects)
-  uniform vec3 uCeil;     // what the whole scene may write under each, 0-1
-  uniform vec3 uDim;      // and what its light is multiplied by there
   uniform vec3 uCam;      // what sits at the centre of the screen, in wide-shot pixels, and the zoom
   float hash(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
   float hash2(vec2 p) { return hash(p.x * 17.0 + p.y * 289.0); }
@@ -326,50 +315,9 @@ const COMMON = /* glsl */ `
     return view(px);
   }`
 const CAP = /* glsl */ `
-  // Over the words the scene's own light is held down, over a falloff several
-  // times wider than the holding is deep, because a short one reads as a box.
-  float boxIn(vec2 p, vec4 b, float soft) {
-    vec2 d = max(b.xy - p, p - b.zw);
-    return 1.0 - smoothstep(-2.0, soft, max(d.x, d.y));
-  }
-  vec3 cap(vec3 c) {
-    vec2 p = vec2(gl_FragCoord.x, uRes.y * uPR - gl_FragCoord.y) / uPR;
-    vec2 r = uRes;
-    /*
-     * What the words sit on is the *sum* of everything drawn there, and this
-     * scene is six additive draws of thousands of overlapping strands and
-     * heads. So a ceiling on a fragment cannot bound it: one ceiling of 0.1
-     * over the whole text box left the pink headline on a mid grey, 1.00:1,
-     * and dropping that ceiling to a line's own budget still left 2.2:1 in
-     * the core of the one shell that breaks on the words, where fifty strands
-     * each write their allowance.
-     *
-     * Two things together, in this order. **A multiply**, which an additive
-     * pile obeys exactly - dim every contribution by a fifth and the pile is
-     * a fifth - so the strands stay strands and only go quiet; the factor is
-     * the line's budget over what a break's core actually piles up to
-     * (uDim). Then **the ceiling**, which catches whatever a brighter break
-     * than that one would still write.
-     *
-     * The budget is the grey that line's colour holds 4.5:1 against, less the
-     * night underneath, and a fragment may write a STACKth of it. Per line,
-     * not per box: the box is a third of the frame and holding all of it this
-     * far down would be a hole in the show. uCapK: nothing is held down while
-     * the drone shot runs, since there are no words yet to protect.
-     */
-    float soft = max(110.0, 0.12 * uRes.y) * uPR;
-    for (int i = 0; i < 3; i++) {
-      vec2 d = max(uLine[i].xy - gl_FragCoord.xy, gl_FragCoord.xy - uLine[i].zw);
-      float w = (1.0 - smoothstep(0.0, soft, length(max(d, vec2(0.0))))) * uCapK;
-      vec3 q = c * mix(1.0, uDim[i], w);
-      c = mix(q, min(q, vec3(uCeil[i] / ${STACK.toFixed(1)})), w);
-    }
-    float btn = max(max(boxIn(p, vec4(0.015, 0.915, 0.095, 0.985) * r.xyxy, 18.0),
-                        boxIn(p, vec4(0.9, 0.915, 0.985, 0.985) * r.xyxy, 18.0)),
-                    max(boxIn(p, vec4(0.46, 0.925, 0.54, 0.975) * r.xyxy, 18.0),
-                        boxIn(p, vec4(0.935, 0.02, 0.995, 0.075) * r.xyxy, 18.0)));
-    return mix(c, min(c, vec3(0.25)), btn);
-  }
+  ${TEXT_MASK_GLSL}
+  // Every draw here is additive light on the night, so fading it is fading to the night.
+  vec3 underText(vec3 c) { return c * (1.0 - textMask()); }
   // The lake breaks every reflection into rippling dashes.
   float water(float strength) {
     if (uMirror < 0.5) return 1.0;
@@ -412,7 +360,24 @@ const STAR = /* glsl */ `
     float sp = aApex.z * k * (aDir.z > 0.5 ? 0.45 : 1.0);
     return apex + aDir.xy * sp * e - vec2(0.0, aPhys.y * (tau - e) / k);
   }
-  vec2 at(float s) { return aShell.y > 2.5 ? rocketAt(s) : starAt(s); }`
+  vec2 at(float s) { return aShell.y > 2.5 ? rocketAt(s) : starAt(s); }
+  // How far a whole shell steps back for the words: the text mask read at its
+  // break and round its rim, so a burst near the text dims as one piece
+  // instead of being cut off at the edge of a box.
+  uniform sampler2D uTextMask;
+  float maskAt(vec2 w) {
+    vec4 c = view(vec2(w.x * uRes.y, ${HORIZON.toFixed(3)} * uRes.y - w.y * uRes.y));
+    return texture2D(uTextMask, c.xy * 0.5 + 0.5).a;
+  }
+  float shellQuiet(vec2 at, float r) {
+    float q = maskAt(at);
+    q = max(q, maskAt(at + vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at - vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at + vec2(0.0, r * 0.7)));
+    q = max(q, maskAt(at - vec2(0.0, r * 0.7)));
+    return 1.0 - ${SHELL_QUIET} * q;
+  }
+`
 
 const STRAND_VERT = /* glsl */ `
   ${COMMON}
@@ -484,7 +449,7 @@ const STRAND_VERT = /* glsl */ `
       b = (0.3 + 0.7 * pow(1.0 - u, 2.0)) * 0.9 * (0.6 + 0.8 * hash(aStrip.x + floor(uTime * 30.0)));
     }
     if (rocket && s0 <= 0.0 && aStrip.x > 0.5) b = 0.0;
-    vC = c * b * 1.9 * zoomDim();
+    vC = c * b * 1.9 * zoomDim() * shellQuiet(apex, aApex.z);
   }`
 const STRAND_FRAG = /* glsl */ `
   ${COMMON}
@@ -492,7 +457,7 @@ const STRAND_FRAG = /* glsl */ `
   varying vec3 vC; varying float vSide;
   void main() {
     float a = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
-    gl_FragColor = vec4(cap(vC * a * water(0.5)), 1.0);
+    gl_FragColor = vec4(underText(vC * a * water(0.5)), 1.0);
   }`
 
 const HEAD_VERT = /* glsl */ `
@@ -526,6 +491,7 @@ const HEAD_VERT = /* glsl */ `
       vC = mix(aHue, vec3(1.0), spark ? 0.75 : 0.8)
         * (0.8 + 0.4 * hash(floor(uTime * 30.0) + aShell.w + aDir.x * 37.0))
         * (spark ? 1.7 * (0.35 + 0.65 * heat) : 1.0) * zoomDim();
+      vC *= shellQuiet(apex, aApex.z);
       gl_PointSize = (spark ? 4.2 * (0.5 + 0.5 * heat) : 7.0) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
       return;
     }
@@ -535,7 +501,7 @@ const HEAD_VERT = /* glsl */ `
     vC = mix(mix(aHue, vec3(1.0), 0.75), aTip, 0.5 * age) * (1.0 - smoothstep(0.5, 1.0, age)) * flick;
     gl_PointSize = (aShell.y > 1.5 ? 4.0 : 5.5) * (1.0 + 1.5 * exp(-head * 6.0)) * uPR * uRes.y / 900.0 * (uMirror > 0.5 ? 1.9 : 1.0) * zoomSize();
     if (uMirror > 0.5) vC = mix(vC, aHue * min(0.8, max(vC.r, max(vC.g, vC.b))), 0.75);
-    vC *= zoomDim();
+    vC *= zoomDim() * shellQuiet(apex, aApex.z);
   }`
 const HEAD_FRAG = /* glsl */ `
   ${COMMON}
@@ -546,7 +512,7 @@ const HEAD_FRAG = /* glsl */ `
     // in the lake a head is a vertical shimmer of its own colour
     if (uMirror > 0.5) d = p.x * p.x * 0.9 + p.y * p.y * 0.08;
     float core = exp(-d * 14.0) * 1.2 + exp(-d * 3.5) * 0.25;
-    gl_FragColor = vec4(cap(vC * core * water(0.42)), 1.0);
+    gl_FragColor = vec4(underText(vC * core * water(0.42)), 1.0);
   }`
 
 /** Lit smoke: faint dots round each break, flaring with it and lingering. */
@@ -557,6 +523,22 @@ const SMOKE_VERT = /* glsl */ `
   attribute vec3 aOff;    // offset in radii, size
   attribute vec3 aHue;
   varying vec3 vC;
+  // As in STAR: how far a whole shell steps back for the words: the text mask read at its
+  // break and round its rim, so a burst near the text dims as one piece
+  // instead of being cut off at the edge of a box.
+  uniform sampler2D uTextMask;
+  float maskAt(vec2 w) {
+    vec4 c = view(vec2(w.x * uRes.y, ${HORIZON.toFixed(3)} * uRes.y - w.y * uRes.y));
+    return texture2D(uTextMask, c.xy * 0.5 + 0.5).a;
+  }
+  float shellQuiet(vec2 at, float r) {
+    float q = maskAt(at);
+    q = max(q, maskAt(at + vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at - vec2(r * 0.7, 0.0)));
+    q = max(q, maskAt(at + vec2(0.0, r * 0.7)));
+    q = max(q, maskAt(at - vec2(0.0, r * 0.7)));
+    return 1.0 - ${SHELL_QUIET} * q;
+  }
   void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; vC = vec3(0.0);
     float since = uTime - aShell.x;
@@ -569,7 +551,7 @@ const SMOKE_VERT = /* glsl */ `
     vec2 p = apex + aOff.xy * aShell.y * (0.35 + 0.75 * grow + 0.04 * tau) + vec2(0.012, 0.004) * tau;
     gl_Position = clip(p);
     float lit = 0.9 * exp(-tau * 1.4) + 0.16 * (1.0 - smoothstep(2.0, 9.0, tau));
-    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau) * zoomDim() / uCam.z;
+    vC = mix(aHue, vec3(1.0), 0.15) * lit * smoothstep(0.0, 0.15, tau) * zoomDim() / uCam.z * shellQuiet(apex, aShell.y);
     gl_PointSize = aOff.z * uPR * uRes.y / 900.0 * zoomSize();
   }`
 const SMOKE_FRAG = /* glsl */ `
@@ -578,7 +560,7 @@ const SMOKE_FRAG = /* glsl */ `
   varying vec3 vC;
   void main() {
     vec2 p = gl_PointCoord * 2.0 - 1.0; float d = dot(p, p); if (d > 1.0) discard;
-    gl_FragColor = vec4(cap(vC * exp(-d * 3.0) * 0.85), 1.0);
+    gl_FragColor = vec4(underText(vC * exp(-d * 3.0) * 0.85), 1.0);
   }`
 
 /** The shore lights and the glints on the lake, lit by whatever is burning. */
@@ -623,7 +605,7 @@ const LAKE_FRAG = /* glsl */ `
     float h = vDash > 2.5 ? 7.0 : 1.0;
     float d = p.x * p.x + p.y * p.y * h * h;
     if (d > 1.0) discard;
-    gl_FragColor = vec4(cap(vC * (1.0 - d)), 1.0);
+    gl_FragColor = vec4(underText(vC * (1.0 - d)), 1.0);
   }`
 
 export default function first(ctx: SceneContext): WrappedScene {
@@ -631,30 +613,6 @@ export default function first(ctx: SceneContext): WrappedScene {
   let width = ctx.width
   let height = ctx.height
   const hue = (h: Hue): Rgb => rgb(palette.hues[h])
-  /*
-   * What the whole scene may write under each line, as a value these shaders
-   * output: the brightest grey that line's colour holds 4.5:1 against, less
-   * the night it is already standing on. Pink leaves 0.09 of that, which is
-   * why a firework crossing the headline has to go so quiet; the caption's
-   * near-white leaves 0.33 and keeps the show nearly intact under it. The
-   * floor is there so a dark headline colour can never ask for black.
-   */
-  const night = Math.max(...rgb(palette.background))
-  const ceil = (hex: string, opacity: number): number =>
-    Math.max(0.02, Math.pow(capFor(hex, opacity), 1 / 2.2) - night)
-  const ceiling = new Vector3(
-    ceil(palette.headline, 1),
-    ceil(palette.text, 1),
-    ceil(palette.text, 0.75)
-  )
-  /*
-   * And how far the light is turned down to get there: a line's budget over
-   * what the scene piles up at the core of a break. PILE is measured, not
-   * guessed: it is what the story check reads back out of the core of the
-   * shell that breaks on the headline, which is the brightest thing in the
-   * show that ever lands on a word. Halve it and that core returns.
-   */
-  const dimming = new Vector3(...ceiling.toArray().map((c) => Math.min(1, c / PILE)))
   // Cobalt is too dark to burn on night alone: lifted toward cyan, still blue.
   const shellColour = (h: Hue): Rgb => {
     const c = hue(h)
@@ -667,72 +625,16 @@ export default function first(ctx: SceneContext): WrappedScene {
     uTime: { value: 0 },
     uPR: { value: renderer.getPixelRatio() },
     uRes: { value: new Vector2(width, height) },
-    uLine: { value: [0, 1, 2].map(() => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
-    uCeil: { value: ceiling },
-    uDim: { value: dimming },
     uMirror: { value: 0 },
-    uCapK: { value: 0 },
     uCam: { value: new Vector3(0, 0, 1) },
     uB: { value: [0, 1, 2, 3].map(() => new Vector4()) },
-    uBC: { value: [0, 1, 2, 3].map(() => new Vector3()) }
+    uBC: { value: [0, 1, 2, 3].map(() => new Vector3()) },
+    ...ctx.textMask
   }
-  /*
-   * Where the words are, in gl_FragCoord's own frame.
-   *
-   * Measured from the slide's text at main.css's sizes, not from the elements:
-   * under prefers-reduced-motion the host draws **one** still frame, and it
-   * draws it before the text has mounted, so a scene that reads the DOM is
-   * capping nothing on the only frame anybody sees. That is what this was,
-   * and the headline measured 1.00:1 over a sixth of its glyphs there while
-   * the live story passed.
-   *
-   * textLines pads each line by 2.5% of the width to its right and 1.2% of
-   * the height above and below; that padding is given back here, so the
-   * holding is at the line itself and the clearance becomes the first part of
-   * the falloff.
-   */
-  const measureCanvas = document.createElement('canvas').getContext('2d')
   const sizeUniforms = (): void => {
     U.uRes.value.set(width, height)
-    const pr = renderer.getPixelRatio()
-    const lines =
-      measureCanvas === null
-        ? null
-        : textLines(ctx.slide, width, height, (text, font) => {
-            measureCanvas.font = font
-            return measureCanvas.measureText(text).width
-          })
-    const box = ctx.textBox
-    const rects = (lines ?? []).map((k) => ({
-      l: k.l,
-      t: Math.min(k.t + 0.012 * height, (k.t + k.b) / 2),
-      r: Math.max(k.r - 0.025 * width, k.l + 1),
-      b: Math.max(k.b - 0.012 * height, (k.t + k.b) / 2)
-    }))
-    // Nothing measurable - the box, as it was before the lines were measured.
-    if (rects.length === 0 || rects.length > 3) {
-      rects.length = 0
-      rects.push({
-        l: box.left * width,
-        t: box.top * height,
-        r: box.right * width,
-        b: box.bottom * height
-      })
-    }
-    U.uLine.value.forEach((v, i) => {
-      const k = rects[i]
-      if (k === undefined) v.set(-1e4, -1e4, -1e4, -1e4)
-      else v.set(k.l * pr, (height - k.b) * pr, k.r * pr, (height - k.t) * pr)
-    })
   }
   sizeUniforms()
-  // Archivo may arrive after the first measure: lay the lines out again with it.
-  let alive = true
-  Promise.all([500, 600, 700, 900].map((w) => document.fonts?.load(`${w} 24px Archivo`)))
-    .then(() => {
-      if (alive) sizeUniforms()
-    })
-    .catch(() => {})
 
   // --- the stars of every shell, and each shell's rocket ---
   seed = 20260102
@@ -923,8 +825,6 @@ export default function first(ctx: SceneContext): WrappedScene {
     // The zoom runs down geometrically, which is what reads as the camera
     // moving back at a steady speed rather than slowing to a crawl.
     U.uCam.value.set(...droneCam(t, e, width, height))
-    // Nothing is held down while the drone shot runs: no words are on screen.
-    U.uCapK.value = e
     lightLake(t + PRE)
     // The host has already cleared to the night ground in display values; a
     // clear of our own would use the linear clear colour and paint near-black.
@@ -967,7 +867,6 @@ export default function first(ctx: SceneContext): WrappedScene {
       sizeUniforms()
     },
     dispose(): void {
-      alive = false
       for (const d of disposables) d.dispose()
     }
   }

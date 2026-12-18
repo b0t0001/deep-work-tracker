@@ -24,6 +24,7 @@ import type { Texture, WebGLRenderer } from 'three'
 import type { SessionRow } from '@shared/analytics'
 import type { Slide } from '@shared/wrapped'
 import type { Ground, PALETTE } from '@shared/wrappedPalette'
+import type { TextMask } from './textMask'
 
 export interface ScenePalette {
   ground: Ground
@@ -54,6 +55,18 @@ export interface SceneContext {
    * can keep its busiest part away from it. Text must hold 4.5:1 over it.
    */
   textBox: { left: number; top: number; right: number; bottom: number }
+  /**
+   * Ask for one still frame: for a scene whose picture lands after `still()`
+   * under reduced motion, where no loop is running to draw it.
+   */
+  redraw?: () => void
+  /**
+   * The text mask's uniforms (`TEXT_MASK_GLSL` in `textMask.ts`). Put these
+   * same objects into a material's uniforms rather than copies: the stage
+   * redraws the mask on text show, resize and through the text's entrance,
+   * and only a shared object carries that into every material.
+   */
+  textMask: TextMask['uniforms']
 }
 
 export interface WrappedScene {

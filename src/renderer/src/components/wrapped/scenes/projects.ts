@@ -18,12 +18,16 @@
  * ease to one cruise (the integral of the blend is exact, so there is no kink)
  * and the standing is frozen: the pack keeps flowing along the warping ribbon
  * without the composition drifting apart for as long as the slide is held.
+ * From `SURGE_T0` one trail at a time bursts ahead and eases back to its place
+ * (`surgeShape`, smooth in position, speed and acceleration), never far enough
+ * to pass the trail in front, so the standing on screen is always the true one.
  *
  * The ribbon and the label layout read the same `pathAt` - one table of sine
  * terms in `@shared/wrappedScenes/race`, which also generates the GLSL.
  *
- * Text margin: a strand's own light is capped over the measured text lines.
- * No plate, no scrim.
+ * Under the slide's text the strands and dust fade to the night in a wide soft
+ * box round each line (`textMask()`, per fragment, so a sprite's glow is handled
+ * where it lands). No plate, no scrim.
  *
  * Draw calls: 5 (strands, heads, dust, label connectors, labels).
  */
@@ -44,12 +48,20 @@ import {
   Points,
   Scene,
   ShaderMaterial,
-  Vector2,
-  Vector3,
-  Vector4
+  Vector3
 } from 'three'
-import { PATH_GLSL, pathAt, pathVel, racers } from '@shared/wrappedScenes/race'
-import { capFor, lineRects, rgb } from '../contrast'
+import {
+  LANE_GAP,
+  PATH_GLSL,
+  laneAt,
+  pathAt,
+  racers,
+  surgeHeights,
+  surgeShape,
+  surgeSlot
+} from '@shared/wrappedScenes/race'
+import { lineRects, rgb } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
 import { warmUp } from '../sceneKitA'
 
@@ -69,8 +81,9 @@ const STILL_AT = (INTRO_MS + 2600) / 1000
 const FOV = 42
 /** How far a trail's own filaments twist per unit of the ribbon's length. */
 const TWIST = 0.22
-/**
- * The gap between two lanes, in ribbon units.
+/*
+ * The gap between two lanes is `LANE_GAP` in the shared race file, which also
+ * squeezes the stack toward the axis through a tight turn.
  *
  * The lanes are a flat stack, highest-ranked at the top, and they do **not**
  * turn with `TWIST`. They did at first, spread around the ribbon's axis, and
@@ -78,7 +91,6 @@ const TWIST = 0.22
  * apart on screen - so the standing read as an order the hours do not give.
  * A stack only ever separates the lanes across the direction of travel.
  */
-const LANE_GAP = 0.72
 
 type Rgb = [number, number, number]
 /** sRGB 0..1: these shaders write straight to a target the host copies out. */
@@ -116,74 +128,22 @@ float jInt(float u){
 }
 `
 
-/**
- * Cap a strand's own light behind type: the slide's measured text lines, and
- * the scene's own project labels. Nothing is darkened and nothing is drawn
- * behind the words - the light is only held down, in a soft margin that hugs
- * them.
- *
- * The distance is measured from the sprite's *edge*, not its centre, which is
- * the only reason it works at all: this runs per vertex, and a point sprite is
- * drawn around its vertex. A head whose centre sits twenty pixels clear of the
- * caption is barely capped, and then paints fifteen pixels of its glow inside
- * it - which is exactly the white smudge that sat on the word "anything" and
- * read 1.23:1 against a caption that is otherwise white on black. Capping by
- * the centre asks the wrong question of a sprite that has width. The labels need it because a trail curls back in front of its own
- * head often enough, and the leader's label is the one that matters most.
- */
-/**
- * How many capped strands may pile up on one pixel before the cap is a lie.
- *
- * `keepOffText` runs per vertex and the strands blend additively, so capping
- * each one bounds a strand and not a *bunch* of them: five strands each sitting
- * exactly on the cap paint five times the cap. Measured on the held frame,
- * where a bunch crosses the caption: the background under a glyph read 0.80
- * linear against the 0.183 that 4.5:1 allows, 4.4x over, and the caption
- * measured 1.23:1 against white. Lowering the per-strand cap by this much is
- * what a per-vertex pass can do about a sum; bounding the sum itself would mean
- * rendering the scene to its own target and capping the composite, which is a
- * full-screen pass for one caption.
- *
- * It only dims light that is already directly under the words, which is where
- * the scene wants it dim anyway.
- */
-const CAP_PILE = 5
-
-const KEEP_GLSL = /* glsl */ `
-uniform vec2 uRes; uniform vec4 uLine[3]; uniform vec4 uTag[${MAX_TRAILS}];
-uniform float uCap; uniform float uMargin; uniform float uTagMargin;
-vec3 keepOffText(vec3 c, vec4 clip, float radius){
-  vec2 sp = (clip.xy / clip.w * 0.5 + 0.5) * uRes;
-  float over = 0.0;
-  for (int i = 0; i < 3; i++) {
-    vec2 d = max(uLine[i].xy - sp, sp - uLine[i].zw);
-    over = max(over, 1.0 - smoothstep(0.0, uMargin, max(d.x, d.y) - radius));
-  }
-  for (int i = 0; i < ${MAX_TRAILS}; i++) {
-    vec2 d = max(uTag[i].xy - sp, sp - uTag[i].zw);
-    over = max(over, 1.0 - smoothstep(0.0, uTagMargin, max(d.x, d.y) - radius));
-  }
-  return mix(c, min(c, vec3(uCap)), over);
-}
-`
-
 const STRAND_VERT = /* glsl */ `
-attribute float aSpeed, aBright, aSize, aHot, aFly, aHead;
+attribute float aSpeed, aBright, aSize, aHot, aFly, aHead, aSlot, aSurge;
 attribute vec2 aLane;
 attribute vec3 aHue;
-uniform float uT, uCruise, uRoll, uPr, uBoost;
+uniform float uT, uCruise, uRoll, uPr, uBoost, uM;
 varying vec3 vC;
 varying float vHead;
 ${PATH_GLSL}
 ${J_GLSL}
-${KEEP_GLSL}
 void main(){
   float age = position.x;
   float u = uT - age;
   vHead = aHead;
   if (u < 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vC = vec3(0.0); return; }
   float v = aSpeed;
-  float s = v * u + (uCruise - v) * jInt(u);
+  float s = v * u + (uCruise - v) * jInt(u) + aSurge * surge(u, aSlot, uM);
   vec3 P = pathAt(s);
   vec3 T = normalize(pathVel(s));
   vec3 N = normalize(cross(T, vec3(0.0, 1.0, 0.0)));
@@ -191,14 +151,14 @@ void main(){
   float a = TWIST_K * s + uRoll;
   float c = cos(a), sn = sin(a);
   vec2 o =
-    aLane + vec2(position.y * c - position.z * sn, position.y * sn + position.z * c) * (1.0 + aFly * age);
+    aLane * laneSqueeze(s) + vec2(position.y * c - position.z * sn, position.y * sn + position.z * c) * (1.0 + aFly * age);
   vec4 mv = modelViewMatrix * vec4(P + N * o.x + B * o.y, 1.0);
   float depth = max(-mv.z, 0.4);
   gl_Position = projectionMatrix * mv;
   float hot = clamp(aHot * exp(-age * 5.5) + uBoost * exp(-age * 9.0), 0.0, 1.0);
   float fade = exp(-age / ${TAU.toFixed(3)}) * aBright * clamp(7.0 / depth, 0.45, 1.5);
   gl_PointSize = max(1.0, aSize * uPr * clamp(6.5 / depth, 0.7, 1.6));
-  vC = keepOffText(mix(aHue, vec3(1.0), hot) * fade, gl_Position, gl_PointSize * 0.5);
+  vC = mix(aHue, vec3(1.0), hot) * fade;
 }
 `.replace('TWIST_K', TWIST.toFixed(3))
 
@@ -214,12 +174,14 @@ void main(){
 const STRAND_FRAG = /* glsl */ `
 varying vec3 vC;
 varying float vHead;
+${TEXT_MASK_GLSL}
 void main(){
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d2 = dot(p, p);
   if (d2 > 1.0) discard;
+  vec3 c = vC * (1.0 - textMask());
   if (vHead < 0.5) {
-    gl_FragColor = vec4(vC * exp(-d2 * 5.0), 1.0);
+    gl_FragColor = vec4(c * exp(-d2 * 5.0), 1.0);
     return;
   }
   float d = sqrt(d2);
@@ -231,7 +193,7 @@ void main(){
     exp(-abs(p.y) * 24.0) * exp(-p.x * p.x * 26.0) +
     0.5 * (exp(-abs(q.x) * 30.0) * exp(-q.y * q.y * 34.0) +
            exp(-abs(q.y) * 30.0) * exp(-q.x * q.x * 34.0));
-  gl_FragColor = vec4(vC * (core * 2.2 + halo + spike * 0.6) * (1.0 - smoothstep(0.82, 1.0, d)), 1.0);
+  gl_FragColor = vec4(c * (core * 2.2 + halo + spike * 0.6) * (1.0 - smoothstep(0.82, 1.0, d)), 1.0);
 }
 `
 
@@ -240,7 +202,6 @@ attribute float aSize;
 attribute vec3 aHue;
 uniform float uCamX, uPr, uSpan;
 varying vec3 vC;
-${KEEP_GLSL}
 void main(){
   // The pack runs forever, so the dust wraps around the camera rather than running out.
   vec3 w = position;
@@ -249,16 +210,17 @@ void main(){
   float depth = max(-mv.z, 0.4);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = max(1.0, aSize * uPr);
-  vC = keepOffText(aHue * clamp(9.0 / depth, 0.2, 1.0), gl_Position, gl_PointSize * 0.5);
+  vC = aHue * clamp(9.0 / depth, 0.2, 1.0);
 }
 `
 const DUST_FRAG = /* glsl */ `
 varying vec3 vC;
+${TEXT_MASK_GLSL}
 void main(){
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d2 = dot(p, p);
   if (d2 > 1.0) discard;
-  gl_FragColor = vec4(vC * exp(-d2 * 6.0), 1.0);
+  gl_FragColor = vec4(vC * exp(-d2 * 6.0) * (1.0 - textMask()), 1.0);
 }
 `
 
@@ -385,11 +347,18 @@ export default function projects(ctx: SceneContext): WrappedScene {
   const HOT = [0.92, 0.6, 0.46, 0.38, 0.34]
   const speeds = field.map((r) => V_LEAD * r.pace)
   const cruise = n > 0 ? speeds.reduce((a, v) => a + v, 0) / n : V_LEAD
+  // Bursts of speed once the standing has settled: one trail at a time, never
+  // past the trail ahead. `RACE_T0..T1` mean is how far apart the cruise
+  // positions sit per unit of speed - the integral of `jInt`.
+  const surges = surgeHeights(speeds, cruise, 0.5 * (RACE_T0 + RACE_T1))
+  const slots = field.map((_, i) => surgeSlot(i, n))
 
   // ---- the strands: one run of dots per filament, per trail
   seed = 20262012
   const P: number[] = []
-  const A: Record<'speed' | 'bright' | 'size' | 'hot' | 'fly', number[]> = {
+  const A: Record<'speed' | 'bright' | 'size' | 'hot' | 'fly' | 'slot' | 'surge', number[]> = {
+    slot: [],
+    surge: [],
     speed: [],
     bright: [],
     size: [],
@@ -414,6 +383,8 @@ export default function projects(ctx: SceneContext): WrappedScene {
     P.push(age, ox, oy)
     LANE.push(0, laneY(i))
     A.speed.push(speeds[i])
+    A.slot.push(slots[i])
+    A.surge.push(surges[i])
     A.bright.push(bright * BRIGHT[i])
     A.size.push(size)
     A.hot.push(head > 0 ? 1 : HOT[i])
@@ -474,17 +445,13 @@ export default function projects(ctx: SceneContext): WrappedScene {
   const U = {
     uT: { value: 0 },
     uCruise: { value: cruise },
+    uM: { value: Math.max(1, n) },
     uRoll: { value: 0 },
     uPr: { value: renderer.getPixelRatio() },
     uBoost: { value: 0 },
-    uRes: { value: new Vector2(1, 1) },
-    uLine: { value: [new Vector4(), new Vector4(), new Vector4()] },
-    uTag: { value: Array.from({ length: MAX_TRAILS }, () => new Vector4(-1e4, -1e4, -1e4, -1e4)) },
-    uTagMargin: { value: 12 },
-    uCap: { value: Math.min(capFor(palette.text, 1), capFor(palette.headline, 1)) / CAP_PILE },
-    uMargin: { value: 26 },
     uCamX: { value: 0 },
-    uSpan: { value: 44 }
+    uSpan: { value: 44 },
+    ...ctx.textMask
   }
 
   const strandGeom = new BufferGeometry()
@@ -492,7 +459,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
   strandGeom.setAttribute('aHue', new Float32BufferAttribute(HU, 3))
   strandGeom.setAttribute('aLane', new Float32BufferAttribute(LANE, 2))
   strandGeom.setAttribute('aHead', new Float32BufferAttribute(HEAD, 1))
-  for (const k of ['speed', 'bright', 'size', 'hot', 'fly'] as const)
+  for (const k of ['speed', 'bright', 'size', 'hot', 'fly', 'slot', 'surge'] as const)
     strandGeom.setAttribute(
       `a${k[0].toUpperCase()}${k.slice(1)}`,
       new Float32BufferAttribute(A[k], 1)
@@ -686,23 +653,18 @@ export default function projects(ctx: SceneContext): WrappedScene {
 
   // ---- camera
   const at = [0, 0, 0]
-  const vel = [0, 0, 0]
   const target = new Vector3()
   const head = new Vector3()
   const ahead = new Vector3()
   const poses = Array.from({ length: MAX_TRAILS }, () => new Vector3())
-  const tan = new Vector3()
-  const nrm = new Vector3()
-  const bin = new Vector3()
-  const up = new Vector3(0, 1, 0)
 
-  const sAt = (i: number, u: number): number => speeds[i] * u + (cruise - speeds[i]) * jInt(u)
+  const sAt = (i: number, u: number): number =>
+    speeds[i] * u +
+    (cruise - speeds[i]) * jInt(u) +
+    surges[i] * surgeShape(u, slots[i], Math.max(1, n))
   const sizeUniforms = (): void => {
     const pr = renderer.getPixelRatio()
     U.uPr.value = pr
-    U.uRes.value.set(Math.round(width * pr), Math.round(height * pr))
-    U.uMargin.value = 26 * pr
-    U.uTagMargin.value = 11 * pr
     camera.aspect = width / height
     // The pack sits right of centre; the tails run back behind the type.
     camera.setViewOffset(width, height, -0.02 * width, -0.02 * height, width, height)
@@ -785,12 +747,8 @@ export default function projects(ctx: SceneContext): WrappedScene {
   /** Trail `i`'s head in world space, or a point `ds` further along its lane. */
   const headAt = (i: number, t: number, out: Vector3, ds = 0): void => {
     const s = sAt(i, t) + ds
-    pathAt(s, at)
-    pathVel(s, vel)
-    tan.set(vel[0], vel[1], vel[2]).normalize()
-    nrm.copy(tan).cross(up).normalize()
-    bin.copy(nrm).cross(tan)
-    out.set(at[0], at[1], at[2]).addScaledVector(bin, laneY(i))
+    laneAt(s, laneY(i), at)
+    out.set(at[0], at[1], at[2])
   }
 
   const boxes: (Box | null)[] = []
@@ -1029,15 +987,6 @@ export default function projects(ctx: SceneContext): WrappedScene {
       }
     }
     wasAt = t
-    // The labels' own boxes, in the device pixels the shader works in, so a
-    // trail passing in front of one is held down the way it is behind the slide's
-    // own type. Set here because the boxes are only known once they are laid out.
-    const pr = renderer.getPixelRatio()
-    for (let i = 0; i < MAX_TRAILS; i++) {
-      const b = boxes[i]
-      if (b === undefined || b === null) U.uTag.value[i].set(-1e4, -1e4, -1e4, -1e4)
-      else U.uTag.value[i].set(b.l * pr, (height - b.b) * pr, b.r * pr, (height - b.t) * pr)
-    }
     labelGeom.drawRange.count = quads * 6
     tieGeom.drawRange.count = tieN * 2
     labelPos.needsUpdate = true
@@ -1073,15 +1022,7 @@ export default function projects(ctx: SceneContext): WrappedScene {
     U.uT.value = t
     U.uRoll.value = roll
     U.uBoost.value = 1.6 * Math.exp(-t * 4.5)
-    // One measurement feeds both the cap and the label layout, so the shader
-    // and the labels can never disagree about where the words are.
     const lines = textBoxes()
-    const pr = renderer.getPixelRatio()
-    for (let i = 0; i < 3; i++) {
-      const b = lines[i]
-      if (b === undefined) U.uLine.value[i].set(-1e4, -1e4, -1e4, -1e4)
-      else U.uLine.value[i].set(b.l * pr, (height - b.b) * pr, b.r * pr, (height - b.t) * pr)
-    }
     place(t)
     layoutLabels(t, lines)
     renderer.autoClear = false

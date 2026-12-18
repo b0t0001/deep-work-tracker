@@ -44,6 +44,13 @@ import { backupStatus } from '../src/main/backup'
 import { TimerEngine } from '../src/main/timer'
 import { buildSheet, runStory } from './wrapped-story-check'
 
+// A reader that stops early (`| head`) closes the pipe; without this the next
+// console.log throws EPIPE and Electron shows a main-process error dialog.
+for (const s of [process.stdout, process.stderr])
+  s.on('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EPIPE') throw e
+  })
+
 interface Shot {
   id: string
   /** Logical window size in px, matching what the app actually opens. */
@@ -2063,6 +2070,16 @@ app.whenReady().then(async () => {
       size,
       times: (arg('times') ?? '1000,10000').split(',').map(Number),
       trips: Number(arg('trips') ?? 0),
+      hold: arg('hold')
+        ? ((): { slide: number; seconds: number } => {
+            const [a, b] = (arg('hold') as string).split(':')
+            const slide = Number(a)
+            const seconds = b === undefined ? 60 : Number(b)
+            if (!Number.isFinite(slide) || !Number.isFinite(seconds))
+              throw new Error(`--hold expects <slide>[:seconds], got ${arg('hold')}`)
+            return { slide, seconds }
+          })()
+        : null,
       reduced,
       tag: arg('tag') ?? (reduced ? 'reduced' : String(size[0]))
     })

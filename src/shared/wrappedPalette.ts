@@ -1,9 +1,9 @@
 /**
- * Wrapped's palette: nine fixed colours, "palette C", and nothing else.
+ * Wrapped's palette: ten fixed colours, "palette C", and nothing else.
  *
  * *"Yes, fixed palette"* (12/03/2026). It is not the app's accent, so every
  * year's Wrapped is the same story and a scene's colours cannot move when the
- * user changes theme. Each slide picks a ground (night or paper) and one hue
+ * user changes theme. Each slide picks a ground (night, paper or sky) and one hue
  * for its headline; body text is `light` on night and `ink` on paper. Every
  * pairing is held to 4.5:1 by `scripts/wrapped-palette-check.ts`.
  *
@@ -13,6 +13,8 @@
 export const PALETTE = {
   night: '#0b0c10',
   paper: '#f3efe6',
+  /** The course slide's sky: the blossom walk's mid blue, which ink reads on at 5.3:1. */
+  sky: '#4f8fdc',
   ink: '#16181c',
   light: '#f2f4f7',
   pink: '#ff3d8b',
@@ -22,7 +24,7 @@ export const PALETTE = {
   cobalt: '#1f4fd1'
 } as const
 
-export type Ground = 'night' | 'paper'
+export type Ground = 'night' | 'paper' | 'sky'
 
 export const SLIDE_LOOK: Record<string, { ground: Ground; headline: keyof typeof PALETTE }> = {
   hours: { ground: 'night', headline: 'yellow' },
@@ -37,7 +39,7 @@ export const SLIDE_LOOK: Record<string, { ground: Ground; headline: keyof typeof
   streak: { ground: 'night', headline: 'orange' },
   peak: { ground: 'night', headline: 'yellow' },
   output: { ground: 'night', headline: 'cyan' },
-  course: { ground: 'paper', headline: 'ink' },
+  course: { ground: 'sky', headline: 'ink' },
   timer: { ground: 'night', headline: 'yellow' },
   equivalent: { ground: 'night', headline: 'orange' },
   closing: { ground: 'night', headline: 'pink' }

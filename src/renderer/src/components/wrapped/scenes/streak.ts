@@ -23,11 +23,12 @@ import {
   PlaneGeometry,
   Scene,
   ShaderMaterial,
-  Vector4
+  Vector3
 } from 'three'
 import { streakDays } from '@shared/wrappedScenes/streak'
-import { TEXT_LINES, capFor, lineRects, placeRects } from '../contrast'
+import { TEXT_MASK_GLSL } from '../textMask'
 import type { SceneContext, WrappedScene } from '../scene'
+import { DURATION_MS } from '../transitions/match'
 
 const LH = 900
 const T_IN = 0.15
@@ -38,6 +39,13 @@ const LOOPS_MAX_S = 6
 const G = 950
 const DRAG = 0.95
 const DT = 1 / 60
+/**
+ * Seconds the burn waits before it starts: the transition in, plus a beat for
+ * it to load. The scene's clock starts as the move does, and the burn's first
+ * second - the wool lighting and the first loops - used to be spent zoomed in
+ * behind it, so the slide opened on an orb already spinning.
+ */
+const HOLD = DURATION_MS / 1000 + 0.1
 /**
  * The exposure is drawn at most one device pixel per layout unit, however
  * large the window - the scale a 1150x700 window already draws at.
@@ -66,10 +74,6 @@ const CAP = 9000
 const NA = 5
 const MAX_STEPS = 24
 
-/** A linear luminance as the sRGB value that carries it. */
-const encodeSrgb = (x: number): number =>
-  x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055
-
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v)
 
@@ -87,48 +91,19 @@ const css = (c: Rgb): string => `rgb(${c[0]},${c[1]},${c[2]})`
 const rgba = (c: Rgb, a: number): string => `rgba(${c[0]},${c[1]},${c[2]},${a})`
 
 /*
- * The exposure, with the light right under each line of text capped at what 4.5:1 allows.
- *
- * A cap, not a mask: a pixel already below the cap is left exactly as it was, so the dark
- * between the strands is untouched and there is no region with an edge. Only a strand bright
- * enough to swallow the type is pulled down, and it carries on through the words rather than
- * ending at them. Dimming the sparks themselves instead drew a black rectangle, which is what
- * the user could see.
+ * The exposure. Everything in it is light added to a flat night, so under the
+ * text it fades back to that night in a wide soft box round each line
+ * (`textMask()`): a strand runs up to the words and goes quiet well short of them.
  */
 const FRAG = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
-uniform vec4 uRects[3];
-uniform float uCaps[3];
-uniform float uPR;
+uniform vec3 uNight;
+${TEXT_MASK_GLSL}
 void main() {
   vec3 c = texture2D(uTex, vUv).rgb;
-  vec2 px = gl_FragCoord.xy;
-  vec3 l = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-  float L = dot(l, vec3(0.2126, 0.7152, 0.0722));
-  /*
-   * The pixel's luminance back in sRGB, which is the space the scaling has to
-   * happen in: scaling c by uCaps[i] / eL lands a grey pixel on exactly the
-   * capped luminance, because that is the value whose encoding is uCaps[i].
-   *
-   * It was pow(cap / L, 1.0 / 2.4), which drops sRGB's 0.055 offset and left
-   * a fully capped pixel 40% brighter than the cap - measured: a white-hot
-   * spark behind the orange headline capped to 0.0547 instead of 0.0392 and
-   * read 4.26:1, which is what the story check reported. Exactly: 4.99:1.
-   * It is also cheaper, one pow a fragment rather than one per line.
-   */
-  float eL = L <= 0.0031308 ? 12.92 * L : 1.055 * pow(L, 1.0 / 2.4) - 0.055;
-  eL = max(eL, 1e-4);
-  float k = 1.0;
-  for (int i = 0; i < 3; i++) {
-    vec4 r = uRects[i];
-    vec2 q = max(max(r.xy - px, px - r.zw), 0.0);
-    float w = 1.0 - smoothstep(4.0 * uPR, 20.0 * uPR, length(q));
-    float ki = min(1.0, uCaps[i] / eL);
-    k = min(k, mix(1.0, ki, w));
-  }
-  gl_FragColor = vec4(c * k, 1.0);
+  gl_FragColor = vec4(mix(c, uNight, textMask()), 1.0);
 }
 `
 const VERT = `
@@ -249,22 +224,14 @@ export default function streakScene(context: SceneContext): WrappedScene {
     return c
   })()
 
-  const rects = TEXT_LINES.map(() => new Vector4(-1e4, -1e4, -1e4, -1e4))
   const material = new ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
     uniforms: {
       uTex: { value: null },
-      uRects: { value: rects },
-      uCaps: {
-        // Encoded, because the shader divides encoded values: see eL there.
-        value: [
-          capFor(palette.headline, 1),
-          capFor(palette.text, 1),
-          capFor(palette.text, 0.75)
-        ].map(encodeSrgb)
-      },
-      uPR: { value: 1 }
+      // The canvas texture is sampled as stored, so the night is too.
+      uNight: { value: new Vector3(NIGHT[0] / 255, NIGHT[1] / 255, NIGHT[2] / 255) },
+      ...context.textMask
     },
     depthTest: false,
     depthWrite: false
@@ -857,19 +824,8 @@ export default function streakScene(context: SceneContext): WrappedScene {
     present()
   }
 
-  /**
-   * The exposure to the screen, with the caps placed against the words as they
-   * stand now. Every path that shows a frame goes through here, including the
-   * one that blits a cached still: that one used to render the quad on its own
-   * and so showed whatever rects the last live frame had left in the uniform -
-   * on a first reduced-motion visit, none at all, which is the whole of the
-   * capping switched off on exactly the frame nobody can look away from.
-   */
+  /** The exposure to the screen. Every path that shows a frame goes through here. */
   function present(): void {
-    placeRects(renderer, W, H, lineRects(), rects)
-    // The renderer's own ratio, not the canvas's: the rects and gl_FragCoord
-    // are both in the render target's pixels, which MAX_PX_PER_UNIT does not touch.
-    material.uniforms.uPR.value = renderer.getPixelRatio()
     texture.needsUpdate = true
     renderer.render(quad, camera)
   }
@@ -924,7 +880,7 @@ export default function streakScene(context: SceneContext): WrappedScene {
       // no intro: the text is up from the first frame
     },
     frame(ms: number): void {
-      advance(ms / 1000)
+      advance(ms / 1000 - HOLD)
       draw()
     },
     still(): void {

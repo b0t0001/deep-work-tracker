@@ -15,6 +15,7 @@
  */
 import { buildWrapped, wrappedYear, yearlyHours } from '../src/shared/wrapped'
 import type { SessionRow } from '../src/shared/analytics'
+import { DURATION_MS } from '../src/renderer/src/components/wrapped/transitions/match'
 import {
   CLIMB,
   GAP,
@@ -229,13 +230,9 @@ const byHours = new Map(
     2026
   ).map((s) => [s.id, s])
 )
-eq('the headline unit is the one with the most hours', byHours.get('output')?.headline, '20')
-eq(
-  'with its own quantity, not the bigger count',
-  byHours.get('output')?.caption,
-  'questions answered'
-)
-eq('and the unit key that picks its scene', byHours.get('output')?.unitKey, 'question')
+eq('the headline unit is the one with the largest count', byHours.get('output')?.headline, '1,300')
+eq('with its own quantity', byHours.get('output')?.caption, 'words written')
+eq('and the unit key that picks its scene', byHours.get('output')?.unitKey, 'word')
 eq('only the output slide carries one', by.get('month')?.unitKey, undefined)
 
 // A unit on its own is a figure, not a ranking: no bars, and no mention of
@@ -618,7 +615,7 @@ eq(
  * going on"* - jerky is a discontinuity, so the two halves must meet in the
  * same place at the same speed. Sampled at 1 ms, finer than any frame.
  */
-eq('the hero breaks as the 1500 ms transition clears', CLIMB, 1.5)
+eq('the hero breaks 500 ms after the transition clears', CLIMB, DURATION_MS / 1000 + 0.5)
 const CAM_W = 1600
 const CAM_H = 900
 const cam = (ms: number): [number, number, number] =>

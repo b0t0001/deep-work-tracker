@@ -3686,6 +3686,11 @@ select:focus-visible {
   opacity: 0.75;
 }
 
+/* The blossom sky is too mid a blue for ink at 0.75 to hold 4.5:1 without a lift under the text. */
+.wrapped__slide--course .wrapped__detail {
+  opacity: 1;
+}
+
 .wrapped__rows {
   margin: 22px 0 0;
   padding: 0;
@@ -3793,7 +3798,7 @@ select:focus-visible {
 .wrapped__count {
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.6;
+  opacity: 0.7; /* 0.6 read 4.35:1 on paper */
   font-variant-numeric: tabular-nums;
 }
 

@@ -10,7 +10,10 @@
  *   once into textures) push the edge in and out, and ink wicks ahead along
  *   fibres as capillary tendrils. Thick ink is near-black and glossy while
  *   wet; thin ink shows the tooth.
- * - The ink keeps clear of the type and the chrome by a soft margin of its own.
+ * - The ink keeps clear of the type and the chrome by a soft margin of its own,
+ *   and the text mask (`textMask()`) feeds the same guard, so under the text
+ *   and the controls the stain's own rough edge retreats to the bare sheet
+ *   rather than fading to a soft pale blot.
  * - **The area is measured, not trusted.** The rough edge moves the boundary
  *   from where the coarse field put it, so at load (and on every resize) the
  *   final stain is rendered to a target and a bias is solved so that it is
@@ -42,6 +45,7 @@ import {
 } from 'three'
 import { textLines } from '@shared/wrappedScenes/week'
 import type { SceneContext, SceneFactory } from '../scene'
+import { TEXT_MASK_GLSL } from '../textMask'
 
 const DW = 1600
 const DH = 900
@@ -506,6 +510,8 @@ uniform float uThr, uT, uBias, uWet, uRim, uCreep, uDpr;
 uniform vec2 uRes, uLight, uScale;
 uniform vec4 uK[8];
 uniform vec3 uPaper, uAbs, uGloss;
+uniform float uMaskOn;
+${TEXT_MASK_GLSL}
 const vec2 DS = vec2(${DW}., ${DH}.);
 float smin(float a, float b, float k){ float h = clamp(.5 + .5*(b-a)/k, 0., 1.); return mix(b, a, h) - k*h*(1.-h); }
 float sdR(vec2 p, vec4 r){ vec2 d = max(r.xy - p, p - r.zw); return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
@@ -536,6 +542,8 @@ void main(){
   float sdr = base - wick;
   near += step(.002, X.r);
   sdr = max(sdr, 8. + 30. * (P4.g - .5) - ko); // never onto the type or the chrome
+  // the mask as a distance: dry from about 0.8 inward, the edge roughened by the grain
+  sdr = max(sdr, 8. + 30. * (P4.g - .5) - 40. * (1. - textMask() * uMaskOn));
   float cov = smoothstep(.6, -.6, sdr);
   float ins = max(-sdr, 0.), out_ = max(sdr, 0.);
   float thick = smoothstep(1., 26., ins), pool = clamp(1. - F / uThr, 0., 1.), feather = cov * smoothstep(0., 6., base);
@@ -628,7 +636,10 @@ const createScene: SceneFactory = (ctx) => {
     uPaper: { value: new Vector3(...paper) },
     // Beer-Lambert: D = 1 is exactly the palette's ink on the palette's paper.
     uAbs: { value: new Vector3(...paper.map((c, i) => Math.log(c / ink[i]))) },
-    uGloss: { value: new Vector3(...gloss) }
+    uGloss: { value: new Vector3(...gloss) },
+    // Off while calibrating: the mask is screen-sized and the area target is not.
+    uMaskOn: { value: 1 },
+    ...ctx.textMask
   }
   const inkMat = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -724,6 +735,7 @@ const createScene: SceneFactory = (ctx) => {
     let lo = -30
     let hi = 30
     u.uDpr.value = ratio * CAL_SCALE
+    u.uMaskOn.value = 0
     renderer.setRenderTarget(target)
     for (let i = 0; i < 9; i++) {
       u.uBias.value = (lo + hi) / 2
@@ -735,6 +747,7 @@ const createScene: SceneFactory = (ctx) => {
     if (Math.abs(u.uBias.value) > 29) console.warn('bigday: area bias hit its limit', u.uBias.value)
     biasCache.set(key, u.uBias.value)
     u.uDpr.value = ratio
+    u.uMaskOn.value = 1
     renderer.setRenderTarget(before)
     target.dispose()
   }

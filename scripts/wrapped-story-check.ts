@@ -7,7 +7,7 @@
  * throwaway profile built from a backup - never the real history:
  *
  *   npx electron out/shoot/index.js --story --live --csv <backup.csv> --out <dir> [--size 1900x1000]
- *     [--times 1000,10000] [--trips 20] [--reduced-motion] [--tag name]
+ *     [--times 1000,10000] [--trips 20] [--hold 11:60] [--reduced-motion] [--tag name]
  *
  * Per slide: `NN-id-<tag>-t1.jpg` / `-t3.jpg` (one capture under reduced
  * motion), the frame CPU of the stage's draw (median / p95, `--live` only),
@@ -57,7 +57,7 @@ const CPU_FROM_MS = 1500
 const MIN_CONTRAST = 4.5
 
 const INIT = `(() => {
-  const S = (window.__story = { draws: [], gl: { buffers: 0, textures: 0, programs: 0 }, marks: [] });
+  const S = (window.__story = { draws: [], gl: { buffers: 0, textures: 0, programs: 0, bytes: 0 }, marks: [] });
   const raf = window.requestAnimationFrame.bind(window);
   /*
    * A one-pixel readPixels after the draw, which is what actually drains the
@@ -66,6 +66,12 @@ const INIT = `(() => {
    * taken after, so the difference is roughly the GPU's share of the frame.
    * getContext on a canvas that already has one returns that context.
    */
+  // every main-thread task over 50 ms, [start, duration]
+  S.long = [];
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) S.long.push([e.startTime, e.duration]); })
+      .observe({ type: 'longtask' });
+  } catch (e) {}
   const px = new Uint8Array(4);
   let g = null;
   const drain = (cv) => {
@@ -92,10 +98,57 @@ const INIT = `(() => {
     P[make] = function (...a) { const r = m.apply(this, a); if (r) S.gl[key] += 1; return r; };
     P[drop] = function (o) { if (o) S.gl[key] -= 1; return d.call(this, o); };
   };
+  /*
+   * Live bytes of buffers and textures (S.gl.bytes). Renderbuffers and the
+   * default framebuffer are not counted, and cube map faces are not counted at
+   * all (only a TEXTURE_2D binding is tracked). A texture is its level-0 bytes
+   * times 1.34 once mipmapped, so generateMipmap and re-uploads are idempotent.
+   */
+  const sizes = new WeakMap();
+  const bound = {};
+  const tex = new WeakMap();
+  const setTex = (t, base, mipped) => {
+    const r = tex.get(t) || { base: 0, mipped: false };
+    r.base = base;
+    if (mipped !== undefined) r.mipped = mipped;
+    tex.set(t, r);
+    setBytes(t, r.base * (r.mipped ? 1.34 : 1));
+  };
+  const setBytes = (o, n) => { S.gl.bytes += n - (sizes.get(o) || 0); sizes.set(o, n); };
+  const bytes = (P) => {
+    const wrap = (name, fn) => { const o = P[name]; P[name] = function (...a) { fn(a); return o.apply(this, a); }; };
+    wrap('bindBuffer', (a) => { bound['b' + a[0]] = a[1]; });
+    wrap('bindTexture', (a) => { bound['t' + a[0]] = a[1]; });
+    wrap('bufferData', (a) => {
+      const b = bound['b' + a[0]];
+      if (b) setBytes(b, typeof a[1] === 'number' ? a[1] : a[1] ? a[1].byteLength : 0);
+    });
+    wrap('texImage2D', (a) => {
+      const t = bound['t' + a[0]];
+      if (!t || a[1] !== 0) return;
+      const src = a.length >= 9 ? null : a[5];
+      const w = src ? src.width || src.videoWidth || 0 : a[3];
+      const h = src ? src.height || src.videoHeight || 0 : a[4];
+      setTex(t, w * h * 4);
+    });
+    wrap('texStorage2D', (a) => {
+      const t = bound['t' + a[0]];
+      if (t) setTex(t, a[3] * a[4] * 4, a[1] > 1);
+    });
+    wrap('generateMipmap', (a) => {
+      const t = bound['t' + a[0]];
+      if (t) setTex(t, (tex.get(t) || { base: 0 }).base, true);
+    });
+    for (const [make, drop] of [['createBuffer', 'deleteBuffer'], ['createTexture', 'deleteTexture']]) {
+      const d = P[drop];
+      P[drop] = function (o) { if (o) { S.gl.bytes -= sizes.get(o) || 0; sizes.delete(o); tex.delete(o); } return d.call(this, o); };
+    }
+  };
   for (const P of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
     count(P, 'createBuffer', 'deleteBuffer', 'buffers');
     count(P, 'createTexture', 'deleteTexture', 'textures');
     count(P, 'createProgram', 'deleteProgram', 'programs');
+    bytes(P);
   }
 })()`
 
@@ -241,7 +294,14 @@ export async function runStory(
   win: BrowserWindow,
   html: string,
   outDir: string,
-  opts: { size: [number, number]; times: number[]; trips: number; reduced: boolean; tag: string }
+  opts: {
+    size: [number, number]
+    times: number[]
+    trips: number
+    hold: { slide: number; seconds: number } | null
+    reduced: boolean
+    tag: string
+  }
 ): Promise<boolean> {
   const wc = win.webContents
   const page = <T>(code: string): Promise<T> =>
@@ -312,9 +372,11 @@ export async function runStory(
       scene: boolean
       draws: [number, number, boolean, number | null][]
       marks: [number, boolean][]
+      long: [number, number][]
     }>(`
       return { scene: !!$('.wrapped canvas') && !!$('.wrapped__stage.has-scene'),
-        draws: S.draws.filter((d) => d[0] >= S.press), marks: S.marks.filter((m) => m[0] >= S.press) };
+        draws: S.draws.filter((d) => d[0] >= S.press), marks: S.marks.filter((m) => m[0] >= S.press),
+        long: S.long.filter((e) => e[0] >= S.press) };
     `)
     const fallback = errors.filter((e) => e.includes('wrapped: scene'))
     if (!st.scene) failures.push('no scene on the stage')
@@ -385,8 +447,15 @@ export async function runStory(
       const lines = await page<{ sel: string; box: DOMRect; rgba: number[]; cssWidth: number }[]>(`
         const r = document.createRange();
         const out = [];
-        for (const sel of ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail']) {
-          const el = $(sel); if (!el) continue;
+        // The footer controls and Close have no fill of their own, so their text is
+        // measured against the scene behind it like the slide's lines. A disabled
+        // control (Back on the first slide) is exempt, as WCAG exempts inactive UI.
+        const chrome = [...document.querySelectorAll('.wrapped__foot > *'), $('.wrapped__close')]
+          .filter((el) => el && !el.disabled)
+          .map((el) => [el.classList.contains('wrapped__count') ? '.wrapped__count' : el.classList.contains('wrapped__close') ? '.wrapped__close' : el.getAttribute('aria-label') === 'Previous' ? '.wrapped__back' : '.wrapped__next', el]);
+        const text = ['.wrapped__headline', '.wrapped__caption', '.wrapped__detail'].map((sel) => [sel, $(sel)]);
+        for (const [sel, el] of [...text, ...chrome]) {
+          if (!el) continue;
           r.selectNodeContents(el);
           const b = r.getBoundingClientRect();
           const m = getComputedStyle(el).color.match(/[0-9.]+/g).map(Number);
@@ -395,14 +464,18 @@ export async function runStory(
           out.push({ sel, box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, rgba: [m[0], m[1], m[2], a], cssWidth: innerWidth });
         }
         $('.wrapped__slide').style.visibility = 'hidden';
+        $('.wrapped__foot').style.visibility = 'hidden';
+        $('.wrapped__close').style.visibility = 'hidden';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
         return out;
       `)
       const bare = await wc.capturePage()
       await page(`
         $('.wrapped__slide').style.visibility = '';
+        $('.wrapped__foot').style.visibility = '';
+        $('.wrapped__close').style.visibility = '';
         const m = document.createElement('style'); m.id = 'story-mask';
-        m.textContent = '.wrapped__stage{visibility:hidden!important}.wrapped{background:#000!important}.wrapped::before,.wrapped::after{display:none!important}.wrapped__slide,.wrapped__slide *{color:#fff!important;opacity:1!important;text-shadow:none!important;animation:none!important}';
+        m.textContent = '.wrapped__stage{visibility:hidden!important}.wrapped{background:#000!important}.wrapped::before,.wrapped::after{display:none!important}.wrapped__slide,.wrapped__slide *{color:#fff!important;opacity:1!important;text-shadow:none!important;animation:none!important}.wrapped__foot *,.wrapped__close{color:#fff!important;opacity:1!important;border-color:transparent!important}';
         document.head.append(m);
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       `)
@@ -410,6 +483,11 @@ export async function runStory(
       await page(`$('#story-mask').remove()`)
       const scale = bare.getSize().width / (lines[0]?.cssWidth ?? w)
       for (const line of lines) {
+        // A line nobody can read is a failure, not a pass.
+        if (line.rgba[3] === 0) {
+          failures.push(`${index} ${line.sel} transparent`)
+          continue
+        }
         const c = boxContrast(bare, mask, scale, line.box, line.rgba)
         contrast.push({ sel: line.sel.replace('.wrapped__', ''), ...c })
         if (!(c.glyph >= MIN_CONTRAST))
@@ -436,6 +514,7 @@ export async function runStory(
       `  ${String(index).padStart(2)} ${info.id.padEnd(12)} cpu ${cpu ? `${cpu.median}/${cpu.p95} ms` : '-'}` +
         `  synced ${cpu ? `${cpu.syncedMedian}/${cpu.syncedP95} ms` : '-'}` +
         `  first frame ${hitch?.firstSceneFrameMs ?? '-'} ms (longest ${hitch?.longestDrawMs ?? '-'})` +
+        `  longtask ${Math.round(Math.max(0, ...st.long.map((e) => e[1])))} ms` +
         `  ground ${groundRgb?.join(',') ?? 'paper'}  contrast ${c || 'exempt'}  ${failures.length ? 'FAIL ' + failures.join('; ') : 'ok'}`
     )
   }
@@ -468,25 +547,105 @@ export async function runStory(
       (art.length ? `; art to the edges on ${list(art)}` : '')
   )
 
+  const read = async (): Promise<{ heap: number; gl: Record<string, number> }> => {
+    await wc.debugger.sendCommand('HeapProfiler.collectGarbage')
+    await new Promise((r) => setTimeout(r, 300))
+    await wc.debugger.sendCommand('HeapProfiler.collectGarbage')
+    const heap = (await wc.debugger.sendCommand('Runtime.getHeapUsage')) as { usedSize: number }
+    return { heap: heap.usedSize, gl: await page(`return { ...S.gl }`) }
+  }
+  /*
+   * Every heap reading is taken the same way - settled, then collected -
+   * because a reading taken straight off a trip is of a different moment,
+   * not of a different amount of memory. One taken without the settle came
+   * back at 34 MB between two 18 MB end points and said nothing.
+   */
+  const settle = (): Promise<unknown> => page(`await wait(1500)`)
+
+  /*
+   * `--hold slide:seconds`: sit on one slide and watch memory. Heap is read
+   * after 5 s and at the end; live GL bytes the same. Midway the window is
+   * resized to 1300x760 and back, because a resize must not reallocate pools
+   * or leak. A resize changes render-target sizes, so live bytes legitimately
+   * differ after it: the 1% bytes rule is judged between the reading taken
+   * once the resize has settled and the end, not against the start. Buffer,
+   * texture and program counts must be equal from the settled post-resize
+   * reading to the end; start is reported beside them (on `week` the resize
+   * itself frees 2 textures and 6.4 MB, so start -> end would fail a good scene).
+   * glMBBeforeSlide is the slide before the held one, settled - so a scene's
+   * own cost is roughly glMBStart - glMBBeforeSlide (approximate: the previous
+   * scene is disposed on the way, and shared pools are not).
+   */
+  let hold: Record<string, unknown> | null = null
+  if (opts.hold) {
+    const { slide: hs, seconds } = opts.hold
+    await page(
+      `for (let i = ${total - 1}; i > ${Math.max(hs - 1, 0)}; i -= 1) { await step('ArrowLeft'); await wait(120); }`
+    )
+    await settle()
+    const beforeSlide = hs > 0 ? await read() : null
+    if (hs > 0) await page(`await step('ArrowRight')`)
+    const arrived = Date.now()
+    const until = (s: number): Promise<unknown> =>
+      new Promise((r) => setTimeout(r, Math.max(0, arrived + s * 1000 - Date.now())))
+    const mb = (b: number): number => round(b / 2 ** 20, 2)
+    await until(5)
+    const start = await read()
+    const resizeAt = seconds >= 40 ? 30 : seconds / 2
+    await until(resizeAt)
+    const mid = await read()
+    win.setContentSize(1300, 760)
+    await new Promise((r) => setTimeout(r, 1500))
+    win.setContentSize(w, h)
+    await new Promise((r) => setTimeout(r, 1500))
+    const resized = await read()
+    await until(seconds)
+    const end = await read()
+    const growth = (end.heap - start.heap) / 2 ** 20
+    const bytesDrift = Math.abs(end.gl.bytes - resized.gl.bytes) / Math.max(1, resized.gl.bytes)
+    const counts = (r: { gl: Record<string, number> }): Record<string, number> => ({
+      buffers: r.gl.buffers,
+      textures: r.gl.textures,
+      programs: r.gl.programs
+    })
+    const why: string[] = []
+    if (growth > 2) why.push(`heap grew ${round(growth, 2)} MB`)
+    if (bytesDrift > 0.01)
+      why.push(`GL bytes moved ${round(bytesDrift * 100, 2)}% after the resize`)
+    for (const k of ['buffers', 'textures', 'programs'] as const)
+      if (resized.gl[k] !== end.gl[k]) why.push(`${k} ${resized.gl[k]} -> ${end.gl[k]}`)
+    hold = {
+      slide: hs,
+      seconds,
+      heapMBStart: round(start.heap / 2 ** 20, 2),
+      heapMBEnd: round(end.heap / 2 ** 20, 2),
+      glBytesStart: start.gl.bytes,
+      glBytesBeforeResize: mid.gl.bytes,
+      texturesBeforeResize: mid.gl.textures,
+      texturesAfterResize: resized.gl.textures,
+      glBytesAfterResize: resized.gl.bytes,
+      glBytesEnd: end.gl.bytes,
+      glMBStart: mb(start.gl.bytes),
+      glMBEnd: mb(end.gl.bytes),
+      glMBBeforeSlide: beforeSlide ? mb(beforeSlide.gl.bytes) : null,
+      counts: { start: counts(start), afterResize: counts(resized), end: counts(end) },
+      failures: why,
+      ok: why.length === 0
+    }
+    console.log('  hold', JSON.stringify({ hold }))
+    if (why.length) console.log('  HOLD ' + why.join('; '))
+    // back to the last slide so a following --trips starts where it expects
+    await page(
+      `for (let i = ${hs}; i < ${total - 1}; i += 1) { await step('ArrowRight'); await wait(120); }`
+    )
+  }
+
   // Leaks: from the last slide, N trips back to the first and forward again.
   let leak: Record<string, number | boolean | string> | null = null
   if (opts.trips > 0) {
-    const read = async (): Promise<{ heap: number; gl: Record<string, number> }> => {
-      await wc.debugger.sendCommand('HeapProfiler.collectGarbage')
-      await new Promise((r) => setTimeout(r, 300))
-      await wc.debugger.sendCommand('HeapProfiler.collectGarbage')
-      const heap = (await wc.debugger.sendCommand('Runtime.getHeapUsage')) as { usedSize: number }
-      return { heap: heap.usedSize, gl: await page(`return { ...S.gl }`) }
-    }
-    /*
-     * Every heap reading is taken the same way - settled, then collected -
-     * because a reading taken straight off a trip is of a different moment,
-     * not of a different amount of memory. One taken without the settle came
-     * back at 34 MB between two 18 MB end points and said nothing.
-     */
-    const settle = (): Promise<unknown> => page(`await wait(1500)`)
     await settle()
     const before = await read()
+    const longFrom = await page<number>(`return S.long.length`)
     const heapMB: number[] = []
     for (let trip = 0; trip < opts.trips; trip += 1) {
       if (trip > 0 && trip % 5 === 0) {
@@ -518,13 +677,17 @@ export async function runStory(
       trailingErrors: errors.length
     }
     console.log('  leak', JSON.stringify(leak))
+    const tripLong = await page<number[]>(`return S.long.slice(${longFrom}).map((e) => e[1])`)
+    console.log(
+      `  longest task during trips (every slide revisited): ${Math.round(Math.max(0, ...tripLong))} ms`
+    )
     if (errors.length) console.log('  errors during trips:', errors.slice(0, 5))
   }
 
   writeFileSync(
     join(outDir, `results-${opts.tag}.json`),
     JSON.stringify(
-      { size: opts.size, reduced: opts.reduced, total, results, groundOk, leak },
+      { size: opts.size, reduced: opts.reduced, total, results, groundOk, leak, hold },
       null,
       2
     )
@@ -532,9 +695,14 @@ export async function runStory(
   const failed = results.filter((r) => r.failures.length).length
   console.log(
     `\n${total} slides, ${failed} with failures` +
-      `${groundOk ? '' : ', GROUND'}${leak && !leak.ok ? ', LEAK' : ''}`
+      `${groundOk ? '' : ', GROUND'}${leak && !leak.ok ? ', LEAK' : ''}${hold && !hold.ok ? ', HOLD' : ''}`
   )
-  return failed === 0 && groundOk && (leak === null || leak.ok === true)
+  return (
+    failed === 0 &&
+    groundOk &&
+    (leak === null || leak.ok === true) &&
+    (hold === null || hold.ok === true)
+  )
 }
 
 /** Each built t3 beside its prototype t3, or the style frame where there is none. */
