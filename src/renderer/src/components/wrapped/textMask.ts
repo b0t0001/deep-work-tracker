@@ -88,12 +88,13 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
  * that passed the story check at 1150, animated and reduced motion.
  */
 /**
- * Off at the user's request (12/17/2026, "can you just remove the mask
- * altogether on all slides"): the mask is drawn empty, so every scene's
- * textMask() reads 0 and the art runs under the words untouched. Flip back
- * to true to restore the per-slide fades below.
+ * The user turned the mask off (12/17/2026, "can you just remove the mask
+ * altogether on all slides"), then asked for it back "very, very slight".
+ * SLIGHT scales every slide's strength below, so the art only barely steps
+ * back behind the words. MASK_ON false draws it empty.
  */
-const MASK_ON = false
+const MASK_ON = true
+const SLIGHT = 0.25
 
 const STRENGTH: Record<string, number> = {
   bigday: 0.45,
@@ -115,7 +116,7 @@ function strengthOf(root: HTMLElement): number {
   const slides = root.querySelectorAll('.wrapped__slide')
   const cls = slides.length === 0 ? '' : slides[slides.length - 1].className
   const id = /wrapped__slide--([a-z]+)/.exec(cls)?.[1] ?? ''
-  return STRENGTH[id] ?? 1 // course needs the full fade
+  return SLIGHT * (STRENGTH[id] ?? 1)
 }
 
 const LINES = [
