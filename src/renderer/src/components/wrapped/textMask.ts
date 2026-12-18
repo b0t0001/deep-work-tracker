@@ -87,6 +87,14 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
  * its text needs to hold 4.5:1 - the lowest of 0.45 / 0.6 / 0.75 / 0.9 / 1
  * that passed the story check at 1150, animated and reduced motion.
  */
+/**
+ * Off at the user's request (12/17/2026, "can you just remove the mask
+ * altogether on all slides"): the mask is drawn empty, so every scene's
+ * textMask() reads 0 and the art runs under the words untouched. Flip back
+ * to true to restore the per-slide fades below.
+ */
+const MASK_ON = false
+
 const STRENGTH: Record<string, number> = {
   bigday: 0.45,
   closing: 0.45,
@@ -188,7 +196,7 @@ export function createTextMask(): TextMask {
     texture.needsUpdate = true
     const data = pixels.data
     data.fill(0)
-    if (root !== null) {
+    if (MASK_ON && root !== null) {
       const scale = w / cssW
       const reach = boxPad(cssW) + boxFeather(cssW)
       const origin = root.getBoundingClientRect()
@@ -228,7 +236,7 @@ export function createTextMask(): TextMask {
   }
 
   const animating = (root: HTMLElement | null): boolean => {
-    if (root === null) return false
+    if (!MASK_ON || root === null) return false
     if (root.querySelector('[data-counting]') !== null) return true
     const slide = root.querySelector('.wrapped__slide')
     if (slide !== null && running(slide)) return true

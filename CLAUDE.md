@@ -1230,6 +1230,11 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   finish pass's grain, vignette and glow are zeroed. Art keeps off the words
   by composition, and under them it fades away to the slide's own ground
   through the text mask below.
+- **The text mask is switched off** (12/17/2026: *"can you just remove the
+  mask altogether on all slides"*). `MASK_ON` in `textMask.ts` is false, so
+  the mask is drawn empty and art runs under the words; the story check now
+  fails contrast on 12 of 15 slides, which is the accepted cost. Everything
+  below describes the mask as it works when switched back on.
 - **The text mask: a wide soft box per line, shared by every scene**
   (12/16/2026). `components/wrapped/textMask.ts` draws, for each rendered
   line of headline, caption and detail - plus the footer controls (Back, the
