@@ -94,7 +94,7 @@ export function lineBoxes(rects: readonly Box[]): Box[] {
  * back behind the words. MASK_ON false draws it empty.
  */
 const MASK_ON = true
-const SLIGHT = 0.25
+const SLIGHT = 0.4
 
 const STRENGTH: Record<string, number> = {
   bigday: 0.45,

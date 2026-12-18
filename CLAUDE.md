@@ -1232,7 +1232,7 @@ of them to running prototypes in `notes/wrapped-frames/proto/`).
   through the text mask below.
 - **The text mask is very slight** (12/17/2026). The user removed it (*"can
   you just remove the mask altogether on all slides"*), then brought it back
-  *"very, very slight"*: `SLIGHT` (0.25) in `textMask.ts` scales every
+  *"very, very slight"*: `SLIGHT` (0.4, raised from 0.25 on request) in `textMask.ts` scales every
   slide's `STRENGTH`, including the whole-shell and whole-clump dimming that
   reads the same texture. The story check fails contrast on 12 of 15 slides
   at this setting, which is the accepted cost; `MASK_ON` false draws it
