@@ -132,7 +132,7 @@ float reeds(vec2 p,vec2 pg){
     float sy=1.1*uZoom/r.y;
     vec2 b=vec2(r.x*sy/(0.6875*uZoom),HOR-sy);
     float h=sy*r.w;
-    if(p.y>b.y+h*1.05||p.y<b.y-h*0.6||abs(p.x-b.x)>h*0.9)continue;
+    if(p.y>b.y+h*1.05||p.y<b.y-h*0.6||abs(p.x-b.x)>h*1.5)continue;
     float w=0.011*h;
     // a clump near the words steps back as one piece rather than being cut
     vec2 m0=(b+vec2(0.,h*0.5))*uRes.y/uRes+0.5,m1=(b+vec2(0.,h))*uRes.y/uRes+0.5;
@@ -141,27 +141,31 @@ float reeds(vec2 p,vec2 pg){
     // Wind from the left in slow gusts that travel across the marsh, and the
     // rain: the water's tilt at the clump's foot pushes it, so a ripple
     // passing through (January's front most of all) rocks the whole clump.
-    float gust=0.5+0.5*sin(uT*0.35-b.x*1.6+0.7*sin(uT*0.13));
+    // Slow and wide: each blade follows the gust a beat late by its height
+    // and place in the clump, so a clump ripples rather than tilting as a board.
+    float gt=uT*0.42-b.x*1.6+0.7*sin(uT*0.11);
     vec2 wg=grad(r.xy);
-    float rock=clamp(wg.x*0.9-wg.y*0.25,-0.6,0.6);
+    float rock=clamp(wg.x*0.9-wg.y*0.25,-0.6,0.6)*0.8;
     for(int j=0;j<9;j++){
       float fj=float(j);
       float hj=h*(0.45+0.55*hash(vec2(r.z,fj)));
       float ox=(hash(vec2(fj,r.z))-0.5)*0.22*h;
-      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*1.1+0.12+gust*(0.22+0.12*sin(uT*1.7-b.x*3.+fj*0.6+r.z))+rock;
+      float lag=fj*0.45+(hj/h)*0.9;
+      float gust=0.5+0.5*sin(gt-lag);
+      float lean=(hash(vec2(r.z+fj,3.1))-0.5)*0.8+0.1+gust*0.55+0.14*sin(uT*0.8+fj*1.3+r.z)+rock;
       float t=(p.y-b.y)/hj;
       if(t>=0.&&t<=1.){
-        float x=b.x+ox+lean*hj*t*t*0.6;
+        float x=b.x+ox+lean*hj*pow(t,1.7)*0.8;
         ca=max(ca,blade(abs(p.x-x),w*(1.-t),px));
       }else if(t<0.&&t>-0.6){
         // the reflection, broken into the same horizontal dashes as the water
         float tt=-t;
-        float x=b.x+ox+lean*hj*tt*tt*0.6+sin(p.y*140.+uT*1.3+r.z)*1.2*w+clamp(pg.x,-1.,1.)*0.012*h;
+        float x=b.x+ox+lean*hj*pow(tt,1.7)*0.8+sin(p.y*140.+uT*1.3+r.z)*1.2*w+clamp(pg.x,-1.,1.)*0.012*h;
         float dash=step(0.35,hash(vec2(floor(p.y/(2.5*px)),r.z+fj)));
         ca=max(ca,0.28*(1.-tt/0.6)*dash*blade(abs(p.x-x),w*(1.-tt),px));
       }
       if(j==0&&hash(vec2(r.z,9.))>0.45){
-        vec2 c=vec2(b.x+ox+lean*hj*0.43,b.y+hj*0.84);
+        vec2 c=vec2(b.x+ox+lean*hj*0.59,b.y+hj*0.84);
         vec2 o=(p-c)/vec2(w*1.5+0.6*px,hj*0.085);
         ca=max(ca,smoothstep(1.,0.55,dot(o,o)));
       }
